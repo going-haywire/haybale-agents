@@ -29,9 +29,19 @@ principal = "chat-test"
 """
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
+def _backends() -> list[object]:
+    backends: list[object] = [pytest.param("asyncio", id="asyncio")]
+    try:
+        import uvloop  # noqa: F401
+    except ImportError:
+        return backends
+    # The studio runs on uvloop; the chat must start its agent there too.
+    return [*backends, pytest.param(("asyncio", {"use_uvloop": True}), id="uvloop")]
+
+
+@pytest.fixture(params=_backends())
+def anyio_backend(request: pytest.FixtureRequest) -> object:
+    return request.param
 
 
 @pytest.fixture

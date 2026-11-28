@@ -105,8 +105,13 @@ agent exits on that.
 
 
 def _spawn_kwargs() -> dict[str, Any]:
-    """Start the agent in a process group of its own, so a kill reaches what it started."""
-    return {"process_group": 0} if os.name == "posix" else {}
+    """Start the agent in a session (and so a process group) of its own, so a kill reaches what it started.
+
+    ``start_new_session``, not ``process_group``: the studio runs on uvloop, whose
+    ``subprocess_exec`` refuses ``process_group``. The agent also loses the studio's
+    controlling terminal, which a stdio agent never needs.
+    """
+    return {"start_new_session": True} if os.name == "posix" else {}
 
 
 def _signal_group(pid: int, sig: int) -> None:
@@ -361,6 +366,10 @@ class Chat:
             await self._fail(f"The agent did not start: {exc}")
         except TimeoutError:
             await self._fail(f"The agent did not answer within {self._start_timeout:.0f} s.")
+        except Exception as exc:
+            # Boundary: whatever went wrong, the chat must not stay at "Starting…".
+            logger.exception("chat %s: the agent did not start", self.id)
+            await self._fail(f"The agent did not start: {type(exc).__name__}: {exc}")
 
     async def _start(self) -> None:
         command = self._command()
@@ -508,6 +517,10 @@ class Chat:
             self._notice(f"The agent answered with an error: {exc}", "error")
         except ConnectionError:
             return  # the exit watcher reports it
+        except Exception as exc:
+            # Boundary: whatever went wrong, the turn ends and the chat says so.
+            logger.exception("chat %s: the turn failed", self.id)
+            self._notice(f"The turn failed: {type(exc).__name__}: {exc}", "error")
         else:
             reason = str(response.stop_reason)
             if reason == "cancelled" and not self.cancelling:

@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -46,7 +47,9 @@ async def _turn(chat, text: str) -> None:
     await until(lambda: chat.status != RUNNING)
 
 
-def test_it_starts_in_the_profiles_own_volume(chat_home: Path, chat_project: Path) -> None:
+def test_it_starts_in_the_profiles_own_volume(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, seen = make_chat(chat_project)
         await _ready(chat)
@@ -60,11 +63,11 @@ def test_it_starts_in_the_profiles_own_volume(chat_home: Path, chat_project: Pat
         chat.stop()
         await chat.wait_idle()
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 def test_the_bridge_is_the_only_mcp_server_and_no_fs_or_terminal_is_offered(
-    chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SCRIPTED_SECRET", "s3cret")
     monkeypatch.setenv("LEAKED", "must not reach the agent")
@@ -105,10 +108,12 @@ def test_the_bridge_is_the_only_mcp_server_and_no_fs_or_terminal_is_offered(
             "LEAKED": None,
         }
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_a_named_variable_the_studio_lacks_is_reported(chat_home: Path, chat_project: Path) -> None:
+def test_a_named_variable_the_studio_lacks_is_reported(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project, env=("SCRIPTED_ABSENT",))
         await _ready(chat)
@@ -116,10 +121,10 @@ def test_a_named_variable_the_studio_lacks_is_reported(chat_home: Path, chat_pro
         await chat.wait_idle()
         assert any("SCRIPTED_ABSENT" in n.text and n.tone == "warning" for n in _notices(chat))
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_streamed_text_joins_into_one_answer(chat_home: Path, chat_project: Path) -> None:
+def test_streamed_text_joins_into_one_answer(loop_factory: Any, chat_home: Path, chat_project: Path) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -133,10 +138,12 @@ def test_streamed_text_joins_into_one_answer(chat_home: Path, chat_project: Path
         ]
         assert texts[1].rev == 1  # the second chunk changed it in place
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_tool_calls_show_with_their_latest_status(chat_home: Path, chat_project: Path) -> None:
+def test_tool_calls_show_with_their_latest_status(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -151,11 +158,11 @@ def test_tool_calls_show_with_their_latest_status(chat_home: Path, chat_project:
         assert tool.raw_output == {"nodes": 3}
         assert last_text(chat) == "done"
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 def test_a_permission_waits_for_a_person_and_passes_the_chosen_option(
-    chat_home: Path, chat_project: Path
+    loop_factory: Any, chat_home: Path, chat_project: Path
 ) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
@@ -183,10 +190,12 @@ def test_a_permission_waits_for_a_person_and_passes_the_chosen_option(
         with pytest.raises(KeyError):
             chat.answer(card.id, "no")
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_cancel_answers_an_open_permission_cancelled(chat_home: Path, chat_project: Path) -> None:
+def test_cancel_answers_an_open_permission_cancelled(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -201,10 +210,10 @@ def test_cancel_answers_an_open_permission_cancelled(chat_home: Path, chat_proje
         assert last_text(chat) == "chose cancelled"
         assert any(n.text == "Cancelled." for n in _notices(chat))
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_cancel_stops_a_running_turn(chat_home: Path, chat_project: Path) -> None:
+def test_cancel_stops_a_running_turn(loop_factory: Any, chat_home: Path, chat_project: Path) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -222,11 +231,11 @@ def test_cancel_stops_a_running_turn(chat_home: Path, chat_project: Path) -> Non
         chat.stop()
         await chat.wait_idle()
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 def test_a_turn_the_agent_cancels_itself_is_not_called_cancelled(
-    chat_home: Path, chat_project: Path
+    loop_factory: Any, chat_home: Path, chat_project: Path
 ) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
@@ -238,10 +247,12 @@ def test_a_turn_the_agent_cancels_itself_is_not_called_cancelled(
         assert "The agent ended the turn." in texts
         assert "Cancelled." not in texts
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_an_agent_that_exits_is_reported_with_its_log(chat_home: Path, chat_project: Path) -> None:
+def test_an_agent_that_exits_is_reported_with_its_log(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -255,10 +266,12 @@ def test_an_agent_that_exits_is_reported_with_its_log(chat_home: Path, chat_proj
         with pytest.raises(ChatBusy):
             chat.send("hello")
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_a_chatty_stderr_does_not_block_the_agent(chat_home: Path, chat_project: Path) -> None:
+def test_a_chatty_stderr_does_not_block_the_agent(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -268,11 +281,11 @@ def test_a_chatty_stderr_does_not_block_the_agent(chat_home: Path, chat_project:
         chat.stop()
         await chat.wait_idle()
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 def test_an_agent_that_wants_a_login_says_so(
-    chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SCRIPTED_AGENT_AUTH", "1")
 
@@ -286,7 +299,7 @@ def test_an_agent_that_wants_a_login_says_so(
         assert "sign in" in message.text and "scripted login" in message.text
         assert chat._proc is None
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 @pytest.mark.parametrize(
@@ -297,7 +310,7 @@ def test_an_agent_that_wants_a_login_says_so(
     ],
 )
 def test_an_agent_that_cannot_start_says_why(
-    chat_home: Path, chat_project: Path, changes: dict, project: bool, message: str
+    loop_factory: Any, chat_home: Path, chat_project: Path, changes: dict, project: bool, message: str
 ) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project if project else None, **changes)
@@ -306,11 +319,11 @@ def test_an_agent_that_cannot_start_says_why(
         await chat.wait_idle()
         assert message in _notices(chat)[-1].text
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 def test_a_volume_moved_to_a_missing_folder_keeps_the_agent_from_starting(
-    chat_home: Path, chat_project: Path, tmp_path: Path
+    loop_factory: Any, chat_home: Path, chat_project: Path, tmp_path: Path
 ) -> None:
     missing = tmp_path / "unmounted"
     ensure_volume("haybale-agents:volume:scripted", label="Agent", description="", location=missing)
@@ -323,10 +336,12 @@ def test_a_volume_moved_to_a_missing_folder_keeps_the_agent_from_starting(
         assert str(missing) in _notices(chat)[-1].text
         assert not missing.exists()
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_kill_ends_the_agent_and_what_it_started(chat_home: Path, chat_project: Path) -> None:
+def test_kill_ends_the_agent_and_what_it_started(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
     async def run() -> None:
         chat, seen = make_chat(chat_project)
         await _ready(chat)
@@ -340,10 +355,10 @@ def test_kill_ends_the_agent_and_what_it_started(chat_home: Path, chat_project: 
         await chat.wait_idle()
         assert len(seen) == count  # a killed chat sends no more changes
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_stop_ends_the_agent(chat_home: Path, chat_project: Path) -> None:
+def test_stop_ends_the_agent(loop_factory: Any, chat_home: Path, chat_project: Path) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         await _ready(chat)
@@ -355,10 +370,10 @@ def test_stop_ends_the_agent(chat_home: Path, chat_project: Path) -> None:
         assert _notices(chat)[-1].text == "Stopped."
         await until(lambda: process_gone(agent), timeout=10)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_start_can_send_a_first_prompt(chat_home: Path, chat_project: Path) -> None:
+def test_start_can_send_a_first_prompt(loop_factory: Any, chat_home: Path, chat_project: Path) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)
         chat.start(by="admin", then_send="first")
@@ -368,7 +383,7 @@ def test_start_can_send_a_first_prompt(chat_home: Path, chat_project: Path) -> N
         await chat.wait_idle()
         assert [e.text for e in chat.entries if isinstance(e, TextEntry) and e.kind == "user"] == ["first"]
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
 
 
 def test_entries_are_plain_data() -> None:

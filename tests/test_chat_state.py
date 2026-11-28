@@ -81,7 +81,9 @@ def test_on_enable_leaves_a_broken_file_to_the_chat(tmp_path: Path) -> None:
     _state(tmp_path, "[agents.x\n").on_enable()
 
 
-def test_changes_are_sent_as_one_signal_per_50_ms(chat_home: Path, tmp_path: Path) -> None:
+def test_changes_are_sent_as_one_signal_per_50_ms(
+    loop_factory: Any, chat_home: Path, tmp_path: Path
+) -> None:
     state = _state(tmp_path)
     dispatcher = _Dispatcher()
     state._dispatcher = lambda: dispatcher  # type: ignore[assignment]
@@ -92,12 +94,12 @@ def test_changes_are_sent_as_one_signal_per_50_ms(chat_home: Path, tmp_path: Pat
         state._notify("other")
         await asyncio.sleep(0.15)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)
     assert dispatcher.signals == [ChatChanged(chat_id=SHARED_CHAT), ChatChanged(chat_id="other")]
 
 
 def test_on_disable_kills_the_agents(
-    chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    loop_factory: Any, chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
@@ -115,4 +117,4 @@ def test_on_disable_kills_the_agents(
         await until(lambda: process_gone(pid), timeout=10)
         await chat.wait_idle()
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=loop_factory)

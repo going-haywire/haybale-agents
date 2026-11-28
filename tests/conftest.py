@@ -55,3 +55,21 @@ def chat_project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
     root.mkdir()
     return root
+
+
+def _loop_factories() -> list[object]:
+    """The event loops the chat must work on: asyncio's, and uvloop, which the studio runs on."""
+    params: list[object] = [pytest.param(None, id="asyncio")]
+    try:
+        import uvloop
+    except ImportError:
+        params.append(pytest.param(None, id="uvloop", marks=pytest.mark.skip(reason="no uvloop here")))
+    else:
+        params.append(pytest.param(uvloop.new_event_loop, id="uvloop"))
+    return params
+
+
+@pytest.fixture(params=_loop_factories())
+def loop_factory(request: pytest.FixtureRequest) -> object:
+    """Pass as ``asyncio.run(main(), loop_factory=loop_factory)``."""
+    return request.param
