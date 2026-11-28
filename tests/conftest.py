@@ -34,3 +34,24 @@ def library_system(project_root: Path) -> Iterator[object]:
         lib_registry.stop_file_watching()
     set_library_system(None)
     set_global_injector(None)
+
+
+@pytest.fixture
+def chat_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A home folder of its own: the library's storage, its volumes file and the agent's HOME."""
+    from haywire.core.volumes.store import VolumeStore, set_volume_store
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    set_volume_store(VolumeStore(home / ".haywire" / "volumes.toml"))
+    yield home
+    set_volume_store(None)
+
+
+@pytest.fixture
+def chat_project(tmp_path: Path) -> Path:
+    """A project folder for the bridge's ``--project``."""
+    root = tmp_path / "project"
+    root.mkdir()
+    return root

@@ -1,0 +1,701 @@
+"""A chat: one agent process, its ACP session and its transcript.
+
+The studio is the ACP *client*. It starts the profile's harness in the profile's
+volume, hands it the Farmhand bridge as its only MCP server, and advertises no file
+or terminal capability, so whatever the agent does in the studio goes through the
+bridge, capped by the profile's agent principal. Permission requests become cards
+in the transcript and wait for a person; nothing answers them automatically.
+
+Every method that changes the chat runs on the event loop that started it (the
+studio's). Only :meth:`Chat.kill` may be called from any thread.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import contextlib
+import json
+import logging
+import os
+import shutil
+import signal
+import sys
+import threading
+from collections.abc import Callable
+from importlib import metadata
+from pathlib import Path
+from typing import Any, cast
+
+from acp import PROTOCOL_VERSION, RequestError, connect_to_agent, default_environment
+from acp.interfaces import Client
+from acp.schema import (
+    AllowedOutcome,
+    ClientCapabilities,
+    DeniedOutcome,
+    EnvVariable,
+    FileSystemCapabilities,
+    Implementation,
+    McpServerStdio,
+    PermissionOption,
+    RequestPermissionResponse,
+    TextContentBlock,
+)
+
+from haybale_agents.chat.profiles import AgentProfile
+from haybale_agents.chat.transcript import (
+    AGENT,
+    ANSWERED,
+    CANCELLED,
+    NOTICE,
+    THOUGHT,
+    WITHDRAWN,
+    Entry,
+    NoticeEntry,
+    PermissionChoice,
+    PermissionEntry,
+    TextEntry,
+    ToolEntry,
+)
+from haywire.api import VolumeError, ensure_volume, library_storage_dir, volume_location
+
+logger = logging.getLogger(__name__)
+
+# Chat status.
+STOPPED = "stopped"
+STARTING = "starting"
+READY = "ready"
+RUNNING = "running"
+FAILED = "failed"
+
+BRIDGE_SERVER_NAME = "farmhand"
+PRINCIPAL_VARIABLE = "FARMHAND_PRINCIPAL"
+AUTH_REQUIRED = -32000
+"""ACP's error code for an agent that wants its user to sign in first."""
+
+_STOP_REASONS = {
+    "cancelled": ("Cancelled.", "info"),
+    "max_tokens": ("The agent stopped: it reached its token limit.", "warning"),
+    "max_turn_requests": ("The agent stopped: it reached its limit of requests for one turn.", "warning"),
+    "refusal": ("The agent refused to go on.", "warning"),
+}
+
+_LOG_TAIL_LINES = 20
+_LOG_TAIL_CHARS = 4000
+_KILL_GRACE_S = 2.0
+
+
+class ChatBusy(RuntimeError):
+    """The chat cannot take this now: it is not started, or a turn is running."""
+
+
+class _StartError(Exception):
+    """Starting the agent failed for a reason the user can act on."""
+
+
+# -- processes --------------------------------------------------------------
+
+_LIVE_GROUPS: set[int] = set()
+"""Process groups of agents still running, killed when the studio's interpreter exits.
+
+The studio does not disable app states on shutdown, so this is the only cleanup
+on a normal exit; a studio killed outright closes the agent's stdin, and an ACP
+agent exits on that.
+"""
+
+
+def _spawn_kwargs() -> dict[str, Any]:
+    """Start the agent in a process group of its own, so a kill reaches what it started."""
+    return {"process_group": 0} if os.name == "posix" else {}
+
+
+def _signal_group(pid: int, sig: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        if os.name == "posix":
+            os.killpg(pid, sig)
+        else:
+            os.kill(pid, sig)
+
+
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
+@atexit.register
+def _kill_live_groups() -> None:
+    for pid in list(_LIVE_GROUPS):
+        _signal_group(pid, _SIGKILL)
+
+
+def _library_version() -> str:
+    try:
+        return metadata.version("haybale-agents")
+    except metadata.PackageNotFoundError:
+        return "0"
+
+
+def default_volume_location(profile: AgentProfile) -> Path:
+    """Return where a profile's volume lives unless an admin moved it."""
+    return library_storage_dir(__name__) / "volumes" / profile.name
+
+
+def ensure_profile_volume(profile: AgentProfile) -> None:
+    """Add the profile's own volume unless it exists; never moves one an admin moved."""
+    ensure_volume(
+        profile.volume,
+        label=f"Agent: {profile.label}",
+        description=f"The folder the agent {profile.label} starts in",
+        location=default_volume_location(profile),
+    )
+
+
+def _content_text(content: Any) -> str:
+    """Return the text of a content block, or a short placeholder for other kinds."""
+    kind = getattr(content, "type", None)
+    if kind == "text":
+        return str(getattr(content, "text", ""))
+    if kind == "resource_link":
+        return f"[{getattr(content, 'name', None) or getattr(content, 'uri', 'link')}]"
+    return f"[{kind or 'content'}]"
+
+
+def _tool_kind(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+class _ChatClient:
+    """The ACP client handler for one chat: only updates and permission requests.
+
+    It implements no ``fs/*`` or ``terminal/*`` method, so an agent that calls one
+    anyway gets *method not found*. ``session_update`` records the update before its
+    first ``await``: the SDK runs each notification in its own task, and that keeps
+    the chunks in the order they arrived.
+    """
+
+    def __init__(self, chat: Chat) -> None:
+        self._chat = chat
+
+    async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        self._chat._apply_update(update)
+
+    async def request_permission(
+        self, session_id: str, tool_call: Any, options: list[PermissionOption], **kwargs: Any
+    ) -> RequestPermissionResponse:
+        return await self._chat._ask_permission(tool_call, options)
+
+
+class Chat:
+    """One conversation with one agent process.
+
+    Args:
+        chat_id: The chat's id; signals name it.
+        profile: The agent to start.
+        project_root: The project whose studio the bridge connects to; ``None`` when no
+            project is open, which keeps the agent from starting.
+        notify: Called with ``chat_id`` after every change.
+        log_dir: Where the agent's stderr goes, one file per profile.
+        start_timeout: Seconds ``initialize`` and ``session/new`` may take each.
+    """
+
+    def __init__(
+        self,
+        chat_id: str,
+        profile: AgentProfile,
+        *,
+        project_root: Path | None,
+        notify: Callable[[str], None],
+        log_dir: Path | None = None,
+        start_timeout: float = 120.0,
+    ) -> None:
+        self.id = chat_id
+        self.profile = profile
+        self.project_root = project_root
+        self.entries: list[Entry] = []
+        self.status = STOPPED
+        self.cancelling = False
+        self.agent_name: str | None = None
+        """The agent's name and version from ``initialize``, once started."""
+        self.cwd: Path | None = None
+        """The folder the agent started in."""
+        self.started_by: str | None = None
+        self.session_id: str | None = None
+        self._notify_cb = notify
+        self._log_dir = log_dir
+        self._start_timeout = start_timeout
+        self._conn: Any = None
+        self._proc: asyncio.subprocess.Process | None = None
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._tools: dict[str, ToolEntry] = {}
+        self._waiting: dict[str, asyncio.Future[str | None]] = {}
+        self._last_text: TextEntry | None = None
+        self._disposed = False
+
+    # -- reading -------------------------------------------------------------
+
+    @property
+    def busy(self) -> bool:
+        """Return whether a turn is running."""
+        return self.status == RUNNING
+
+    @property
+    def alive(self) -> bool:
+        """Return whether the agent process is starting or running."""
+        return self.status in (STARTING, READY, RUNNING)
+
+    def open_permissions(self) -> list[PermissionEntry]:
+        """Return the permission requests that wait for a person."""
+        return [e for e in self.entries if isinstance(e, PermissionEntry) and e.is_open]
+
+    @property
+    def log_path(self) -> Path:
+        """Return the file the agent's stderr goes to."""
+        folder = self._log_dir if self._log_dir is not None else library_storage_dir(__name__) / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / f"{self.profile.name}.log"
+
+    # -- actions (on the event loop) -----------------------------------------
+
+    def start(self, *, by: str | None = None, then_send: str | None = None) -> None:
+        """Start the agent and open a session; does nothing while one is alive.
+
+        Args:
+            by: Who starts it; ``None`` when authentication is off.
+            then_send: A prompt to send as soon as the session is open.
+        """
+        if self.alive:
+            return
+        self.started_by = by
+        self._spawn(self._run_start(then_send, by))
+
+    def send(self, text: str, *, by: str | None = None) -> None:
+        """Send ``text`` as a prompt; the answer streams into the transcript.
+
+        Raises:
+            ChatBusy: If the agent is not ready or a turn is running.
+        """
+        if self.status != READY:
+            raise ChatBusy("The agent is busy." if self.status == RUNNING else "The agent is not started.")
+        text = text.strip()
+        if not text:
+            return
+        self._append(TextEntry(kind="user", text=text, by=by))
+        self._last_text = None
+        self.status = RUNNING
+        self.cancelling = False
+        self._changed()
+        self._spawn(self._run_prompt(text))
+
+    def cancel(self) -> None:
+        """Ask the agent to stop the running turn (``session/cancel``).
+
+        Every open permission request is answered *cancelled* at once, as ACP requires.
+        """
+        if self.status != RUNNING or self.cancelling:
+            return
+        self.cancelling = True
+        self._close_permissions(CANCELLED)
+        self._changed()
+        conn, session_id = self._conn, self.session_id
+        if conn is not None and session_id is not None:
+            self._spawn(conn.cancel(session_id=session_id))
+
+    def answer(self, entry_id: str, option_id: str, *, by: str | None = None) -> None:
+        """Answer permission request ``entry_id`` with one of the agent's options.
+
+        Raises:
+            KeyError: If no open request has that id, or it offers no such option.
+        """
+        entry = next((e for e in self.open_permissions() if e.id == entry_id), None)
+        future = self._waiting.get(entry_id)
+        if entry is None or future is None:
+            raise KeyError(entry_id)
+        if option_id not in {o.option_id for o in entry.options}:
+            raise KeyError(option_id)
+        entry.state = ANSWERED
+        entry.chosen = option_id
+        entry.answered_by = by
+        entry.touch()
+        if not future.done():
+            future.set_result(option_id)
+        self._changed()
+
+    def stop(self) -> None:
+        """Stop the agent: close its input, then terminate its process group if it lingers."""
+        if self._proc is None and not self.alive:
+            return
+        self._spawn(self._run_stop())
+
+    def kill(self) -> None:
+        """Kill the agent's process group now; safe from any thread (``on_disable``).
+
+        The chat sends no more changes afterwards.
+        """
+        self._disposed = True
+        proc = self._proc
+        if proc is None or proc.returncode is not None:
+            return
+        pid = proc.pid
+        _signal_group(pid, signal.SIGTERM)
+        timer = threading.Timer(_KILL_GRACE_S, self._kill_if_alive, args=(pid,))
+        timer.daemon = True
+        timer.start()
+
+    async def wait_idle(self) -> None:
+        """Wait until no task of this chat is running (tests, shutdown)."""
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
+    # -- starting --------------------------------------------------------------
+
+    async def _run_start(self, then_send: str | None, by: str | None) -> None:
+        self.status = STARTING
+        self.agent_name = None
+        self.session_id = None
+        self._notice(f"Starting {self.profile.label}…")
+        try:
+            await self._start()
+            if then_send and self.status == READY:
+                self.send(then_send, by=by)
+        except _StartError as exc:
+            await self._fail(str(exc))
+        except (ConnectionError, OSError, RequestError) as exc:
+            await self._fail(f"The agent did not start: {exc}")
+        except TimeoutError:
+            await self._fail(f"The agent did not answer within {self._start_timeout:.0f} s.")
+
+    async def _start(self) -> None:
+        command = self._command()
+        cwd = self._starting_folder()
+        bridge = self._bridge_server()
+        env, missing = self._environment()
+        if missing:
+            self._notice(
+                f"Not set in the studio's environment, so not passed: {', '.join(missing)}", "warning"
+            )
+        with self.log_path.open("ab") as log:
+            proc = await asyncio.create_subprocess_exec(
+                command[0],
+                *command[1:],
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log,
+                env=env,
+                cwd=str(cwd),
+                **_spawn_kwargs(),
+            )
+        assert proc.stdin is not None and proc.stdout is not None
+        self._proc = proc
+        self.cwd = cwd
+        _LIVE_GROUPS.add(proc.pid)
+        self._spawn(self._watch_exit(proc))
+        conn = connect_to_agent(cast(Client, _ChatClient(self)), proc.stdin, proc.stdout)
+        self._conn = conn
+        init = await asyncio.wait_for(
+            conn.initialize(
+                protocol_version=PROTOCOL_VERSION,
+                client_capabilities=ClientCapabilities(
+                    fs=FileSystemCapabilities(read_text_file=False, write_text_file=False), terminal=False
+                ),
+                client_info=Implementation(
+                    name="haybale-agents", title="Haywire", version=_library_version()
+                ),
+            ),
+            self._start_timeout,
+        )
+        if init.protocol_version != PROTOCOL_VERSION:
+            raise _StartError(
+                f"The agent speaks ACP version {init.protocol_version}; this studio speaks {PROTOCOL_VERSION}."
+            )
+        info = init.agent_info
+        if info is not None:
+            self.agent_name = " ".join(part for part in (info.title or info.name, info.version) if part)
+        try:
+            session = await asyncio.wait_for(
+                conn.new_session(cwd=str(cwd), mcp_servers=[bridge]), self._start_timeout
+            )
+        except RequestError as exc:
+            if exc.code == AUTH_REQUIRED:
+                methods = ", ".join(m.name for m in init.auth_methods or []) or "its own login"
+                raise _StartError(
+                    f"{self.profile.label} wants you to sign in first ({methods}). "
+                    "Sign in with the agent in a terminal, then start it again."
+                ) from exc
+            raise _StartError(f"The agent refused to open a session: {exc}") from exc
+        self.session_id = session.session_id
+        self.status = READY
+        self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
+
+    def _command(self) -> list[str]:
+        command = list(self.profile.command)
+        found = shutil.which(command[0])
+        if found is None:
+            raise _StartError(f"{command[0]!r} is not on the studio's PATH.")
+        command[0] = found
+        return command
+
+    def _starting_folder(self) -> Path:
+        try:
+            ensure_profile_volume(self.profile)
+            location = volume_location(self.profile.volume)
+        except (VolumeError, ValueError) as exc:
+            raise _StartError(f"The agent's volume {self.profile.volume} has a problem: {exc}") from exc
+        if location == default_volume_location(self.profile):
+            location.mkdir(parents=True, exist_ok=True)
+        if not location.is_dir():
+            raise _StartError(
+                f"The agent's volume {self.profile.volume} points to {location}, which is missing."
+            )
+        return location
+
+    def _bridge_server(self) -> McpServerStdio:
+        if self.project_root is None:
+            raise _StartError("No project is open, so the Farmhand bridge has no studio to reach.")
+        principal = self.profile.principal
+        return McpServerStdio(
+            name=BRIDGE_SERVER_NAME,
+            command=sys.executable,
+            args=[
+                "-m",
+                "haywire_studio",
+                "farmhand",
+                "bridge",
+                "--project",
+                str(self.project_root),
+                "--principal",
+                principal,
+            ],
+            env=[
+                EnvVariable(name=PRINCIPAL_VARIABLE, value=principal),
+                EnvVariable(name="HOME", value=str(Path.home())),
+            ],
+        )
+
+    def _environment(self) -> tuple[dict[str, str], list[str]]:
+        """Return the agent's environment and the named variables the studio does not have.
+
+        The SDK's trimmed set (``HOME``, ``PATH``, ``USER``…), the variables the
+        profile names, and ``FARMHAND_PRINCIPAL``. Nothing else of the studio's.
+        """
+        env = default_environment()
+        missing = []
+        for name in self.profile.env:
+            value = os.environ.get(name)
+            if value is None:
+                missing.append(name)
+            else:
+                env[name] = value
+        env[PRINCIPAL_VARIABLE] = self.profile.principal
+        return env, missing
+
+    async def _fail(self, message: str) -> None:
+        if self.status == STOPPED:
+            return  # stopped by a person while it started; ``stop`` said so
+        proc = self._proc
+        await self._shutdown()
+        self.status = FAILED
+        self._notice(message, "error", detail=self._log_tail() if proc is not None else None)
+
+    # -- a turn ---------------------------------------------------------------
+
+    async def _run_prompt(self, text: str) -> None:
+        conn, session_id = self._conn, self.session_id
+        if conn is None or session_id is None:
+            return
+        try:
+            response = await conn.prompt(
+                session_id=session_id, prompt=[TextContentBlock(type="text", text=text)]
+            )
+        except RequestError as exc:
+            self._notice(f"The agent answered with an error: {exc}", "error")
+        except ConnectionError:
+            return  # the exit watcher reports it
+        else:
+            reason = str(response.stop_reason)
+            if reason in _STOP_REASONS:
+                message, tone = _STOP_REASONS[reason]
+                self._notice(message, tone)
+        finally:
+            if self.status == RUNNING:
+                self.status = READY
+            self.cancelling = False
+            self._last_text = None
+            self._close_permissions(CANCELLED)
+            self._changed()
+
+    def _apply_update(self, update: Any) -> None:
+        kind = getattr(update, "session_update", None)
+        if kind in ("agent_message_chunk", "agent_thought_chunk"):
+            self._append_text(
+                AGENT if kind == "agent_message_chunk" else THOUGHT, _content_text(update.content)
+            )
+        elif kind == "tool_call":
+            entry = ToolEntry(
+                tool_call_id=update.tool_call_id,
+                title=update.title or "",
+                tool_kind=_tool_kind(update.kind),
+                status=update.status,
+                raw_input=update.raw_input,
+                raw_output=update.raw_output,
+            )
+            self._tools[entry.tool_call_id] = entry
+            self._append(entry)
+            self._last_text = None
+        elif kind == "tool_call_update":
+            tool = self._tools.get(update.tool_call_id)
+            if tool is None:
+                tool = ToolEntry(tool_call_id=update.tool_call_id)
+                self._tools[tool.tool_call_id] = tool
+                self._append(tool)
+                self._last_text = None
+            for name, value in (
+                ("title", update.title),
+                ("tool_kind", _tool_kind(update.kind)),
+                ("status", update.status),
+                ("raw_input", update.raw_input),
+                ("raw_output", update.raw_output),
+            ):
+                if value is not None:
+                    setattr(tool, name, value)
+            tool.touch()
+        else:
+            return  # plans, usage, commands, modes: not shown yet
+        self._changed()
+
+    def _append_text(self, kind: str, text: str) -> None:
+        last = self._last_text
+        if last is not None and last.kind == kind and self.entries and self.entries[-1] is last:
+            last.text += text
+            last.touch()
+            return
+        entry = TextEntry(kind=kind, text=text)
+        self._append(entry)
+        self._last_text = entry
+
+    async def _ask_permission(
+        self, tool_call: Any, options: list[PermissionOption]
+    ) -> RequestPermissionResponse:
+        tool = self._tools.get(getattr(tool_call, "tool_call_id", "") or "")
+        entry = PermissionEntry(
+            title=getattr(tool_call, "title", None)
+            or (tool.title if tool else "")
+            or "The agent asks to go on",
+            tool_kind=_tool_kind(getattr(tool_call, "kind", None)) or (tool.tool_kind if tool else None),
+            tool_call_id=getattr(tool_call, "tool_call_id", None),
+            raw_input=getattr(tool_call, "raw_input", None),
+            options=[PermissionChoice(o.option_id, o.name, str(o.kind)) for o in options],
+        )
+        self._append(entry)
+        self._last_text = None
+        if self.status != RUNNING or self.cancelling:
+            entry.state = CANCELLED
+            self._changed()
+            return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+        future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        self._waiting[entry.id] = future
+        self._changed()
+        try:
+            option_id = await future
+        except asyncio.CancelledError:
+            if entry.is_open:
+                entry.state = WITHDRAWN
+                entry.touch()
+                self._changed()
+            raise
+        finally:
+            self._waiting.pop(entry.id, None)
+        if option_id is None:
+            return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+        return RequestPermissionResponse(outcome=AllowedOutcome(option_id=option_id, outcome="selected"))
+
+    def _close_permissions(self, state: str) -> None:
+        for entry in self.open_permissions():
+            entry.state = state
+            entry.touch()
+            future = self._waiting.get(entry.id)
+            if future is not None and not future.done():
+                future.set_result(None)
+
+    # -- stopping --------------------------------------------------------------
+
+    async def _run_stop(self) -> None:
+        was_alive = self.alive
+        self.status = STOPPED
+        await self._shutdown()
+        if was_alive:
+            self._notice("Stopped.")
+
+    async def _shutdown(self) -> None:
+        """Answer what waits, close the connection, and end the process group."""
+        self._close_permissions(CANCELLED)
+        self.cancelling = False
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            with contextlib.suppress(Exception):
+                await conn.close()
+        proc = self._proc
+        if proc is None or proc.returncode is not None:
+            return
+        if proc.stdin is not None:
+            with contextlib.suppress(Exception):
+                proc.stdin.close()
+        for sig in (None, signal.SIGTERM, _SIGKILL):
+            if sig is not None:
+                _signal_group(proc.pid, sig)
+            try:
+                await asyncio.wait_for(proc.wait(), _KILL_GRACE_S)
+                return
+            except TimeoutError:
+                continue
+
+    async def _watch_exit(self, proc: asyncio.subprocess.Process) -> None:
+        code = await proc.wait()
+        _LIVE_GROUPS.discard(proc.pid)
+        if self._proc is proc:
+            self._proc = None
+        if self.status in (READY, RUNNING):
+            self.status = STOPPED
+            await self._shutdown()
+            self._notice(f"The agent exited (code {code}).", "warning", detail=self._log_tail())
+
+    def _kill_if_alive(self, pid: int) -> None:
+        if pid in _LIVE_GROUPS:
+            _signal_group(pid, _SIGKILL)
+
+    # -- internals -------------------------------------------------------------
+
+    def _log_tail(self) -> str | None:
+        try:
+            lines = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        tail = "\n".join(lines[-_LOG_TAIL_LINES:])[-_LOG_TAIL_CHARS:]
+        return tail or None
+
+    def _notice(self, text: str, tone: str = "info", *, detail: str | None = None) -> None:
+        self._append(NoticeEntry(kind=NOTICE, text=text, tone=tone, detail=detail))
+        self._last_text = None
+        self._changed()
+
+    def _append(self, entry: Entry) -> None:
+        self.entries.append(entry)
+
+    def _changed(self) -> None:
+        if not self._disposed:
+            self._notify_cb(self.id)
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._task_done)
+
+    def _task_done(self, task: asyncio.Task[Any]) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("chat %s: task failed", self.id, exc_info=task.exception())
+
+
+def preview(value: Any, limit: int = 600) -> str:
+    """Return ``value`` as short JSON text for showing a tool's input or output."""
+    if value is None:
+        return ""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str, indent=1)
+    return text if len(text) <= limit else text[:limit] + "…"

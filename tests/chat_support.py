@@ -1,0 +1,68 @@
+"""Helpers for the chat tests: the scripted agent's profile and waiting on a chat."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from haybale_agents.chat.profiles import AgentProfile
+from haybale_agents.chat.session import Chat
+
+AGENT = Path(__file__).parent / "fixtures" / "scripted_agent.py"
+
+
+def scripted_profile(**changes: object) -> AgentProfile:
+    """Return a profile that starts the scripted agent with this interpreter."""
+    fields: dict[str, object] = {
+        "name": "scripted",
+        "label": "Scripted",
+        "command": (sys.executable, str(AGENT)),
+        "principal": "chat-test",
+        "env": ("SCRIPTED_SECRET",),
+    }
+    fields.update(changes)
+    return AgentProfile(**fields)  # type: ignore[arg-type]
+
+
+def make_chat(project_root: Path | None, **changes: object) -> tuple[Chat, list[str]]:
+    """Return a chat with the scripted agent, and the list its notifications go to."""
+    seen: list[str] = []
+    chat = Chat("test", scripted_profile(**changes), project_root=project_root, notify=seen.append)
+    return chat, seen
+
+
+async def until(predicate: Callable[[], bool], timeout: float = 20.0) -> None:
+    """Wait until ``predicate()`` holds; fail after ``timeout`` seconds."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out waiting for the chat")
+        await asyncio.sleep(0.02)
+
+
+def last_text(chat: Chat, kind: str = "agent") -> str:
+    """Return the text of the chat's last entry of ``kind``."""
+    for entry in reversed(chat.entries):
+        if entry.kind == kind:
+            return getattr(entry, "text", "")
+    return ""
+
+
+def process_gone(pid: int) -> bool:
+    """Return whether no process ``pid`` runs; on Linux a zombie counts as gone."""
+    if Path("/proc/self/stat").exists():
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].startswith("Z")
+        except FileNotFoundError:
+            return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
