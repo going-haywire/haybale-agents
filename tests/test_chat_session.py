@@ -225,6 +225,22 @@ def test_cancel_stops_a_running_turn(chat_home: Path, chat_project: Path) -> Non
     asyncio.run(run())
 
 
+def test_a_turn_the_agent_cancels_itself_is_not_called_cancelled(
+    chat_home: Path, chat_project: Path
+) -> None:
+    async def run() -> None:
+        chat, _ = make_chat(chat_project)
+        await _ready(chat)
+        await _turn(chat, "/give-up")
+        chat.stop()
+        await chat.wait_idle()
+        texts = [n.text for n in _notices(chat)]
+        assert "The agent ended the turn." in texts
+        assert "Cancelled." not in texts
+
+    asyncio.run(run())
+
+
 def test_an_agent_that_exits_is_reported_with_its_log(chat_home: Path, chat_project: Path) -> None:
     async def run() -> None:
         chat, _ = make_chat(chat_project)

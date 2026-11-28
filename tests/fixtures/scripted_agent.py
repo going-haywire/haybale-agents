@@ -13,6 +13,7 @@ It echoes a prompt back in two chunks, unless the prompt is one of these:
 - ``/tool``: reports a tool call, completes it, then says ``done``.
 - ``/permit``: asks permission for an edit, then says which option it got.
 - ``/slow``: says ``working``, then waits until the turn is cancelled.
+- ``/give-up``: ends the turn with the stop reason ``cancelled`` nobody asked for.
 - ``/exit``: exits with code 3 in the middle of the turn.
 - ``/stderr``: writes 300 kB to stderr, then says ``survived``.
 - ``/spawn``: starts a child process and answers with its pid.
@@ -148,6 +149,9 @@ class ScriptedAgent(Agent):
                 await asyncio.wait_for(cancelled.wait(), 30)
             except TimeoutError:
                 return PromptResponse(stop_reason="end_turn")
+            return PromptResponse(stop_reason="cancelled")
+        elif text == "/give-up":
+            await self._say(session_id, "giving up")
             return PromptResponse(stop_reason="cancelled")
         elif text == "/exit":
             await self._say(session_id, "bye")

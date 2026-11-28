@@ -510,7 +510,10 @@ class Chat:
             return  # the exit watcher reports it
         else:
             reason = str(response.stop_reason)
-            if reason in _STOP_REASONS:
+            if reason == "cancelled" and not self.cancelling:
+                # Nobody pressed Cancel: the agent ended the turn itself, e.g. after a rejection.
+                self._notice("The agent ended the turn.")
+            elif reason in _STOP_REASONS:
                 message, tone = _STOP_REASONS[reason]
                 self._notice(message, tone)
         finally:
