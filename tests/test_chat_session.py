@@ -340,6 +340,51 @@ def test_a_volume_moved_to_a_missing_folder_keeps_the_agent_from_starting(
     asyncio.run(run(), loop_factory=loop_factory)
 
 
+def test_an_agent_whose_principal_left_the_roster_does_not_start(
+    loop_factory: Any, roster: Any, chat_home: Path, chat_project: Path
+) -> None:
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, principal="chat-gone")
+        chat.start()
+        await until(lambda: chat.status == FAILED)
+        await chat.wait_idle()
+        assert "'chat-gone' is not in the roster" in _notices(chat)[-1].text
+        assert chat._proc is None
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_an_agent_starts_in_the_volume_its_profile_names(
+    loop_factory: Any, chat_home: Path, chat_project: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "shared-work"
+    folder.mkdir()
+    ensure_volume("user:volume:work", label="Work", description="", location=folder)
+
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, volume_key="user:volume:work")
+        chat.start()
+        await until(lambda: chat.status == READY)
+        assert chat.cwd == folder
+        chat.stop()
+        await chat.wait_idle()
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_a_named_volume_that_is_missing_keeps_the_agent_from_starting(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, volume_key="user:volume:nowhere")
+        chat.start()
+        await until(lambda: chat.status == FAILED)
+        await chat.wait_idle()
+        assert "user:volume:nowhere" in _notices(chat)[-1].text
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
 def test_kill_ends_the_agent_and_what_it_started(
     loop_factory: Any, chat_home: Path, chat_project: Path
 ) -> None:

@@ -1,10 +1,12 @@
-"""ChatEditor — a chat with an agent, in the ASIDE slot.
+"""ChatEditor — the chats with agents, in the ASIDE slot, one sub-tab per chat.
 
-One tab, for admins only until agents can be shown by tier. It shows the shared
-chat of ``ChatState``: the agent's answer as it streams, its tool calls with their
-status, and its permission requests as cards with the agent's own options, which
-wait for a person. Changes reach every session in place; only a change of profile
-redraws the whole tab. The tab's badge counts the permission requests waiting.
+An admin starts an agent in the Agents editor; its chat opens here, and every
+session whose tier reaches the agent's gets its sub-tab (``chat.access``), compared
+against the roster at every redraw. A chat shows the agent's answer as it streams,
+its tool calls with their status, and its permission requests as cards with the
+agent's own options, which wait for a person. Changes reach every session in place;
+a chat started or closed redraws the tab. The tab's badge counts the permission
+requests waiting in the chats this session sees.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
-from haybale_agents.chat.profiles import ProfileError
+from haybale_agents.chat.access import Principals, may_see, may_write, read_principals
 from haybale_agents.chat.session import (
     FAILED,
     READY,
@@ -24,7 +26,7 @@ from haybale_agents.chat.session import (
     ChatBusy,
     preview,
 )
-from haybale_agents.chat.signals import ChatChanged
+from haybale_agents.chat.signals import ChatChanged, ShowChat
 from haybale_agents.chat.transcript import (
     AGENT,
     ANSWERED,
@@ -39,8 +41,18 @@ from haybale_agents.chat.transcript import (
     ToolEntry,
     transcript_markdown,
 )
-from haybale_agents.states.chat_state import SHARED_CHAT, ChatState
-from haywire.api.workbench import AccessTier, BaseEditor, SlotName, editor, hui, react_on
+from haybale_agents.states.chat_state import ChatState
+from haybale_agents.states.chat_view import ChatView
+from haywire.api.workbench import (
+    AccessTier,
+    BaseEditor,
+    SlotName,
+    confirm_modal,
+    editor,
+    hui,
+    react_on,
+    resolve_tier,
+)
 
 if TYPE_CHECKING:
     from nicegui.element import Element
@@ -49,11 +61,7 @@ if TYPE_CHECKING:
 
 ICON = "forum"
 
-EXAMPLE_PROFILE = """[agents.opencode]
-label = "OpenCode"
-command = ["opencode", "acp"]
-principal = "chat-opencode"   # a roster agent principal
-env = []                      # names of variables to pass through"""
+LOCAL_ONLY_TEXT = "Only sessions on the studio's machine can write to this agent."
 
 _STATUS_TEXT = {
     STOPPED: "Stopped",
@@ -77,24 +85,32 @@ _NOTICE_TONES = {"info": "--hw-text-dim", "warning": "--hw-warning", "error": "-
     label="Chat",
     icon=ICON,
     default_slot=SlotName.ASIDE,
-    description="Chat with an agent; it reaches the studio through the Farmhand bridge.",
-    requires=AccessTier.ADMIN,
+    description="Chat with the agents an admin started; they reach the studio through the Farmhand bridge.",
+    requires=AccessTier.VIEW,
 )
 class ChatEditor(BaseEditor):
-    """Talk to the agent of the profiles file; it acts in the studio as its own agent principal.
+    """The agents an admin started, one sub-tab each; you see those your tier reaches.
 
-    *Send* starts the agent if it is not running. While it works, *Cancel* asks it
-    to stop. When it asks for permission, a card shows the options it offers;
-    nothing is answered for you. The copy button in the header puts the whole
-    conversation on the clipboard as Markdown. The agent's own tools (shell, files, web) are the
-    harness's: the chat shows what the agent reports, but cannot stop what it does
-    outside the studio.
+    An agent counts as its principal's tier, and as at least ``edit`` when its
+    harness keeps its own tools. *Send* asks the agent; while it works, *Cancel*
+    asks it to stop. When it asks for permission, a card shows the options it
+    offers; nothing is answered for you. A profile marked *local only* takes prompts
+    and answers only from a browser on the studio's machine. Admins stop an agent
+    or close its chat here, and start agents in the Agents editor. The copy button
+    puts the conversation on the clipboard as Markdown. The agent's own tools
+    (shell, files, web) are the harness's: the chat shows what the agent reports,
+    but cannot stop what it does outside the studio.
     """
 
     def __init__(self, wrapper: EditorWrapper) -> None:
         super().__init__(wrapper)
         self._context: SessionContext | None = None
+        self._principals: Principals = None
+        self._shown_ids: tuple[str, ...] = ()
         self._chat: Chat | None = None
+        self._can_write = False
+        self._tab_row: ui.element | None = None
+        self._tabs_shown: tuple[tuple[str, int, bool, str], ...] | None = None
         self._list: ui.column | None = None
         self._scroll: ui.scroll_area | None = None
         self._footer: ui.element | None = None
@@ -108,6 +124,12 @@ class ChatEditor(BaseEditor):
     def _state(self, context: SessionContext) -> ChatState:
         return context.app_data[ChatState]
 
+    def _view(self, context: SessionContext) -> ChatView | None:
+        try:
+            return context.data[ChatView]
+        except KeyError:
+            return None
+
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
@@ -116,26 +138,29 @@ class ChatEditor(BaseEditor):
         self._context = context
         self._reset()
         state = self._state(context)
+        self._principals = read_principals()
+        chats = state.visible_chats(context.principal, self._principals)
+        self._shown_ids = tuple(chat.id for chat in chats)
+        admin = self._is_admin()
         with container:
-            try:
-                chat = state.shared_chat()
-            except ProfileError as exc:
-                with ui.column().classes("w-full items-center gap-2 p-3"):
-                    hui.empty_state("The agent profile has a problem", icon=ICON, hint=str(exc))
-                    self._reread_button()
-                return
-            if chat is None:
-                with ui.column().classes("w-full items-center gap-2 p-3"):
+            if not chats:
+                with ui.column().classes("w-full items-center gap-2 p-3").mark("chat-none"):
                     hui.empty_state(
-                        "No agent profile",
+                        "No agent is running",
                         icon=ICON,
-                        hint=f"Write one into {state.profiles_path}.",
+                        hint="Start one in the Agents editor." if admin else "An admin starts agents.",
                     )
-                    hui.code_snippet(EXAMPLE_PROFILE, label="For example")
-                    self._reread_button()
                 return
+            view = self._view(context)
+            selected = view.selected if view is not None else None
+            chat = next((c for c in chats if c.id == selected), chats[0])
+            if view is not None:
+                view.selected = chat.id
             self._chat = chat
+            self._can_write = may_write(chat.profile, context)
             with ui.column().classes("w-full h-full gap-0 no-wrap"):
+                self._tab_row = ui.element("div").classes("w-full").mark("chat-tabs")
+                self._draw_tabs(chats)
                 with hui.panel_header(chat.profile.label, icon=ICON):
                     self._status = hui.hint("").classes("ml-auto").mark("chat-status")
                     hui.icon_action(
@@ -159,16 +184,57 @@ class ChatEditor(BaseEditor):
                 )
         self._sync()
 
-    def _reread_button(self) -> None:
-        hui.button("Read the file again", icon="refresh", on_click=self.wrapper.redraw).mark("chat-reread")
+    def _is_admin(self) -> bool:
+        return resolve_tier(self._principal()).satisfies(AccessTier.ADMIN)
 
     def _reset(self) -> None:
         self._chat = None
+        self._can_write = False
+        self._tab_row = None
+        self._tabs_shown = None
         self._list = self._scroll = self._footer = None
         self._status = self._where = None
         self._prompt = None
         self._views = {}
         self._footer_shown = None
+
+    def _tab_key(self, chats: list[Chat]) -> tuple[tuple[str, int, bool, str], ...]:
+        return tuple((c.id, len(c.open_permissions()), c.busy, c.profile.label) for c in chats)
+
+    def _draw_tabs(self, chats: list[Chat]) -> None:
+        """One sub-tab per chat this session sees, like the graph editor's level bar."""
+        if self._tab_row is None or self._chat is None:
+            return
+        self._tabs_shown = self._tab_key(chats)
+        admin = self._is_admin()
+        self._tab_row.clear()
+        with self._tab_row:
+            with (
+                ui.tabs(value=self._chat.id, on_change=lambda e: self._select(e.value))
+                .props("dense align=left")
+                .classes("hw-slot-bar-tabs")
+                .style("min-height: 28px;")
+            ):
+                for chat in chats:
+                    with ui.tab(name=chat.id, label="").props("no-caps").mark(f"chat-tab-{chat.id}"):
+                        with ui.row().classes("items-center gap-1 no-wrap"):
+                            ui.label(chat.profile.label).classes("text-xs")
+                            waiting = len(chat.open_permissions())
+                            if waiting:
+                                hui.count_badge(waiting, tone="warning")
+                            elif chat.busy:
+                                ui.spinner(size="10px")
+                            if admin:
+                                (
+                                    ui.button(
+                                        icon=hui.icon.close,
+                                        on_click=lambda _e, c=chat: self._confirm_close(c),
+                                    )
+                                    .props("flat round dense size=xs")
+                                    .classes("hw-tab-close -mr-1")
+                                    .on("click.stop", lambda _e: None)
+                                    .mark(f"chat-close-{chat.id}")
+                                )
 
     def _sync(self) -> None:
         """Bring the tab up to the chat: header, new or changed entries, and the footer."""
@@ -264,7 +330,7 @@ class ChatEditor(BaseEditor):
                     hui.tag(entry.tool_kind)
             if entry.raw_input is not None:
                 hui.code_snippet(preview(entry.raw_input), copyable=False)
-            if entry.is_open:
+            if entry.is_open and self._can_write:
                 with ui.row().classes("w-full gap-1"):
                     for option in entry.options:
                         button = ui.button(
@@ -294,27 +360,38 @@ class ChatEditor(BaseEditor):
         draft = self._prompt.value if self._prompt is not None else ""
         self._footer.clear()
         with self._footer:
-            self._prompt = (
-                ui.textarea(placeholder="Ask the agent… (Ctrl+Enter sends)", value=draft)
-                .props("dense outlined autogrow")
-                .classes("w-full text-sm")
-                .mark("chat-prompt")
-            )
-            self._prompt.on("keydown.ctrl.enter", self._send)
-            self._prompt.on("keydown.meta.enter", self._send)
+            if self._can_write:
+                self._prompt = (
+                    ui.textarea(placeholder="Ask the agent… (Ctrl+Enter sends)", value=draft)
+                    .props("dense outlined autogrow")
+                    .classes("w-full text-sm")
+                    .mark("chat-prompt")
+                )
+                self._prompt.on("keydown.ctrl.enter", self._send)
+                self._prompt.on("keydown.meta.enter", self._send)
+            else:
+                self._prompt = None
+                hui.hint(LOCAL_ONLY_TEXT).mark("chat-local-only")
             with ui.row().classes("w-full items-center gap-1"):
-                if chat.alive:
-                    ui.button("Stop agent", on_click=self._stop).props("flat dense no-caps").mark(
-                        "chat-stop"
-                    ).tooltip("End the agent's process")
+                if self._is_admin():
+                    if chat.alive:
+                        ui.button("Stop agent", on_click=self._stop).props("flat dense no-caps").mark(
+                            "chat-stop"
+                        ).tooltip("End the agent's process")
+                    else:
+                        ui.button("Start again", on_click=self._restart).props("flat dense no-caps").mark(
+                            "chat-restart"
+                        )
                 ui.element("div").classes("flex-1")
+                if not self._can_write:
+                    return
                 if chat.status == RUNNING:
                     cancel = ui.button("Cancel", on_click=self._cancel).props("flat dense no-caps")
                     cancel.mark("chat-cancel")
                     if chat.cancelling:
                         cancel.disable()
                 ui.button("Send", on_click=self._send).props("dense no-caps").mark("chat-send").set_enabled(
-                    chat.status in (READY, STOPPED, FAILED)
+                    chat.status == READY
                 )
 
     def draw_tab(self, context: SessionContext, *, orientation: Any) -> None:
@@ -333,10 +410,9 @@ class ChatEditor(BaseEditor):
                 ui.spinner(size="12px")
 
     def _tab_state(self, context: SessionContext) -> tuple[int, bool]:
-        chat = self._state(context).chat(SHARED_CHAT)
-        if chat is None:
-            return 0, False
-        return len(chat.open_permissions()), chat.busy
+        state = self._state(context)
+        chats = [c for c in (state.chat(i) for i in self._shown_ids) if c is not None]
+        return sum(len(c.open_permissions()) for c in chats), any(c.busy for c in chats)
 
     # ------------------------------------------------------------------
     # Actions
@@ -345,18 +421,37 @@ class ChatEditor(BaseEditor):
     def _principal(self) -> str | None:
         return self._context.principal if self._context is not None else None
 
+    def _allowed(self, *, write: bool = True) -> bool:
+        """Check the rules again, from the roster now; a session that lost access redraws."""
+        chat, context = self._chat, self._context
+        if chat is None or context is None:
+            return False
+        if not may_see(chat.profile, context.principal, read_principals()):
+            ui.notify("You no longer have access to this agent.", type="warning")
+            self.wrapper.redraw()
+            return False
+        if write and not may_write(chat.profile, context):
+            ui.notify(LOCAL_ONLY_TEXT, type="warning")
+            return False
+        return True
+
+    def _select(self, chat_id: str) -> None:
+        if self._context is None or self._chat is None or chat_id == self._chat.id:
+            return
+        view = self._view(self._context)
+        if view is not None:
+            view.selected = chat_id
+        self.wrapper.redraw()
+
     def _send(self) -> None:
         chat, prompt = self._chat, self._prompt
-        if chat is None or prompt is None:
+        if chat is None or prompt is None or not self._allowed():
             return
         text = str(prompt.value or "").strip()
         if not text:
             return
         try:
-            if chat.status in (STOPPED, FAILED):
-                chat.start(by=self._principal(), then_send=text)
-            else:
-                chat.send(text, by=self._principal())
+            chat.send(text, by=self._principal())
         except ChatBusy as exc:
             ui.notify(str(exc), type="warning")
             return
@@ -374,15 +469,38 @@ class ChatEditor(BaseEditor):
         return transcript_markdown(chat.entries, agent=agent, title=f"Chat with {agent}")
 
     def _cancel(self) -> None:
-        if self._chat is not None:
+        if self._chat is not None and self._allowed():
             self._chat.cancel()
 
     def _stop(self) -> None:
-        if self._chat is not None:
+        if self._chat is not None and self._is_admin():
             self._chat.stop()
 
+    def _restart(self) -> None:
+        if self._chat is None or self._context is None or not self._is_admin():
+            return
+        try:
+            self._state(self._context).start(self._chat.id, by=self._principal())
+        except Exception as exc:  # ProfileError, ChatRefused: shown, nothing started
+            ui.notify(str(exc), type="warning")
+
+    def _confirm_close(self, chat: Chat) -> None:
+        if not self._is_admin():
+            return
+        confirm_modal(
+            title=f"Close the chat with {chat.profile.label}?",
+            message="Its agent stops and its conversation is gone, for everyone.",
+            confirm_label="Close",
+            danger=True,
+            on_confirm=lambda: self._close(chat.id),
+        )
+
+    def _close(self, chat_id: str) -> None:
+        if self._context is not None and self._is_admin():
+            self._state(self._context).close(chat_id)
+
     def _answer(self, entry_id: str, option_id: str) -> None:
-        if self._chat is None:
+        if self._chat is None or not self._allowed():
             return
         try:
             self._chat.answer(entry_id, option_id, by=self._principal())
@@ -395,17 +513,32 @@ class ChatEditor(BaseEditor):
 
     @react_on(ChatChanged)
     def _on_chat_changed(self, context: SessionContext, signal: ChatChanged) -> None:
-        """Show the change in place; redraw only when the tab shows no chat yet."""
-        if signal.chat_id != SHARED_CHAT:
-            return
-        if self._chat is None or self._state(context).chat(SHARED_CHAT) is not self._chat:
+        """Show the change in place; redraw when a chat this session sees came or went."""
+        state = self._state(context)
+        # The roster as read at the last redraw: streamed text must not read it 20 times a second.
+        chats = state.visible_chats(context.principal, self._principals)
+        ids = tuple(c.id for c in chats)
+        if ids != self._shown_ids or (
+            self._chat is not None and state.chat(self._chat.id) is not self._chat
+        ):
             self.wrapper.redraw()
         else:
-            self._sync()
+            if self._chat is not None and signal.chat_id == self._chat.id:
+                self._sync()
+            if self._tab_key(chats) != self._tabs_shown:
+                self._draw_tabs(chats)
         tab = self._tab_state(context)
         if tab != self._tab_shown:
             self._tab_shown = tab
             self.wrapper.refresh_tab_bar()
+
+    @react_on(ShowChat)
+    def _on_show_chat(self, context: SessionContext, signal: ShowChat) -> None:
+        """Show the chat an admin just started from this session."""
+        view = self._view(context)
+        if view is not None:
+            view.selected = signal.chat_id
+        self.wrapper.redraw()
 
     def cleanup(self) -> None:
         self._context = None

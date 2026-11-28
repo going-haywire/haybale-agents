@@ -1,24 +1,33 @@
-"""Agent profiles: which harness the studio starts, and as which agent principal.
+"""Agent profiles: which harness the studio starts, as which agent principal, and where.
 
-An admin writes them by hand into ``~/.haywire/db/haybale_agents/profiles.toml``, a
-per-user file, never into a setting a workspace can override (a cloned project must
-not be able to set a command line the studio runs)::
+An admin makes them in the Agents editor, which writes
+``~/.haywire/db/haybale_agents/profiles.toml``: a per-user file, never a setting a
+workspace can override (a cloned project must not be able to set a command line the
+studio runs). The file can also be written by hand; the editor keeps its comments::
 
     [agents.opencode]
     label = "OpenCode"
     command = ["opencode", "acp"]
     principal = "chat-opencode"   # a roster agent principal
     env = ["OPENCODE_CONFIG"]     # names of variables passed through from the studio
+    volume = "haywire-core:volume:project"  # left out: the agent's own volume
+    own_tools = "locked"          # open (default) / locked / sandboxed
+    local_only = true             # only sessions on the studio's machine may write (default)
 
-The agent starts in its own volume, ``haybale-agents:volume:<name>``.
+Without ``volume`` the agent starts in its own volume, ``haybale-agents:volume:<name>``.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import threading
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+import tomlkit
 
 from haywire.api import library_storage_dir
 
@@ -26,13 +35,25 @@ PROFILES_FILENAME = "profiles.toml"
 
 LIBRARY_ID = "haybale-agents"
 
+PROJECT_VOLUME = "haywire-core:volume:project"
+"""The volume that is the open project's folder."""
+
+OPEN = "open"
+LOCKED = "locked"
+SANDBOXED = "sandboxed"
+OWN_TOOLS = (OPEN, LOCKED, SANDBOXED)
+"""What the admin declares about the harness's own tools (shell, files, web)."""
+
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_KEYS = {"label", "command", "principal", "env"}
+_VOLUME_RE = re.compile(r"^[^:\s]+:volume:[^\s]+$")
+_KEYS = {"label", "command", "principal", "env", "volume", "own_tools", "local_only"}
+
+_WRITE_LOCK = threading.Lock()
 
 
 class ProfileError(ValueError):
-    """The profiles file cannot be read, or a profile in it is incomplete or wrong."""
+    """The profiles file cannot be read or written, or a profile in it is incomplete or wrong."""
 
 
 @dataclass(frozen=True)
@@ -40,7 +61,7 @@ class AgentProfile:
     """One agent the studio can start."""
 
     name: str
-    """The profile's key in the file; also names its volume."""
+    """The profile's key in the file; also names its own volume."""
     label: str
     command: tuple[str, ...]
     """The harness command line; the first item is looked up on ``PATH``."""
@@ -48,11 +69,27 @@ class AgentProfile:
     """The roster agent principal the Farmhand bridge connects as."""
     env: tuple[str, ...] = ()
     """Names of environment variables passed from the studio's environment to the agent."""
+    volume_key: str | None = None
+    """The volume the agent starts in; ``None`` for its own."""
+    own_tools: str = OPEN
+    """``open``, ``locked`` or ``sandboxed``: the admin's declaration about the harness's tools."""
+    local_only: bool = True
+    """Only sessions on the studio's machine may write to the agent."""
 
     @property
     def volume(self) -> str:
         """Return the key of the volume the agent starts in."""
-        return volume_key(self.name)
+        return self.volume_key or volume_key(self.name)
+
+    @property
+    def uses_own_volume(self) -> bool:
+        """Return whether the agent starts in its own volume."""
+        return self.volume == volume_key(self.name)
+
+    @property
+    def tools_open(self) -> bool:
+        """Return whether the harness keeps its own tools (it then counts as at least ``edit``)."""
+        return self.own_tools == OPEN
 
 
 def volume_key(name: str) -> str:
@@ -89,6 +126,113 @@ def load_profiles(path: Path | None = None) -> list[AgentProfile]:
     return [_profile(name, table) for name, table in agents.items()]
 
 
+def check_profile(profile: AgentProfile) -> None:
+    """Check ``profile`` as the file's reader would.
+
+    Raises:
+        ProfileError: If a field is wrong.
+    """
+    _profile(profile.name, _table(profile))
+
+
+def save_profile(profile: AgentProfile, path: Path | None = None, *, new: bool = False) -> None:
+    """Write ``profile`` into the file, replacing the profile of the same name.
+
+    Everything else in the file stays as it was, comments included.
+
+    Args:
+        profile: The profile to write.
+        path: The file (default: :func:`profiles_path`).
+        new: Refuse when a profile of that name exists already.
+
+    Raises:
+        ProfileError: If the profile is wrong, the file has an error, or ``new`` and the
+            name is taken.
+    """
+    check_profile(profile)
+    path = path if path is not None else profiles_path()
+    with _WRITE_LOCK:
+        doc = _read_doc(path)
+        agents = doc.get("agents")
+        if agents is None:
+            agents = tomlkit.table(is_super_table=True)
+            doc["agents"] = agents
+        if new and profile.name in agents:
+            raise ProfileError(f"A profile named {profile.name!r} exists already.")
+        table = agents.get(profile.name)
+        if table is None:
+            table = tomlkit.table()
+            agents[profile.name] = table
+        values = _table(profile)
+        for key in list(table):
+            if key not in values:
+                del table[key]
+        for key, value in values.items():
+            if table.get(key) != value:
+                table[key] = value
+        _replace_file(path, tomlkit.dumps(doc))
+
+
+def delete_profile(name: str, path: Path | None = None) -> bool:
+    """Remove profile ``name`` from the file; return whether it was there.
+
+    Raises:
+        ProfileError: If the file has an error.
+    """
+    path = path if path is not None else profiles_path()
+    with _WRITE_LOCK:
+        doc = _read_doc(path)
+        agents = doc.get("agents")
+        if agents is None or name not in agents:
+            return False
+        del agents[name]
+        _replace_file(path, tomlkit.dumps(doc))
+        return True
+
+
+def _read_doc(path: Path) -> Any:
+    """Return the file as a tomlkit document, refusing a file whose profiles are wrong."""
+    load_profiles(path)  # never write over a file with an error: the admin's text would be lost
+    if not path.is_file():
+        return tomlkit.document()
+    try:
+        return tomlkit.parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomlkit.exceptions.ParseError) as exc:
+        raise ProfileError(f"{path}: {exc}") from exc
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """Write ``text`` to a temporary file next to ``path``, then rename it over it."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            temp.write_text(text, encoding="utf-8")
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ProfileError(f"{path}: {exc}") from exc
+
+
+def _table(profile: AgentProfile) -> dict[str, Any]:
+    """Return the file's table for ``profile``; defaults are left out, except ``local_only``."""
+    table: dict[str, Any] = {
+        "label": profile.label,
+        "command": list(profile.command),
+        "principal": profile.principal,
+    }
+    if profile.env:
+        table["env"] = list(profile.env)
+    if profile.volume_key and not profile.uses_own_volume:
+        table["volume"] = profile.volume_key
+    if profile.own_tools != OPEN:
+        table["own_tools"] = profile.own_tools
+    # Written even at its default: whether a remote session may write is worth reading in the file.
+    table["local_only"] = profile.local_only
+    return table
+
+
 def _profile(name: str, table: object) -> AgentProfile:
     where = f"[agents.{name}]"
     if not _NAME_RE.match(name):
@@ -114,6 +258,22 @@ def _profile(name: str, table: object) -> AgentProfile:
     label = table.get("label", name)
     if not isinstance(label, str) or not label.strip():
         raise ProfileError(f"{where}: 'label' must be a non-empty string")
+    volume = table.get("volume")
+    if volume is not None and (not isinstance(volume, str) or not _VOLUME_RE.match(volume)):
+        raise ProfileError(f"{where}: 'volume' must be a volume key such as {PROJECT_VOLUME!r}")
+    own_tools = table.get("own_tools", OPEN)
+    if own_tools not in OWN_TOOLS:
+        raise ProfileError(f"{where}: 'own_tools' must be one of {', '.join(OWN_TOOLS)}")
+    local_only = table.get("local_only", True)
+    if not isinstance(local_only, bool):
+        raise ProfileError(f"{where}: 'local_only' must be true or false")
     return AgentProfile(
-        name=name, label=label, command=tuple(command), principal=principal.strip(), env=tuple(env)
+        name=name,
+        label=label.strip(),
+        command=tuple(command),
+        principal=principal.strip(),
+        env=tuple(env),
+        volume_key=None if volume is None or volume == volume_key(name) else volume,
+        own_tools=own_tools,
+        local_only=local_only,
     )
