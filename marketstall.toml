@@ -1,0 +1,16 @@
+# marketstall.toml — share this file's raw URL so others can subscribe to your library feed
+# Run: haywire share   to update this file
+
+[[haybales]]
+name = "haybale-agents"
+label = "Haybale Agents"
+version = "0.0.1"
+require = "haywire-core>=0.6.6"
+description = "Local library for haybale-agents project"
+source = "pypi"
+install_spec = "haybale-agents==0.0.1"
+tags = [ "experimental", "project-local",]
+on_reload = "none"
+origin = "https://github.com/going-haywire/haybale-agents"
+origin_provider = "github"
+
