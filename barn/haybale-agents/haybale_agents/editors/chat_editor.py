@@ -37,6 +37,7 @@ from haybale_agents.chat.transcript import (
     PermissionEntry,
     TextEntry,
     ToolEntry,
+    transcript_markdown,
 )
 from haybale_agents.states.chat_state import SHARED_CHAT, ChatState
 from haywire.api.workbench import AccessTier, BaseEditor, SlotName, editor, hui, react_on
@@ -84,7 +85,8 @@ class ChatEditor(BaseEditor):
 
     *Send* starts the agent if it is not running. While it works, *Cancel* asks it
     to stop. When it asks for permission, a card shows the options it offers;
-    nothing is answered for you. The agent's own tools (shell, files, web) are the
+    nothing is answered for you. The copy button in the header puts the whole
+    conversation on the clipboard as Markdown. The agent's own tools (shell, files, web) are the
     harness's: the chat shows what the agent reports, but cannot stop what it does
     outside the studio.
     """
@@ -136,6 +138,9 @@ class ChatEditor(BaseEditor):
             with ui.column().classes("w-full h-full gap-0 no-wrap"):
                 with hui.panel_header(chat.profile.label, icon=ICON):
                     self._status = hui.hint("").classes("ml-auto").mark("chat-status")
+                    hui.icon_action(
+                        hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
+                    ).mark("chat-copy")
                 with ui.column().classes("w-full gap-0 px-3 py-1"):
                     self._where = hui.hint("").mark("chat-where")
                     if context.principal is None:
@@ -356,6 +361,17 @@ class ChatEditor(BaseEditor):
             ui.notify(str(exc), type="warning")
             return
         prompt.set_value("")
+
+    async def _copy(self) -> None:
+        chat = self._chat
+        if chat is None:
+            return
+        await hui.perform_copy(self._markdown(chat))
+
+    @staticmethod
+    def _markdown(chat: Chat) -> str:
+        agent = chat.agent_name or chat.profile.label
+        return transcript_markdown(chat.entries, agent=agent, title=f"Chat with {agent}")
 
     def _cancel(self) -> None:
         if self._chat is not None:

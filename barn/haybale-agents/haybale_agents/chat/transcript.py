@@ -9,6 +9,7 @@ editor redraws only the entries whose ``rev`` it has not shown.
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -126,3 +127,54 @@ class NoticeEntry(Entry):
     """``info``, ``warning`` or ``error``."""
     detail: str | None = None
     """Longer text shown folded, such as the end of the agent's log."""
+
+
+def _compact(value: Any, limit: int = 600) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _quote(text: str) -> str:
+    return "\n".join(f"> {line}" if line else ">" for line in text.splitlines())
+
+
+def transcript_markdown(entries: list[Entry], *, agent: str, title: str | None = None) -> str:
+    """Return the conversation as Markdown, to copy and paste elsewhere.
+
+    Args:
+        entries: The chat's transcript, in order.
+        agent: The name that heads the agent's answers.
+        title: A first heading; ``None`` leaves it out.
+    """
+    blocks: list[str] = [f"# {title}"] if title else []
+    for entry in entries:
+        if isinstance(entry, TextEntry):
+            if entry.kind == USER:
+                blocks.append(f"**{entry.by or 'You'}:**\n\n{entry.text}")
+            elif entry.kind == THOUGHT:
+                blocks.append(_quote(f"*Thinking:* {entry.text}"))
+            else:
+                blocks.append(f"**{agent}:**\n\n{entry.text}")
+        elif isinstance(entry, ToolEntry):
+            kind = f" ({entry.tool_kind})" if entry.tool_kind else ""
+            lines = [f"- Tool: {entry.title or entry.tool_call_id}{kind}, {entry.status or 'reported'}"]
+            if entry.raw_input is not None:
+                lines.append(f"  - input: `{_compact(entry.raw_input)}`")
+            if entry.raw_output is not None:
+                lines.append(f"  - output: `{_compact(entry.raw_output)}`")
+            blocks.append("\n".join(lines))
+        elif isinstance(entry, PermissionEntry):
+            kind = f" ({entry.tool_kind})" if entry.tool_kind else ""
+            if entry.state == ANSWERED:
+                by = f" by {entry.answered_by}" if entry.answered_by else ""
+                outcome = f"answered {entry.chosen_name() or entry.chosen}{by}"
+            else:
+                outcome = entry.state
+            options = ", ".join(option.name for option in entry.options)
+            blocks.append(f"- Permission asked: {entry.title}{kind}; options {options}; {outcome}")
+        elif isinstance(entry, NoticeEntry):
+            text = f"*{entry.text}*"
+            if entry.detail:
+                text += f"\n\n```text\n{entry.detail}\n```"
+            blocks.append(text)
+    return "\n\n".join(blocks) + "\n"

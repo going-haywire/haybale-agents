@@ -83,6 +83,7 @@ _STOP_REASONS = {
 _LOG_TAIL_LINES = 20
 _LOG_TAIL_CHARS = 4000
 _KILL_GRACE_S = 2.0
+_BRIDGE_CHECK_S = 60.0
 
 
 class ChatBusy(RuntimeError):
@@ -136,6 +137,30 @@ def _library_version() -> str:
         return metadata.version("haybale-agents")
     except metadata.PackageNotFoundError:
         return "0"
+
+
+def bridge_command(project_root: Path, principal: str) -> list[str]:
+    """Return the command that starts the Farmhand bridge for ``project_root``.
+
+    The project's own environment, as its ``.mcp.json`` starts the bridge for a terminal
+    harness (``uv run --frozen haywire farmhand bridge``), with ``--directory``
+    because an agent starts its MCP servers in its own folder. Otherwise the studio's
+    interpreter, while it still exists: a studio run from a temporary uv environment
+    outlives the environment's folder.
+
+    Raises:
+        _StartError: If neither is available.
+    """
+    args = ["farmhand", "bridge", "--project", str(project_root), "--principal", principal]
+    uv = shutil.which("uv")
+    if uv is not None and (project_root / "pyproject.toml").is_file():
+        return [uv, "--directory", str(project_root), "run", "--frozen", "--quiet", "haywire", *args]
+    if Path(sys.executable).is_file():
+        return [sys.executable, "-m", "haywire_studio", *args]
+    raise _StartError(
+        "Found no way to start the Farmhand bridge: the project has no pyproject.toml or uv is not "
+        f"on the studio's PATH, and the studio's interpreter {sys.executable} is gone."
+    )
 
 
 def default_volume_location(profile: AgentProfile) -> Path:
@@ -199,6 +224,7 @@ class Chat:
         notify: Called with ``chat_id`` after every change.
         log_dir: Where the agent's stderr goes, one file per profile.
         start_timeout: Seconds ``initialize`` and ``session/new`` may take each.
+        check_bridge: Check that the bridge's command runs before starting the agent.
     """
 
     def __init__(
@@ -210,6 +236,7 @@ class Chat:
         notify: Callable[[str], None],
         log_dir: Path | None = None,
         start_timeout: float = 120.0,
+        check_bridge: bool = True,
     ) -> None:
         self.id = chat_id
         self.profile = profile
@@ -226,6 +253,7 @@ class Chat:
         self._notify_cb = notify
         self._log_dir = log_dir
         self._start_timeout = start_timeout
+        self._check_bridge_first = check_bridge
         self._conn: Any = None
         self._proc: asyncio.subprocess.Process | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -380,6 +408,8 @@ class Chat:
             self._notice(
                 f"Not set in the studio's environment, so not passed: {', '.join(missing)}", "warning"
             )
+        if self._check_bridge_first:
+            await self._check_bridge(bridge, env)
         with self.log_path.open("ab") as log:
             proc = await asyncio.create_subprocess_exec(
                 command[0],
@@ -459,24 +489,48 @@ class Chat:
         if self.project_root is None:
             raise _StartError("No project is open, so the Farmhand bridge has no studio to reach.")
         principal = self.profile.principal
+        command = bridge_command(self.project_root, principal)
         return McpServerStdio(
             name=BRIDGE_SERVER_NAME,
-            command=sys.executable,
-            args=[
-                "-m",
-                "haywire_studio",
-                "farmhand",
-                "bridge",
-                "--project",
-                str(self.project_root),
-                "--principal",
-                principal,
-            ],
+            command=command[0],
+            args=command[1:],
             env=[
                 EnvVariable(name=PRINCIPAL_VARIABLE, value=principal),
                 EnvVariable(name="HOME", value=str(Path.home())),
             ],
         )
+
+    async def _check_bridge(self, bridge: McpServerStdio, env: dict[str, str]) -> None:
+        """Run the bridge's command with ``--help``, so a bridge that cannot start fails here.
+
+        An agent reports a failed MCP server only in its own log, never over ACP, so
+        without this check the chat would start an agent that cannot see the studio.
+        """
+        bridge_env = {**env, **{var.name: var.value for var in bridge.env}}
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                bridge.command,
+                *bridge.args,
+                "--help",
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+                env=bridge_env,
+                cwd=str(self.project_root),
+            )
+        except OSError as exc:
+            raise _StartError(f"The Farmhand bridge does not start ({bridge.command}): {exc}") from exc
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), _BRIDGE_CHECK_S)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise _StartError(f"The Farmhand bridge did not start within {_BRIDGE_CHECK_S:.0f} s.") from None
+        if proc.returncode != 0:
+            tail = err.decode("utf-8", errors="replace").strip().splitlines()[-3:]
+            raise _StartError(
+                f"The Farmhand bridge does not start (exit {proc.returncode}): {' '.join(tail) or bridge.command}"
+            )
 
     def _environment(self) -> tuple[dict[str, str], list[str]]:
         """Return the agent's environment and the named variables the studio does not have.

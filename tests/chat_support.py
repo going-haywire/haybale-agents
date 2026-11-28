@@ -28,10 +28,22 @@ def scripted_profile(**changes: object) -> AgentProfile:
     return AgentProfile(**fields)  # type: ignore[arg-type]
 
 
-def make_chat(project_root: Path | None, **changes: object) -> tuple[Chat, list[str]]:
-    """Return a chat with the scripted agent, and the list its notifications go to."""
+def make_chat(
+    project_root: Path | None, *, check_bridge: bool = False, **changes: object
+) -> tuple[Chat, list[str]]:
+    """Return a chat with the scripted agent, and the list its notifications go to.
+
+    The bridge check is off unless asked for: it runs the real bridge's ``--help``,
+    which costs a second per start (the state and editor tests keep it on).
+    """
     seen: list[str] = []
-    chat = Chat("test", scripted_profile(**changes), project_root=project_root, notify=seen.append)
+    chat = Chat(
+        "test",
+        scripted_profile(**changes),
+        project_root=project_root,
+        notify=seen.append,
+        check_bridge=check_bridge,
+    )
     return chat, seen
 
 

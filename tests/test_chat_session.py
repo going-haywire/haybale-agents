@@ -17,6 +17,7 @@ from haybale_agents.chat.session import (
     RUNNING,
     STOPPED,
     ChatBusy,
+    bridge_command,
     default_volume_location,
 )
 from haybale_agents.chat.transcript import (
@@ -392,3 +393,69 @@ def test_entries_are_plain_data() -> None:
     card = PermissionEntry(title="t")
     assert asdict(card)["kind"] == "permission"
     assert json.dumps(asdict(card))
+
+
+def test_the_bridge_runs_in_the_projects_own_environment(chat_project: Path) -> None:
+    (chat_project / "pyproject.toml").write_text("[project]\nname = 'p'\n", encoding="utf-8")
+    command = bridge_command(chat_project, "chat-test")
+    assert Path(command[0]).name.startswith("uv")
+    assert command[1:] == [
+        "--directory",
+        str(chat_project),
+        "run",
+        "--frozen",
+        "--quiet",
+        "haywire",
+        "farmhand",
+        "bridge",
+        "--project",
+        str(chat_project),
+        "--principal",
+        "chat-test",
+    ]
+
+
+def test_without_a_project_environment_the_bridge_runs_on_the_studios_interpreter(
+    chat_project: Path,
+) -> None:
+    assert bridge_command(chat_project, "chat-test")[:3] == [sys.executable, "-m", "haywire_studio"]
+
+
+def test_with_neither_the_bridge_cannot_be_started(
+    chat_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A studio run from a temporary uv environment outlives the environment's folder.
+    monkeypatch.setattr(sys, "executable", str(chat_project / "gone" / "python"))
+    with pytest.raises(Exception, match="no way to start the Farmhand bridge"):
+        bridge_command(chat_project, "chat-test")
+
+
+def test_the_bridge_is_checked_before_the_agent_starts(
+    loop_factory: Any, chat_home: Path, chat_project: Path
+) -> None:
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, check_bridge=True)
+        await _ready(chat)
+        chat.stop()
+        await chat.wait_idle()
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_a_bridge_that_cannot_start_keeps_the_agent_from_starting(
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = [sys.executable, "-c", "import sys; sys.exit('no haywire_studio here')"]
+    monkeypatch.setattr("haybale_agents.chat.session.bridge_command", lambda root, principal: broken)
+
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, check_bridge=True)
+        chat.start()
+        await until(lambda: chat.status == FAILED)
+        await chat.wait_idle()
+        message = _notices(chat)[-1]
+        assert message.tone == "error"
+        assert "The Farmhand bridge does not start (exit 1): no haywire_studio here" in message.text
+        assert chat._proc is None  # the agent was never started
+
+    asyncio.run(run(), loop_factory=loop_factory)

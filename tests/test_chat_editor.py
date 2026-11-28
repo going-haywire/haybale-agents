@@ -17,7 +17,7 @@ from chat_support import AGENT, until
 from haybale_agents.chat.session import READY, RUNNING
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import SHARED_CHAT, ChatState
-from haywire.api.workbench import AccessTier, OpenBehavior, SlotName
+from haywire.api.workbench import AccessTier, OpenBehavior, SlotName, hui
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
@@ -145,7 +145,9 @@ async def test_with_authentication_on_there_is_no_warning(user: User, state: Cha
 
 
 @pytest.mark.anyio
-async def test_send_starts_the_agent_and_shows_its_answer(user: User, state: ChatState) -> None:
+async def test_send_starts_the_agent_and_shows_its_answer(
+    user: User, state: ChatState, monkeypatch: pytest.MonkeyPatch
+) -> None:
     editor = await _open(user, state)
     user.find(marker="chat-prompt").type("hello agent")
     user.find(marker="chat-send").click()
@@ -158,6 +160,17 @@ async def test_send_starts_the_agent_and_shows_its_answer(user: User, state: Cha
         await user.should_see("admin", retries=1)
         await user.should_see("Ready")
         assert editor._prompt is not None and editor._prompt.value == ""
+        copied: list[str] = []
+
+        async def fake_copy(text: str) -> None:
+            copied.append(text)
+
+        monkeypatch.setattr(hui, "perform_copy", fake_copy)
+        user.find(marker="chat-copy").click()
+        await until(lambda: bool(copied))
+        assert copied[0].startswith("# Chat with Scripted agent 1.0\n")
+        assert "**admin:**\n\nhello agent" in copied[0]
+        assert "**Scripted agent 1.0:**\n\nhello agent" in copied[0]
     finally:
         await _stop(state)
 
