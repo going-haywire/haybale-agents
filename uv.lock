@@ -595,7 +595,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=8" },
-    { name = "pytest-timeout" },
+    { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "ruff", specifier = "==0.12.12" },
 ]
 

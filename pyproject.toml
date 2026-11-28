@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = [ "haywire-studio>=0.6.6", "haybale-studio>=0.6.6", "haybale-marketplace>=0.6.6", "haybale-core>=0.6.6", "haybale-graph-editor>=0.6.6", "haybale-haystack>=0.6.6", "haybale-agents",]
 
 [dependency-groups]
-dev = [ "pytest>=8", "pytest-timeout", "ruff==0.12.12",]
+dev = [ "pytest>=8", "pytest-timeout>=2.4", "ruff==0.12.12",]
 
 [tool.ruff]
 line-length = 109
