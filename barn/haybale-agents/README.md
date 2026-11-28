@@ -1,7 +1,5 @@
 # Haybale Agents
 
-Local haybale library for the haybale-agents project.
-
 ## Chat with an agent
 
 The **Chat** tab in the studio's aside talks to an agent harness over the
@@ -37,8 +35,24 @@ What to keep in mind:
 - **Anything the agent reads can carry instructions** (graphs, component source, web pages):
   prompt injection is not solved.
 
-## Subscribe
-
 <!-- marketstall:share-url:start -->
-*Subscribe URL not yet published — push this repo to a git remote, then run `uv run --frozen haywire share --bump patch`.*
+Always the latest (tracks the current branch):
+
+```sh
+https://github.com/going-haywire/haybale-agents/blob/master/marketstall.toml
+```
+
+Frozen to this version:
+
+```sh
+https://github.com/going-haywire/haybale-agents/blob/v0.0.1/marketstall.toml
+```
 <!-- marketstall:share-url:end -->
+
+Local library for haybale-agents project
+
+## States
+- **Chat** — The chats with agents: each agent process, its session and its transcript
+
+## Editors
+- **Chat** — Chat with an agent; it reaches the studio through the Farmhand bridge.
