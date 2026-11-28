@@ -1,0 +1,22 @@
+# Lint and tests against core's master, on every pull request and on master.
+# The steps live in the org's reusable workflow (going-haywire/.github); a draft PR runs
+# on Linux only, a ready one adds macOS. A newer push cancels an older run on the branch.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: going-haywire/.github/.github/workflows/library-ci.yml@64e0d059039d269f4ec4ab13822e7a348e8e6657 # v1.1.0

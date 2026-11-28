@@ -1,0 +1,16 @@
+# The same checks every night, on Linux and macOS, against core's master as it is then:
+# a red run means a core change broke this library. Core's release view reads the latest
+# result (`release_sweep.py nightly`).
+name: nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: going-haywire/.github/.github/workflows/library-ci.yml@64e0d059039d269f4ec4ab13822e7a348e8e6657 # v1.1.0

@@ -1,0 +1,46 @@
+# Library metadata. Canon for everything descriptive about this haybale; ships
+# in the wheel beside __init__.py and is read from disk at runtime. Full field
+# reference: docs/reference/files/haybale-toml.md
+
+# ── identity — immutable ──────────────────────────────────────────────────
+name = "haybale-agents"  # pip distribution name; also prefixes every
+# component's registry key, e.g. haybale-agents:node:Add
+
+# ── written by scripts/bump_version.py / the share wizard, not by hand ──────
+version = "0.0.1"  # PEP 440, no "v" — canon here; pyproject.toml carries the synced copy
+
+# ── display ───────────────────────────────────────────────────────────────
+label = "Haybale Agents"  # human display name
+description = "Local library for haybale-agents project"  # one line
+tags = ["experimental", "project-local"]  # filter tags in the library browser
+
+# ── behaviour ─────────────────────────────────────────────────────────────
+# os = ["macos", "linux"]  # macos/linux/windows; empty/absent = every platform
+# on_reload = "none"  # none (default) / refresh (reload tab) / restart (restart studio)
+
+# Sibling haybales this library subscribes to, as MODULE names (not
+# distribution names). Required for hot-reload scope tracking.
+linked_libraries = []
+
+# ── declared paths, relative to the project root ────────────────────────────
+# examples_path = "examples/"
+# tests_path = "tests/"
+
+# One supplementary human-readable page: a bare filename in this directory.
+# notes = "NOTES.md"
+
+# ── absolute URLs, used verbatim ─────────────────────────────────────────────
+# homepage_url = "https://example.com"
+# documentation_url = "https://example.com/docs/"
+# issues_url = "https://example.com/issues"
+
+# Repeatable; url is optional. Written by the studio's library overview edit modal.
+# [[authors]]
+# name = "Your Name"
+# url = "https://your.site"
+
+# Omitted unless the library is being retired — hand-edited, no edit-modal field.
+# [deprecated]
+# since = "0.1.0"
+# reason = "Superseded by haybale-successor."
+# successor = "haybale-successor"
