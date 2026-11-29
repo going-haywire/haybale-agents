@@ -219,7 +219,7 @@ class AgentsEditor(BaseEditor):
                 f"agent-model-{profile.name}"
             )
             if problem is not None:
-                hui.warning_label(problem).mark(f"agent-problem-{profile.name}")
+                _warning(problem).mark(f"agent-problem-{profile.name}")
 
     # ------------------------------------------------------------------
     # The dialog
@@ -416,13 +416,19 @@ class AgentsEditor(BaseEditor):
     def _draw_finding(self, finding: Finding) -> None:
         harness = finding.harness
         text, color = STATE_TAGS.get(finding.state, (finding.state, "grey"))
-        with ui.row().classes("w-full items-center no-wrap gap-1"):
-            hui.subject(harness.label).classes("truncate flex-1 min-w-0")
-            hui.tag(text, color=color).mark(f"find-state-{harness.id}")
+        with ui.row().classes("w-full items-center no-wrap gap-2"):
+            # The name never shrinks away: hui.button is w-full by default, so Use drops it.
+            hui.subject(harness.label).classes("truncate flex-1 min-w-[6rem]").mark(
+                f"find-name-{harness.id}"
+            )
+            hui.tag(text, color=color).classes("shrink-0").mark(f"find-state-{harness.id}")
             if finding.ready:
-                hui.button("Use", icon="add", on_click=lambda f=finding: self._use(f)).props(
-                    "dense flat"
-                ).mark(f"find-use-{harness.id}")
+                hui.button(
+                    "Use",
+                    icon="add",
+                    tooltip=f"Fill in a new agent from {harness.label}",
+                    on_click=lambda f=finding: self._use(f),
+                ).classes(remove="w-full").classes("shrink-0 w-auto").mark(f"find-use-{harness.id}")
         if finding.state == MISSING:
             hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
             return
@@ -437,7 +443,7 @@ class AgentsEditor(BaseEditor):
                 f"find-model-{harness.id}"
             )
         if not finding.ready and finding.why_not_ready:
-            hui.warning_label(finding.why_not_ready).classes("w-full").mark(f"find-problem-{harness.id}")
+            _warning(finding.why_not_ready).mark(f"find-problem-{harness.id}")
         if harness.note:
             hui.hint(harness.note).classes("w-full").mark(f"find-note-{harness.id}")
         hui.hint(f"ran: {' · '.join(finding.ran)}" if finding.ran else "ran nothing").classes("w-full")
@@ -468,10 +474,19 @@ class AgentsEditor(BaseEditor):
         except ProfileError as exc:
             _show(error, str(exc))
             return
-        dialog.close()
+        _close(dialog)  # the save's ProfilesChanged may have redrawn the editor, dialog and all
         self.wrapper.redraw()
 
     def _confirm_delete(self, dialog: ui.dialog, profile: AgentProfile) -> None:
+        """Ask before deleting ``profile``; the edit dialog closes first.
+
+        The confirmation is a ``Popup``, which opens beneath a dialog still on screen;
+        the dialog is deleted, not just closed, so its own Delete is gone too.
+        """
+        client = dialog.client
+        if not dialog.is_deleted:
+            dialog.delete()
+
         def delete() -> None:
             if self._context is None or not self._context.can_admin():
                 return
@@ -480,16 +495,16 @@ class AgentsEditor(BaseEditor):
             except ProfileError as exc:
                 ui.notify(str(exc), type="warning")
                 return
-            dialog.close()
             self.wrapper.redraw()
 
-        confirm_modal(
-            title=f"Delete the agent {profile.label}?",
-            message="Its chat closes for everyone; its volume and the folder stay.",
-            confirm_label="Delete",
-            danger=True,
-            on_confirm=delete,
-        )
+        with client.layout:  # the handler's own slot went with the dialog
+            confirm_modal(
+                title=f"Delete the agent {profile.label}?",
+                message="Its chat closes for everyone; its volume and the folder stay.",
+                confirm_label="Delete",
+                danger=True,
+                on_confirm=delete,
+            )
 
     def _start(self, name: str) -> None:
         if self._context is None or not self._context.can_admin():
@@ -545,6 +560,16 @@ class AgentsEditor(BaseEditor):
 def _show(error: ui.label, message: str) -> None:
     error.set_text(message)
     error.set_visibility(True)
+
+
+def _close(dialog: ui.dialog) -> None:
+    if not dialog.is_deleted:
+        dialog.close()
+
+
+def _warning(text: str) -> ui.label:
+    """A warning line in a row: hint-sized and wrapping (``hui.warning_label`` is padded and truncates)."""
+    return hui.hint(text).classes("w-full").style("color: var(--hw-warning) !important;")
 
 
 def _draw_checking(harness: Harness) -> None:

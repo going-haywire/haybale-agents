@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
+from nicegui import ui
 from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 
@@ -20,6 +21,7 @@ from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
 from haywire.api.workbench import AccessTier, Reveal, SlotName
+from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
@@ -219,6 +221,7 @@ async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
     user.find(marker="agent-find").click()
     await user.should_see(marker="find-dialog")
     await user.should_see(marker="find-use-opencode")
+    await user.should_see(marker="find-name-opencode", content="OpenCode")
     await user.should_see("opencode v2.4.2 · not signed in (no provider login)")
     await user.should_see("model on a provider's servers: OpenCode Zen (OpenCode's hosted models)")
     await user.should_see(marker="find-problem-codex")  # its ACP adapter is missing
@@ -287,3 +290,19 @@ async def test_the_dialog_sets_where_the_model_runs(user: User, state: ChatState
     await until(lambda: load_profiles(state.profiles_path)[0].model_runs == LOCAL_MODEL)
     assert load_profiles(state.profiles_path)[0].model_by == "Ollama (localhost:11434)"
     await user.should_see("model on this machine: Ollama (localhost:11434)")
+
+
+@pytest.mark.anyio
+async def test_delete_closes_the_dialog_before_it_asks(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see(marker="agent-dialog")
+    (dialog,) = user.find(marker="agent-dialog").elements
+    assert dialog.value is True
+    user.find(marker="agent-dialog-delete").click()
+    await user.should_see("Its chat closes for everyone")
+    assert dialog.is_deleted  # so the confirmation is not hidden beneath it
+    user.find(kind=ui.button, content="Delete").click()
+    await until(lambda: [p.name for p in load_profiles(state.profiles_path)] == ["lost"])
+    assert not any(popup.is_open for popup in user.find(kind=Popup).elements)
+    await user.should_not_see(marker="agent-row-viewer")
