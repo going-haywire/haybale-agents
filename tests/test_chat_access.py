@@ -99,14 +99,13 @@ def test_an_unreadable_roster_lets_no_agent_start(roster: FakeRoster) -> None:
     [
         (True, True, True),
         (False, True, False),
-        (None, True, False),  # a context without the flag counts as remote
         (False, False, True),
     ],
 )
 def test_a_local_only_agent_takes_writes_only_from_this_machine(
-    from_loopback: bool | None, local_only: bool, allowed: bool
+    from_loopback: bool, local_only: bool, allowed: bool
 ) -> None:
-    context = SimpleNamespace() if from_loopback is None else SimpleNamespace(from_loopback=from_loopback)
+    context = SimpleNamespace(from_loopback=from_loopback)
     profile = scripted_profile(local_only=local_only)
-    assert is_local_session(context) is bool(from_loopback)
-    assert may_write(profile, context) is allowed
+    assert is_local_session(context) is from_loopback  # type: ignore[arg-type]
+    assert may_write(profile, context) is allowed  # type: ignore[arg-type]

@@ -18,10 +18,13 @@ With authentication off there is no roster: every agent is visible and may start
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING
 
 from haybale_agents.chat.profiles import AgentProfile
 from haywire.api.workbench import AccessTier, AgentPrincipal, agent_principals, resolve_tier
+
+if TYPE_CHECKING:
+    from haywire.api.workbench import SessionContext
 
 Principals = Sequence[AgentPrincipal] | None
 """What ``agent_principals()`` answered: ``None`` with authentication off."""
@@ -67,7 +70,7 @@ def may_see(profile: AgentProfile, principal: str | None, principals: Principals
     return user.satisfies(tier)
 
 
-def may_write(profile: AgentProfile, context: Any) -> bool:
+def may_write(profile: AgentProfile, context: SessionContext) -> bool:
     """Return whether ``context``'s session may prompt the agent and answer its cards.
 
     Seeing the agent is checked separately (:func:`may_see`).
@@ -75,10 +78,10 @@ def may_write(profile: AgentProfile, context: Any) -> bool:
     return not profile.local_only or is_local_session(context)
 
 
-def is_local_session(context: Any) -> bool:
+def is_local_session(context: SessionContext) -> bool:
     """Return whether ``context``'s browser runs on the studio's machine.
 
     Core decides it from the visitor's real address, after trusted proxies; an address
-    it cannot read counts as remote. A context without the flag counts as remote.
+    it cannot read counts as remote.
     """
-    return getattr(context, "from_loopback", False) is True
+    return context.from_loopback is True

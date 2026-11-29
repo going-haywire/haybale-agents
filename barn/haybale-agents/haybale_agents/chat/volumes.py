@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import haywire.api
-from haybale_agents.chat.profiles import LIBRARY_ID, PROJECT_VOLUME
+from haybale_agents.chat.profiles import LIBRARY_ID
+from haywire.api import list_volumes
 
 OWN = ""
 """The picker's value for the profile's own volume, ``haybale-agents:volume:<name>``."""
@@ -17,14 +17,9 @@ def volume_choices(current: str | None = None) -> dict[str, str]:
     changes its volume unasked.
     """
     choices = {OWN: "Its own volume"}
-    # list_volumes reaches haywire.api with haywire-core 0.6.8 (going-haywire/haywire, C2).
-    lister = getattr(haywire.api, "list_volumes", None)
-    if lister is not None:
-        for status in lister():
-            if not status.key.startswith(f"{LIBRARY_ID}:volume:"):
-                choices[status.key] = f"{status.label} ({status.key})"
-    else:
-        choices[PROJECT_VOLUME] = f"The project ({PROJECT_VOLUME})"
+    for status in list_volumes():
+        if status.owner != LIBRARY_ID:
+            choices[status.key] = f"{status.label} ({status.key})"
     if current and current not in choices:
         choices[current] = f"{current} (not defined here)"
     return choices

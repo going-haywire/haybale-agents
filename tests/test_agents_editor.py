@@ -115,7 +115,7 @@ async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: F
     user.find("chat-edit (edit)").click()
     user.find(marker="agent-dialog-env").type("GOOSE_PROVIDER, OLLAMA_HOST")
     user.find(marker="agent-dialog-volume").click()
-    user.find(f"The project ({PROJECT_VOLUME})").click()
+    user.find(f"Project ({PROJECT_VOLUME})").click()
     user.find(marker="agent-dialog-own-tools").click()
     user.find("Locked: the harness's own tools are turned off").click()
     user.find(marker="agent-dialog-save").click()
