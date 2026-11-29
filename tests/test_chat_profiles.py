@@ -78,6 +78,15 @@ def test_a_profile_starts_in_its_own_volume() -> None:
         ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nown_tools = "off"\n', "'own_tools' must be one of"),
         ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nlocal_only = "yes"\n', "'local_only' must be"),
         ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nlabel = ""\n', "'label' must be"),
+        (
+            '[agents.a]\ncommand = ["a"]\nprincipal = "p"\nmodel_runs = "cloud"\n',
+            "'model_runs' must be one of",
+        ),
+        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nmodel_by = 3\n', "'model_by' must be one line"),
+        (
+            '[agents.a]\ncommand = ["a"]\nprincipal = "p"\nmodel_by = "a\\nb"\n',
+            "'model_by' must be one line",
+        ),
     ],
 )
 def test_mistakes_are_refused_with_a_reason(tmp_path: Path, text: str, message: str) -> None:
@@ -91,6 +100,25 @@ def test_new_fields_default_to_own_volume_open_tools_and_local_only(tmp_path: Pa
     assert profile.volume == volume_key("a") and profile.uses_own_volume
     assert profile.own_tools == "open" and profile.tools_open
     assert profile.local_only is True
+    assert profile.model_runs is None and profile.model_by == ""
+
+
+def test_where_the_model_runs_is_written_only_when_said(tmp_path: Path) -> None:
+    path = tmp_path / "profiles.toml"
+    said = AgentProfile(
+        name="a",
+        label="A",
+        command=("a",),
+        principal="p",
+        model_runs="local",
+        model_by="Ollama (localhost:11434)",
+    )
+    save_profile(said, path)
+    text = path.read_text(encoding="utf-8")
+    assert 'model_runs = "local"' in text and 'model_by = "Ollama (localhost:11434)"' in text
+    assert load_profiles(path) == [said]
+    save_profile(AgentProfile(name="a", label="A", command=("a",), principal="p"), path)
+    assert "model_" not in path.read_text(encoding="utf-8")
 
 
 def test_a_profile_can_start_in_another_volume(tmp_path: Path) -> None:

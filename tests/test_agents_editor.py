@@ -6,12 +6,14 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
+from nicegui import ui
 from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 
-from chat_support import FakeRoster, scripted_profile_toml, until
+from chat_support import FakeRoster, process_gone, scripted_profile, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, stop_all
-from haybale_agents.chat.profiles import LOCKED, PROJECT_VOLUME, load_profiles
+from harness_support import Bin, fake_bin
+from haybale_agents.chat.profiles import LOCAL_MODEL, LOCKED, PROJECT_VOLUME, PROVIDER_MODEL, load_profiles
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
 from haybale_agents.editors.agents_editor import AgentsEditor
@@ -19,6 +21,7 @@ from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
 from haywire.api.workbench import AccessTier, Reveal, SlotName
+from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
@@ -193,3 +196,113 @@ async def test_deleting_a_profile_closes_its_chat(user: User, state: ChatState) 
         await user.should_not_see(marker="agent-row-viewer")
     finally:
         await stop_all(state)
+
+
+# -- Find agents -----------------------------------------------------------------
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bin:
+    """Fake harnesses on a PATH of their own: the search never meets a real CLI."""
+    return fake_bin(tmp_path, monkeypatch)
+
+
+@pytest.mark.anyio
+async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
+    user: User, state: ChatState, fake: Bin
+) -> None:
+    fake.add(
+        "opencode",
+        '[ "$1" = --version ] && echo "opencode v2.4.2"\n'
+        '[ "$1" = auth ] && echo "No authenticated integrations"\nexit 0',
+    )
+    fake.add("codex", '[ "$1" = login ] && { echo "Not logged in"; exit 1; }\necho "codex-cli 0.172.0"')
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-find").click()
+    await user.should_see(marker="find-dialog")
+    await user.should_see(marker="find-use-opencode")
+    await user.should_see(marker="find-name-opencode", content="OpenCode")
+    await user.should_see("opencode v2.4.2 · not signed in (no provider login)")
+    await user.should_see("model on a provider's servers: OpenCode Zen (OpenCode's hosted models)")
+    await user.should_see(marker="find-problem-codex")  # its ACP adapter is missing
+    await user.should_not_see(marker="find-use-codex")
+    await user.should_see(marker="find-state-goose", content="not installed")
+    user.find(marker="find-use-opencode").click()
+    await user.should_see(marker="agent-dialog")
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(marker="agent-row-opencode")
+    opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
+    assert opencode.command == ("opencode", "acp")
+    assert opencode.principal == "chat-opencode"
+    assert opencode.model_runs == PROVIDER_MODEL
+    assert opencode.model_by == "OpenCode Zen (OpenCode's hosted models)"
+    await user.should_see(marker="agent-model-opencode")
+    assert sorted(fake.ran()) == [
+        "codex --version",
+        "codex login status",
+        "opencode --version",
+        "opencode auth list",
+    ]
+
+
+@pytest.mark.anyio
+async def test_using_a_harness_twice_gives_the_second_profile_a_free_name(
+    user: User, state: ChatState, fake: Bin
+) -> None:
+    fake.add("kimi", "echo 2.8.1")
+    state.save_profile(scripted_profile(name="kimi", label="Kimi", principal="chat-kimi", env=()), new=True)
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-find").click()
+    await user.should_see(marker="find-use-kimi")
+    user.find(marker="find-use-kimi").click()
+    await user.should_see(marker="agent-dialog")
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: any(p.name == "kimi-2" for p in load_profiles(state.profiles_path)))
+    second = next(p for p in load_profiles(state.profiles_path) if p.name == "kimi-2")
+    assert second.command == ("kimi", "acp")
+    assert second.model_by == "Moonshot AI"
+
+
+@pytest.mark.anyio
+async def test_closing_find_agents_stops_the_search(
+    user: User, state: ChatState, fake: Bin, tmp_path: Path
+) -> None:
+    pidfile = tmp_path / "child.pid"
+    fake.add("goose", f'sleep 30 &\necho $! > "{pidfile}"\nwait')
+    editor = (await open_editors(user, state, make_context(state, None), AgentsEditor))[1][0]
+    user.find(marker="agent-find").click()
+    await until(pidfile.exists, timeout=10)
+    user.find(marker="find-close").click()
+    pid = int(pidfile.read_text())
+    await until(lambda: process_gone(pid), timeout=10)
+    assert editor._search is None
+
+
+@pytest.mark.anyio
+async def test_the_dialog_sets_where_the_model_runs(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see(marker="agent-dialog-model-runs")
+    user.find(marker="agent-dialog-model-runs").click()
+    user.find("This machine").click()
+    user.find(marker="agent-dialog-model-by").type("Ollama (localhost:11434)")
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: load_profiles(state.profiles_path)[0].model_runs == LOCAL_MODEL)
+    assert load_profiles(state.profiles_path)[0].model_by == "Ollama (localhost:11434)"
+    await user.should_see("model on this machine: Ollama (localhost:11434)")
+
+
+@pytest.mark.anyio
+async def test_delete_closes_the_dialog_before_it_asks(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see(marker="agent-dialog")
+    (dialog,) = user.find(marker="agent-dialog").elements
+    assert dialog.value is True
+    user.find(marker="agent-dialog-delete").click()
+    await user.should_see("Its chat closes for everyone")
+    assert dialog.is_deleted  # so the confirmation is not hidden beneath it
+    user.find(kind=ui.button, content="Delete").click()
+    await until(lambda: [p.name for p in load_profiles(state.profiles_path)] == ["lost"])
+    assert not any(popup.is_open for popup in user.find(kind=Popup).elements)
+    await user.should_not_see(marker="agent-row-viewer")
