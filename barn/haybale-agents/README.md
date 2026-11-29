@@ -61,6 +61,13 @@ What to keep in mind:
 - **The agent's own tools are the harness's.** Its shell, file and web tools work outside the
   studio, starting in its volume; lock them down in the harness's own configuration, and say
   so in the profile's *own tools*. The profile records your declaration; it does not enforce it.
+- **A volume is where the agent starts, not a fence.** With its own tools open, the agent runs
+  as your system user and can read and write whatever you can: your home folder,
+  `~/.haywire` (the volumes file, this library's profiles file, and, with authentication on,
+  `security.json` with every agent principal's token), and the `haywire` command line. So an
+  agent with open tools can reach anything in the studio that you can, whatever its
+  principal; the same holds for anyone who may edit a Python node. Only the harness's own
+  lockdown or sandbox confines it.
 - **Anything the agent reads can carry instructions** (graphs, component source, web pages):
   prompt injection is not solved.
 
