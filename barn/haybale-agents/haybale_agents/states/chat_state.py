@@ -6,18 +6,27 @@ import asyncio
 import logging
 from pathlib import Path
 
-from haybale_agents.chat.profiles import AgentProfile, ProfileError, load_profiles, profiles_path
+from haybale_agents.chat.access import Principals, may_see, principal_problem, read_principals
+from haybale_agents.chat.profiles import (
+    AgentProfile,
+    ProfileError,
+    delete_profile,
+    load_profiles,
+    profiles_path,
+    save_profile,
+)
 from haybale_agents.chat.session import Chat, ensure_profile_volume
-from haybale_agents.chat.signals import ChatChanged
+from haybale_agents.chat.signals import ChatChanged, ProfilesChanged
 from haywire.api import get_workspace_root
 from haywire.api.workbench import AppState, state
 
 logger = logging.getLogger(__name__)
 
-SHARED_CHAT = "shared"
-"""The id of the one chat every admin shares, until chats can be opened per tab."""
-
 _EMIT_INTERVAL_S = 0.05
+
+
+class ChatRefused(RuntimeError):
+    """A chat cannot start: its profile is gone, or its principal is not in the roster."""
 
 
 @state(
@@ -25,25 +34,26 @@ _EMIT_INTERVAL_S = 0.05
     description="The chats with agents: each agent process, its session and its transcript",
 )
 class ChatState(AppState):
-    """Holds every chat by id; each chat owns one agent process, started from a profile.
+    """Holds the chats, one per agent profile; each owns one agent process.
 
     Nothing here belongs to a browser session: a chat lives as long as the studio
-    (or until the library reloads), and every session that may see it reads the same
-    transcript. For now there is one chat, shared by everyone, for the one profile
-    in the profiles file.
+    (or until the library reloads, or an admin closes it), and every session that
+    may see its agent reads the same transcript. Several chats run at once, so
+    agents can be tried side by side. Starting, stopping and closing are an
+    admin's acts (the Agents editor); who may see and write is in ``chat.access``.
 
     ```python
-    chat = state.shared_chat()  # None while the profiles file holds no profile
-    chat.start(by="admin")
-    chat.send("List the open graphs", by="admin")
-    chat.answer(entry_id, option_id, by="admin")  # a permission card
-    chat.cancel()
+    chat = state.start("opencode", by="admin")  # ChatRefused if it may not start
+    chat.send("List the open graphs", by="ada")
+    state.visible_chats("ada", read_principals())
+    state.close("opencode")
     ```
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.chats: dict[str, Chat] = {}
+        """The chats by id, which is their profile's name, in the order they were started."""
         self._pending_emits: set[str] = set()
         self._profiles_path: Path | None = None
 
@@ -53,12 +63,14 @@ class ChatState(AppState):
         return self._profiles_path if self._profiles_path is not None else profiles_path()
 
     def on_enable(self) -> None:
-        """Add the volume of every profile, so the Volumes editor shows where each agent starts."""
+        """Add the own volume of every profile, so the Volumes editor shows where each agent starts."""
         try:
             profiles = load_profiles(self.profiles_path)
         except ProfileError:
-            return  # the chat shows the problem
+            return  # the Agents editor shows the problem
         for profile in profiles:
+            if not profile.uses_own_volume:
+                continue
             try:
                 ensure_profile_volume(profile)
             except Exception:
@@ -79,36 +91,97 @@ class ChatState(AppState):
         """
         return load_profiles(self.profiles_path)
 
+    def profile(self, name: str) -> AgentProfile | None:
+        """Return profile ``name`` from the file, or ``None``.
+
+        Raises:
+            ProfileError: If the file is wrong.
+        """
+        return next((p for p in self.profiles() if p.name == name), None)
+
     def chat(self, chat_id: str) -> Chat | None:
         """Return chat ``chat_id``, or ``None``."""
         return self.chats.get(chat_id)
 
-    def shared_chat(self) -> Chat | None:
-        """Return the one shared chat, made on first use; ``None`` while no profile exists.
+    def visible_chats(self, principal: str | None, principals: Principals) -> list[Chat]:
+        """Return the chats whose agent the session of ``principal`` may see, in start order."""
+        return [c for c in self.chats.values() if may_see(c.profile, principal, principals)]
 
-        A chat that is not running takes up the profile's latest version from the file.
+    # -- an admin's acts -------------------------------------------------------
+
+    def start(self, name: str, *, by: str | None = None) -> Chat:
+        """Start the agent of profile ``name`` in its chat, made on first start.
+
+        A chat whose agent is alive is returned as it is. One that is not takes up the
+        profile's latest version from the file and keeps its transcript.
 
         Raises:
-            ProfileError: If the file is wrong, or holds more than one profile.
+            ProfileError: If the file is wrong.
+            ChatRefused: If no profile has that name, or its principal is not in the roster.
         """
-        profiles = self.profiles()
-        if not profiles:
-            return self.chats.get(SHARED_CHAT)
-        if len(profiles) > 1:
-            names = ", ".join(p.name for p in profiles)
-            raise ProfileError(
-                f"This version runs one agent profile; the file holds {len(profiles)}: {names}."
-            )
-        profile = profiles[0]
-        chat = self.chats.get(SHARED_CHAT)
+        profile = self.profile(name)
+        if profile is None:
+            raise ChatRefused(f"No agent profile is named {name!r}.")
+        chat = self.chats.get(name)
+        if chat is not None and chat.alive:
+            return chat
+        problem = principal_problem(profile, read_principals())
+        if problem is not None:
+            raise ChatRefused(problem)
         if chat is None:
-            chat = Chat(SHARED_CHAT, profile, project_root=_project_root(), notify=self._notify)
-            self.chats[SHARED_CHAT] = chat
-        elif not chat.alive and chat.profile != profile:
+            chat = Chat(name, profile, project_root=_project_root(), notify=self._notify)
+            self.chats[name] = chat
+        else:
             chat.profile = profile
-        if not chat.alive:
             chat.project_root = _project_root()
+        chat.start(by=by)
+        self._notify(name)
         return chat
+
+    def stop(self, chat_id: str) -> None:
+        """Stop chat ``chat_id``'s agent; its chat stays, with its transcript."""
+        chat = self.chats.get(chat_id)
+        if chat is not None:
+            chat.stop()
+
+    def close(self, chat_id: str) -> None:
+        """Stop chat ``chat_id``'s agent and drop the chat, transcript included."""
+        chat = self.chats.pop(chat_id, None)
+        if chat is None:
+            return
+        if chat.alive:
+            chat.stop()
+        chat.mute()
+        self._notify(chat_id)
+
+    def save_profile(self, profile: AgentProfile, *, new: bool = False) -> None:
+        """Write ``profile`` into the profiles file and add its own volume if it uses it.
+
+        A running agent keeps the version it started with until it starts again.
+
+        Raises:
+            ProfileError: If the profile is wrong, the file has an error, or ``new`` and
+                the name is taken.
+        """
+        save_profile(profile, self.profiles_path, new=new)
+        if profile.uses_own_volume:
+            try:
+                ensure_profile_volume(profile)
+            except Exception:
+                logger.exception("could not add the volume of agent profile %s", profile.name)
+        self._emit_profiles()
+
+    def delete_profile(self, name: str) -> None:
+        """Remove profile ``name`` from the file and close its chat.
+
+        Its volume stays: the Volumes editor shows it, and its folder may hold the agent's work.
+
+        Raises:
+            ProfileError: If the file has an error.
+        """
+        delete_profile(name, self.profiles_path)
+        self.close(name)
+        self._emit_profiles()
 
     # -- signals -------------------------------------------------------------
 
@@ -123,6 +196,10 @@ class ChatState(AppState):
             return
         self._pending_emits.add(chat_id)
         loop.call_later(_EMIT_INTERVAL_S, self._emit, chat_id)
+
+    def _emit_profiles(self) -> None:
+        if hasattr(self, "_dispatcher"):
+            self._signal_emit(ProfilesChanged())
 
     def _emit(self, chat_id: str) -> None:
         self._pending_emits.discard(chat_id)

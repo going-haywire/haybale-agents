@@ -1,0 +1,87 @@
+"""Who may see an agent, who may write to it, and whether it may start.
+
+Read live on every call, from core's roster read (``agent_principals()``), so a
+demoted user or agent principal takes effect at the next redraw:
+
+- An agent counts as its principal's tier; one whose harness keeps its own tools
+  (``own_tools = "open"``) counts as at least ``edit``, since a shell holds the
+  authority of the machine.
+- A user sees an agent when their tier is at least the agent's.
+- Everyone who sees it may write to it, unless the profile is ``local_only`` and the
+  session is not on the studio's machine.
+- An agent whose principal is not in the roster does not start; only admins see it,
+  marked with the problem.
+
+With authentication off there is no roster: every agent is visible and may start.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+from haybale_agents.chat.profiles import AgentProfile
+from haywire.api.workbench import AccessTier, AgentPrincipal, agent_principals, resolve_tier
+
+if TYPE_CHECKING:
+    from haywire.api.workbench import SessionContext
+
+Principals = Sequence[AgentPrincipal] | None
+"""What ``agent_principals()`` answered: ``None`` with authentication off."""
+
+
+def read_principals() -> Principals:
+    """Return the agent principals that can reach this studio now (``None``: authentication off)."""
+    return agent_principals()
+
+
+def principal_problem(profile: AgentProfile, principals: Principals) -> str | None:
+    """Return why ``profile``'s agent may not start, or ``None`` when it may."""
+    if principals is None:
+        return None
+    if any(p.name == profile.principal for p in principals):
+        return None
+    return f"The principal {profile.principal!r} is not in the roster; create it in Accounts."
+
+
+def agent_tier(profile: AgentProfile, principals: Principals) -> AccessTier | None:
+    """Return the tier ``profile``'s agent counts as, or ``None`` when its principal is unknown.
+
+    With authentication off every principal holds ``admin``.
+    """
+    if principals is None:
+        tier = AccessTier.ADMIN
+    else:
+        found = next((p for p in principals if p.name == profile.principal), None)
+        if found is None:
+            return None
+        tier = found.tier
+    if profile.tools_open and not tier.satisfies(AccessTier.EDIT):
+        return AccessTier.EDIT
+    return tier
+
+
+def may_see(profile: AgentProfile, principal: str | None, principals: Principals) -> bool:
+    """Return whether the session of ``principal`` sees ``profile``'s agent."""
+    user = resolve_tier(principal)
+    tier = agent_tier(profile, principals)
+    if tier is None:
+        return user.satisfies(AccessTier.ADMIN)
+    return user.satisfies(tier)
+
+
+def may_write(profile: AgentProfile, context: SessionContext) -> bool:
+    """Return whether ``context``'s session may prompt the agent and answer its cards.
+
+    Seeing the agent is checked separately (:func:`may_see`).
+    """
+    return not profile.local_only or is_local_session(context)
+
+
+def is_local_session(context: SessionContext) -> bool:
+    """Return whether ``context``'s browser runs on the studio's machine.
+
+    Core decides it from the visitor's real address, after trusted proxies; an address
+    it cannot read counts as remote.
+    """
+    return context.from_loopback is True

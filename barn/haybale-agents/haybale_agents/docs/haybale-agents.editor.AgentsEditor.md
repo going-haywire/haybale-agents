@@ -1,0 +1,22 @@
+# Agents
+
+`haybale-agents:editor:AgentsEditor` · kind: editor
+
+The agents this studio can start, and as whom
+
+## Details
+
+- **default_slot**: `action`
+- **opens**: `OpenBehavior.REQUIRED`
+- **order**: `100`
+
+## Notes
+
+One row per agent profile: what it runs, as which principal, and where it starts.
+
+*Start* starts the agent and opens its chat in the Chat editor; users whose tier
+reaches the agent's see it there too. An agent counts as its principal's tier,
+and as at least ``edit`` while its harness keeps its own tools. A profile whose
+principal is not in the roster does not start: create the principal in Accounts
+first. An edit of a running agent's profile takes effect when it starts again.
+The header's add button adds a profile.

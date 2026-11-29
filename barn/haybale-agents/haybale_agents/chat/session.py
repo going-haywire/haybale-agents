@@ -42,7 +42,8 @@ from acp.schema import (
     TextContentBlock,
 )
 
-from haybale_agents.chat.profiles import AgentProfile
+from haybale_agents.chat.access import principal_problem, read_principals
+from haybale_agents.chat.profiles import AgentProfile, volume_key
 from haybale_agents.chat.transcript import (
     AGENT,
     ANSWERED,
@@ -171,7 +172,7 @@ def default_volume_location(profile: AgentProfile) -> Path:
 def ensure_profile_volume(profile: AgentProfile) -> None:
     """Add the profile's own volume unless it exists; never moves one an admin moved."""
     ensure_volume(
-        profile.volume,
+        volume_key(profile.name),
         label=f"Agent: {profile.label}",
         description=f"The folder the agent {profile.label} starts in",
         location=default_volume_location(profile),
@@ -372,6 +373,10 @@ class Chat:
         timer.daemon = True
         timer.start()
 
+    def mute(self) -> None:
+        """Send no more changes; for a chat that was closed while its agent stops."""
+        self._disposed = True
+
     async def wait_idle(self) -> None:
         """Wait until no task of this chat is running (tests, shutdown)."""
         while self._tasks:
@@ -400,6 +405,9 @@ class Chat:
             await self._fail(f"The agent did not start: {type(exc).__name__}: {exc}")
 
     async def _start(self) -> None:
+        problem = principal_problem(self.profile, read_principals())
+        if problem is not None:
+            raise _StartError(problem)
         command = self._command()
         cwd = self._starting_folder()
         bridge = self._bridge_server()
@@ -473,11 +481,12 @@ class Chat:
 
     def _starting_folder(self) -> Path:
         try:
-            ensure_profile_volume(self.profile)
+            if self.profile.uses_own_volume:
+                ensure_profile_volume(self.profile)
             location = volume_location(self.profile.volume)
         except (VolumeError, ValueError) as exc:
             raise _StartError(f"The agent's volume {self.profile.volume} has a problem: {exc}") from exc
-        if location == default_volume_location(self.profile):
+        if self.profile.uses_own_volume and location == default_volume_location(self.profile):
             location.mkdir(parents=True, exist_ok=True)
         if not location.is_dir():
             raise _StartError(

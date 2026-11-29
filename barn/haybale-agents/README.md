@@ -1,27 +1,55 @@
 # Haybale Agents
 
-## Chat with an agent
+## Chat with agents
 
-The **Chat** tab in the studio's aside talks to an agent harness over the
+The **Chat** tab in the studio's aside talks to agent harnesses over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP v1): OpenCode, goose, the Claude
-or Codex adapters, or any other ACP agent. The agent reaches the studio only through the
+or Codex adapters, or any other ACP agent. An agent reaches the studio only through the
 Farmhand bridge, which the chat hands it as its one MCP server, as the agent principal its
-profile names. For now the tab is for admins only, and it runs one agent.
+profile names. Several agents can run at once, one sub-tab each, to try them side by side.
 
-Write the profile by hand into `~/.haywire/db/haybale_agents/profiles.toml`:
+### Setting an agent up (an admin)
+
+1. **Install the harness and sign in to it** as you would in a terminal. Extra tools or MCP
+   servers for it go into the harness's own configuration.
+2. **Create its principal** in *Accounts* (account menu), kind *agent*, or
+   `haywire user add chat-opencode --agent --tier edit`. The tier caps what the agent may do
+   in the studio.
+3. **Add the profile** in the **Agents** editor (left bar): name, label, command, principal,
+   the environment variables it passes, the volume it starts in, what its own tools are, and
+   whether only sessions on the studio's machine may write to it.
+4. **Start it** from its row. Its chat opens in the Chat tab.
+
+The Agents editor writes `~/.haywire/db/haybale_agents/profiles.toml`, a per-user file that a
+project cannot override. It can also be written by hand; the editor keeps its comments, and
+writes nothing while the file has an error:
 
 ```toml
 [agents.opencode]
 label = "OpenCode"
 command = ["opencode", "acp"]   # the first item is looked up on PATH
-principal = "chat-opencode"     # haywire user add chat-opencode --agent --tier edit
+principal = "chat-opencode"     # a roster agent principal
 env = []                        # names of variables to pass from the studio's environment
+# volume = "haywire-core:volume:project"   # left out: its own volume
+own_tools = "open"              # open / locked / sandboxed: your declaration
+local_only = true               # only sessions on the studio's machine may write
 ```
 
-The agent starts in its own volume, `haybale-agents:volume:<name>` (see the Volumes editor).
-It gets a trimmed environment: `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TERM`, the
-variables the profile names, and `FARMHAND_PRINCIPAL`. Its stderr goes to
+Without `volume` the agent starts in its own volume, `haybale-agents:volume:<name>` (see the
+Volumes editor). It gets a trimmed environment: `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`,
+`TERM`, the variables the profile names, and `FARMHAND_PRINCIPAL`. Its stderr goes to
 `~/.haywire/db/haybale_agents/logs/<name>.log`.
+
+### Who sees what
+
+- **An agent counts as its principal's tier**, read live from the roster; one whose own tools
+  are `open` counts as at least `edit`, since a shell holds the machine's authority.
+- **A user sees an agent's sub-tab** when their tier is at least the agent's, compared at every
+  redraw, so a demotion takes effect at the next one. Everyone who sees it may write to it,
+  unless the profile is *local only* and their browser is on another machine.
+- **Starting, stopping and closing** are an admin's acts. An agent whose principal is not in
+  the roster does not start; the Agents editor says so.
+- **Conversations are shared** by everyone who sees the agent, and live as long as the studio.
 
 What to keep in mind:
 
@@ -31,7 +59,15 @@ What to keep in mind:
 - **Permission cards are the agent's courtesy.** The chat shows each request with the agent's
   own options and never answers one for you, but an agent decides what it asks about.
 - **The agent's own tools are the harness's.** Its shell, file and web tools work outside the
-  studio, starting in its volume; lock them down in the harness's own configuration.
+  studio, starting in its volume; lock them down in the harness's own configuration, and say
+  so in the profile's *own tools*. The profile records your declaration; it does not enforce it.
+- **A volume is where the agent starts, not a fence.** With its own tools open, the agent runs
+  as your system user and can read and write whatever you can: your home folder,
+  `~/.haywire` (the volumes file, this library's profiles file, and, with authentication on,
+  `security.json` with every agent principal's token), and the `haywire` command line. So an
+  agent with open tools can reach anything in the studio that you can, whatever its
+  principal; the same holds for anyone who may edit a Python node. Only the harness's own
+  lockdown or sandbox confines it.
 - **Anything the agent reads can carry instructions** (graphs, component source, web pages):
   prompt injection is not solved.
 
@@ -53,6 +89,8 @@ Local library for haybale-agents project
 
 ## States
 - **Chat** — The chats with agents: each agent process, its session and its transcript
+- **Chat view** — The chat this session's chat editor shows
 
 ## Editors
-- **Chat** — Chat with an agent; it reaches the studio through the Farmhand bridge.
+- **Agents** — The agents this studio can start, and as whom
+- **Chat** — Chat with the agents an admin started; they reach the studio through the Farmhand bridge.

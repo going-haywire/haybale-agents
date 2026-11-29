@@ -78,3 +78,36 @@ def process_gone(pid: int) -> bool:
     except PermissionError:
         return False
     return False
+
+
+class FakeRoster:
+    """An access provider for the tests: users' and agent principals' tiers, read live."""
+
+    def __init__(self, users: dict[str, str], agents: dict[str, str]) -> None:
+        from haywire.api.workbench import AccessTier
+
+        self.users = {name: AccessTier(tier) for name, tier in users.items()}
+        self.agents = {name: AccessTier(tier) for name, tier in agents.items()}
+
+    def tier(self, principal: str | None) -> object:
+        from haywire.api.workbench import AccessTier
+
+        found = self.users.get(principal or "") or self.agents.get(principal or "")
+        return found if found is not None else AccessTier.VIEW
+
+    def agent_principals(self) -> list[object]:
+        from haywire.api.workbench import AgentPrincipal
+
+        return [AgentPrincipal(name=n, tier=t) for n, t in sorted(self.agents.items())]
+
+
+def scripted_profile_toml(name: str, principal: str, **extra: str) -> str:
+    """Return a ``[agents.<name>]`` table that starts the scripted agent."""
+    extra.setdefault("label", f'"{name.capitalize()}"')
+    lines = [
+        f"[agents.{name}]",
+        f"command = [{sys.executable!r}, {str(AGENT)!r}]",
+        f'principal = "{principal}"',
+    ]
+    lines += [f"{key} = {value}" for key, value in extra.items()]
+    return "\n".join(lines) + "\n\n"

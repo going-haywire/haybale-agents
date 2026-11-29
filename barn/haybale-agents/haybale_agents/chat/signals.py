@@ -18,3 +18,20 @@ class ChatChanged(Signal):
 
     chat_id: str = ""
     cross_session: ClassVar[bool] = True
+
+
+@dataclass(frozen=True)
+class ProfilesChanged(Signal):
+    """The profiles file was written. Cross-session.
+
+    Subscribers re-read ``ChatState.profiles()``.
+    """
+
+    cross_session: ClassVar[bool] = True
+
+
+@dataclass(frozen=True)
+class ShowChat(Signal):
+    """Bring chat ``chat_id`` to the front of this session's chat editor."""
+
+    chat_id: str = ""

@@ -73,3 +73,25 @@ def _loop_factories() -> list[object]:
 def loop_factory(request: pytest.FixtureRequest) -> object:
     """Pass as ``asyncio.run(main(), loop_factory=loop_factory)``."""
     return request.param
+
+
+@pytest.fixture
+def roster() -> Iterator[object]:
+    """Authentication on, with users and agent principals of every tier.
+
+    Users ``ada`` (admin), ``eve`` (edit), ``otto`` (operate), ``vic`` (view); agent
+    principals ``chat-admin``, ``chat-edit`` and ``chat-view``. Tests change
+    ``roster.agents`` or ``roster.users`` to demote someone.
+    """
+    from chat_support import FakeRoster
+
+    from haywire.core.access import access_provider, set_access_provider
+
+    before = access_provider()
+    fake = FakeRoster(
+        users={"ada": "admin", "eve": "edit", "otto": "operate", "vic": "view"},
+        agents={"chat-admin": "admin", "chat-edit": "edit", "chat-view": "view"},
+    )
+    set_access_provider(fake)  # type: ignore[arg-type]
+    yield fake
+    set_access_provider(before)

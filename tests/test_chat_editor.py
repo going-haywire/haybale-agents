@@ -1,45 +1,30 @@
-"""ChatEditor in a simulated page: empty states, the warning, a turn, a permission card, cancel."""
+"""ChatEditor in a simulated page: sub-tabs by tier, the warning, a turn, a card, cancel, local only."""
 
 from __future__ import annotations
 
-import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
-from nicegui import ui
 from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 
-from chat_support import AGENT, until
+from chat_support import FakeRoster, last_text, scripted_profile_toml, until
+from editor_support import backends, make_context, make_state, open_editors, started, stop_all
 from haybale_agents.chat.session import READY, RUNNING
 from haybale_agents.editors.chat_editor import ChatEditor
-from haybale_agents.states.chat_state import SHARED_CHAT, ChatState
+from haybale_agents.states.chat_state import ChatState
 from haywire.api.workbench import AccessTier, OpenBehavior, SlotName, hui
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
-PROFILE = f"""
-[agents.scripted]
-label = "Scripted"
-command = [{sys.executable!r}, {str(AGENT)!r}]
-principal = "chat-test"
-"""
+PROFILE = scripted_profile_toml("scripted", "chat-test", label='"Scripted"')
+TWO = scripted_profile_toml("viewer", "chat-view", own_tools='"locked"') + scripted_profile_toml(
+    "admin", "chat-admin"
+)
 
 
-def _backends() -> list[object]:
-    backends: list[object] = [pytest.param("asyncio", id="asyncio")]
-    try:
-        import uvloop  # noqa: F401
-    except ImportError:
-        return backends
-    # The studio runs on uvloop; the chat must start its agent there too.
-    return [*backends, pytest.param(("asyncio", {"use_uvloop": True}), id="uvloop")]
-
-
-@pytest.fixture(params=_backends())
+@pytest.fixture(params=backends())
 def anyio_backend(request: pytest.FixtureRequest) -> object:
     return request.param
 
@@ -50,114 +35,68 @@ async def user() -> AsyncGenerator[User, None]:
         yield u
 
 
-class _Bus:
-    """Delivers the state's signals to the open editor, as the studio's dispatcher does."""
-
-    def __init__(self) -> None:
-        self.editor: ChatEditor | None = None
-        self.context: Any = None
-
-    def broadcast(self, signal: Any) -> None:
-        if self.editor is not None:
-            self.editor._on_chat_changed(self.context, signal)
-
-
 @pytest.fixture
 def state(chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ChatState:
-    project = tmp_path / "project"
-    project.mkdir()
-    monkeypatch.setattr("haybale_agents.states.chat_state._project_root", lambda: project)
-    s = ChatState()
-    s._profiles_path = tmp_path / "profiles.toml"
-    s._profiles_path.write_text(PROFILE, encoding="utf-8")
-    return s
+    return make_state(tmp_path, PROFILE, monkeypatch)
 
 
-def _context(state: ChatState, principal: str | None) -> MagicMock:
-    context = MagicMock()
-    context.app_data = {ChatState: state}
-    context.principal = principal
-    return context
+async def _open(
+    user: User, state: ChatState, *, principal: str | None = "admin", local: bool = True
+) -> ChatEditor:
+    _, (editor,) = await open_editors(user, state, make_context(state, principal, local=local), ChatEditor)
+    return editor
 
 
-async def _open(user: User, state: ChatState, *, principal: str | None = "admin") -> ChatEditor:
-    bus = _Bus()
-    state._dispatcher = lambda: bus  # type: ignore[assignment]
-    context = _context(state, principal)
-
-    @ui.page("/")
-    def page() -> None:
-        editor = ChatEditor(MagicMock())
-        editor.draw(context, ui.column())
-        bus.editor, bus.context = editor, context
-
-    await user.open("/")
-    assert bus.editor is not None
-    return bus.editor
-
-
-async def _stop(state: ChatState) -> None:
-    chat = state.chat(SHARED_CHAT)
-    if chat is not None:
-        chat.stop()
-        await chat.wait_idle()
-
-
-def test_identity_puts_it_in_aside_for_admins_only() -> None:
+def test_identity_puts_it_in_aside_for_every_tier() -> None:
     identity = ChatEditor.class_identity
     assert identity.label == "Chat"
     assert identity.default_slot is SlotName.ASIDE
     assert identity.opens is OpenBehavior.REQUIRED
-    assert identity.requires is AccessTier.ADMIN
+    assert identity.requires is AccessTier.VIEW
 
 
 @pytest.mark.anyio
-async def test_without_a_profile_it_says_where_to_write_one(user: User, state: ChatState) -> None:
-    state.profiles_path.unlink()
-    editor = await _open(user, state)
-    await user.should_see("No agent profile")
-    await user.should_see(str(state.profiles_path), retries=1)
-    user.find(marker="chat-reread").click()
-    editor.wrapper.redraw.assert_called_once()
-
-
-@pytest.mark.anyio
-async def test_a_broken_profile_shows_its_problem(user: User, state: ChatState) -> None:
-    state.profiles_path.write_text("[agents.x]\nprincipal = 'p'\n", encoding="utf-8")
+async def test_with_no_agent_running_it_says_who_starts_one(user: User, state: ChatState) -> None:
     await _open(user, state)
-    await user.should_see("The agent profile has a problem")
-    await user.should_see("'command' must be a non-empty list of strings", retries=1)
+    await user.should_see("No agent is running")
+    await user.should_see("Start one in the Agents editor.", retries=1)
 
 
 @pytest.mark.anyio
 async def test_with_authentication_off_it_warns_that_the_agent_is_unbounded(
     user: User, state: ChatState
 ) -> None:
-    await _open(user, state, principal=None)
-    await user.should_see(marker="chat-auth-off")
+    await started(state, "scripted")
+    try:
+        await _open(user, state, principal=None)
+        await user.should_see(marker="chat-auth-off")
+    finally:
+        await stop_all(state)
 
 
 @pytest.mark.anyio
 async def test_with_authentication_on_there_is_no_warning(user: User, state: ChatState) -> None:
-    await _open(user, state, principal="admin")
-    await user.should_see("as chat-test")
-    await user.should_not_see(marker="chat-auth-off")
+    await started(state, "scripted")
+    try:
+        await _open(user, state, principal="admin")
+        await user.should_see("as chat-test")
+        await user.should_not_see(marker="chat-auth-off")
+    finally:
+        await stop_all(state)
 
 
 @pytest.mark.anyio
-async def test_send_starts_the_agent_and_shows_its_answer(
+async def test_send_shows_the_agents_answer(
     user: User, state: ChatState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    editor = await _open(user, state)
-    user.find(marker="chat-prompt").type("hello agent")
-    user.find(marker="chat-send").click()
-    chat = state.chat(SHARED_CHAT)
-    assert chat is not None
+    chat = await started(state, "scripted")
     try:
-        await until(lambda: chat.status == READY and len(chat.entries) >= 4)
+        editor = await _open(user, state)
+        user.find(marker="chat-prompt").type("hello agent")
+        user.find(marker="chat-send").click()
+        await until(lambda: chat.status == READY and "hello agent" in last_text(chat))
         await user.should_see(marker="chat-agent", content="hello agent")
         await user.should_see(marker="chat-user")
-        await user.should_see("admin", retries=1)
         await user.should_see("Ready")
         assert editor._prompt is not None and editor._prompt.value == ""
         copied: list[str] = []
@@ -170,39 +109,36 @@ async def test_send_starts_the_agent_and_shows_its_answer(
         await until(lambda: bool(copied))
         assert copied[0].startswith("# Chat with Scripted agent 1.0\n")
         assert "**admin:**\n\nhello agent" in copied[0]
-        assert "**Scripted agent 1.0:**\n\nhello agent" in copied[0]
     finally:
-        await _stop(state)
+        await stop_all(state)
 
 
 @pytest.mark.anyio
 async def test_a_permission_card_offers_the_agents_options_and_answers_with_the_click(
     user: User, state: ChatState
 ) -> None:
-    editor = await _open(user, state)
-    chat = state.chat(SHARED_CHAT)
-    assert chat is not None
+    chat = await started(state, "scripted")
     try:
-        chat.start(by="admin", then_send="/permit")
+        editor = await _open(user, state)
+        chat.send("/permit", by="admin")
         await until(lambda: bool(chat.open_permissions()))
         await user.should_see("Write hello.txt")
-        assert editor._tab_state(_context(state, "admin")) == (1, True)
+        assert editor._tab_state(make_context(state, "admin")) == (1, True)
         user.find(marker="chat-option-yes").click()
         await until(lambda: chat.status == READY)
         await user.should_see("Answered: Allow once by admin")
         await user.should_see(marker="chat-agent", content="chose yes")
-        assert editor._tab_state(_context(state, "admin")) == (0, False)
+        assert editor._tab_state(make_context(state, "admin")) == (0, False)
     finally:
-        await _stop(state)
+        await stop_all(state)
 
 
 @pytest.mark.anyio
 async def test_cancel_stops_the_turn(user: User, state: ChatState) -> None:
-    await _open(user, state)
-    chat = state.chat(SHARED_CHAT)
-    assert chat is not None
+    chat = await started(state, "scripted")
     try:
-        chat.start(then_send="/slow")
+        await _open(user, state)
+        chat.send("/slow")
         await until(lambda: chat.status == RUNNING)
         await user.should_see(marker="chat-cancel")
         user.find(marker="chat-cancel").click()
@@ -210,4 +146,106 @@ async def test_cancel_stops_the_turn(user: User, state: ChatState) -> None:
         await user.should_see("Cancelled.")
         await user.should_not_see(marker="chat-cancel")
     finally:
-        await _stop(state)
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_two_agents_get_a_sub_tab_each_and_a_click_switches(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    state.profiles_path.write_text(TWO, encoding="utf-8")
+    await started(state, "viewer")
+    await started(state, "admin")
+    try:
+        editor = await _open(user, state, principal="ada")
+        await user.should_see(marker="chat-tab-viewer")
+        await user.should_see(marker="chat-tab-admin")
+        assert editor._chat is not None and editor._chat.id == "viewer"
+        user.find(marker="chat-tab-admin").click()
+        await until(lambda: editor._chat is not None and editor._chat.id == "admin")
+        await user.should_see("as chat-admin")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_a_user_sees_only_the_sub_tabs_their_tier_reaches_and_cannot_close_them(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    state.profiles_path.write_text(TWO, encoding="utf-8")
+    await started(state, "viewer")
+    await started(state, "admin")
+    try:
+        await _open(user, state, principal="vic")
+        await user.should_see(marker="chat-tab-viewer")
+        await user.should_not_see(marker="chat-tab-admin")
+        await user.should_not_see(marker="chat-close-viewer")
+        await user.should_not_see(marker="chat-stop")
+        await user.should_see(marker="chat-prompt")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_a_demotion_takes_effect_at_the_next_redraw(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    state.profiles_path.write_text(TWO, encoding="utf-8")
+    await started(state, "viewer")
+    try:
+        editor = await _open(user, state, principal="vic")
+        await user.should_see(marker="chat-tab-viewer")
+        roster.agents["chat-view"] = AccessTier.EDIT
+        user.find(marker="chat-prompt").type("still there?")
+        user.find(marker="chat-send").click()  # the action reads the roster again and redraws
+        await user.should_see("No agent is running")
+        assert editor._chat is None
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_a_chat_started_or_closed_elsewhere_shows_in_place(user: User, state: ChatState) -> None:
+    await _open(user, state)
+    await user.should_see("No agent is running")
+    chat = await started(state, "scripted")
+    try:
+        await user.should_see(marker="chat-tab-scripted")
+        state.close("scripted")
+        await chat.wait_idle()
+        await user.should_see("No agent is running")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_a_local_only_agent_takes_nothing_from_another_machine(user: User, state: ChatState) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state, local=False)
+        await user.should_see(marker="chat-local-only")
+        await user.should_not_see(marker="chat-prompt")
+        chat.send("/permit", by="admin")
+        await until(lambda: bool(chat.open_permissions()))
+        await user.should_see("Write hello.txt")
+        await user.should_not_see(marker="chat-option-yes")
+        chat.cancel()
+        await until(lambda: chat.status == READY)
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_an_agent_that_is_not_local_only_takes_prompts_from_anywhere(
+    user: User, state: ChatState
+) -> None:
+    state.profiles_path.write_text(
+        scripted_profile_toml("scripted", "chat-test", local_only="false"), encoding="utf-8"
+    )
+    await started(state, "scripted")
+    try:
+        await _open(user, state, local=False)
+        await user.should_see(marker="chat-prompt")
+        await user.should_not_see(marker="chat-local-only")
+    finally:
+        await stop_all(state)
