@@ -13,8 +13,12 @@ studio runs). The file can also be written by hand; the editor keeps its comment
     volume = "haywire-core:volume:project"  # left out: the agent's own volume
     own_tools = "locked"          # open (default) / locked / sandboxed
     local_only = true             # only sessions on the studio's machine may write (default)
+    model_runs = "provider"       # local (this machine) / provider (a provider's servers)
+    model_by = "OpenCode Zen"     # who runs it, in words
 
 Without ``volume`` the agent starts in its own volume, ``haybale-agents:volume:<name>``.
+``model_runs`` and ``model_by`` are the admin's declaration of where the agent's model
+runs (*Find agents* fills them in); left out, the profile does not say.
 """
 
 from __future__ import annotations
@@ -44,10 +48,27 @@ SANDBOXED = "sandboxed"
 OWN_TOOLS = (OPEN, LOCKED, SANDBOXED)
 """What the admin declares about the harness's own tools (shell, files, web)."""
 
+LOCAL_MODEL = "local"
+PROVIDER_MODEL = "provider"
+MODEL_RUNS = (LOCAL_MODEL, PROVIDER_MODEL)
+"""Where the agent's model runs: this machine, or a provider's servers."""
+
+MODEL_BY_MAX = 120
+
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _VOLUME_RE = re.compile(r"^[^:\s]+:volume:[^\s]+$")
-_KEYS = {"label", "command", "principal", "env", "volume", "own_tools", "local_only"}
+_KEYS = {
+    "label",
+    "command",
+    "principal",
+    "env",
+    "volume",
+    "own_tools",
+    "local_only",
+    "model_runs",
+    "model_by",
+}
 
 _WRITE_LOCK = threading.Lock()
 
@@ -75,6 +96,10 @@ class AgentProfile:
     """``open``, ``locked`` or ``sandboxed``: the admin's declaration about the harness's tools."""
     local_only: bool = True
     """Only sessions on the studio's machine may write to the agent."""
+    model_runs: str | None = None
+    """``local`` or ``provider``: where the admin says the model runs; ``None`` when not said."""
+    model_by: str = ""
+    """Who runs the model, in words (``Ollama (localhost:11434)``, ``Anthropic``)."""
 
     @property
     def volume(self) -> str:
@@ -230,6 +255,10 @@ def _table(profile: AgentProfile) -> dict[str, Any]:
         table["own_tools"] = profile.own_tools
     # Written even at its default: whether a remote session may write is worth reading in the file.
     table["local_only"] = profile.local_only
+    if profile.model_runs is not None:
+        table["model_runs"] = profile.model_runs
+    if profile.model_by:
+        table["model_by"] = profile.model_by
     return table
 
 
@@ -267,6 +296,12 @@ def _profile(name: str, table: object) -> AgentProfile:
     local_only = table.get("local_only", True)
     if not isinstance(local_only, bool):
         raise ProfileError(f"{where}: 'local_only' must be true or false")
+    model_runs = table.get("model_runs")
+    if model_runs is not None and model_runs not in MODEL_RUNS:
+        raise ProfileError(f"{where}: 'model_runs' must be one of {', '.join(MODEL_RUNS)}")
+    model_by = table.get("model_by", "")
+    if not isinstance(model_by, str) or len(model_by) > MODEL_BY_MAX or "\n" in model_by:
+        raise ProfileError(f"{where}: 'model_by' must be one line of at most {MODEL_BY_MAX} characters")
     return AgentProfile(
         name=name,
         label=label.strip(),
@@ -276,4 +311,6 @@ def _profile(name: str, table: object) -> AgentProfile:
         volume_key=None if volume is None or volume == volume_key(name) else volume,
         own_tools=own_tools,
         local_only=local_only,
+        model_runs=model_runs,
+        model_by=model_by.strip(),
     )

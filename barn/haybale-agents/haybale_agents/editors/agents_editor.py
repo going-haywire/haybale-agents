@@ -3,21 +3,36 @@
 Admin-only, beside the Volumes editor. It writes the per-user profiles file
 (``chat.profiles``), never a setting a workspace can override. Starting an agent
 opens its chat in the Chat editor, as a sub-tab every session that may see the
-agent gets too.
+agent gets too. *Find agents* (``chat.harnesses``) lists the harnesses on this
+machine and fills in a new profile from one; it installs nothing.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shlex
 from typing import TYPE_CHECKING
 
-from nicegui import ui
+from nicegui import background_tasks, ui
 
 from haybale_agents.chat.access import Principals, agent_tier, principal_problem, read_principals
+from haybale_agents.chat.harnesses import (
+    FAILED,
+    FOUND,
+    HARNESSES,
+    MISSING,
+    NOT_RUN,
+    SLOW,
+    Finding,
+    Harness,
+    find_harnesses,
+)
 from haybale_agents.chat.profiles import (
+    LOCAL_MODEL,
     LOCKED,
     OPEN,
+    PROVIDER_MODEL,
     SANDBOXED,
     AgentProfile,
     ProfileError,
@@ -55,6 +70,27 @@ OWN_TOOLS_LABELS = {
 
 NO_PRINCIPAL_HINT = "No agent principal yet: create one in Accounts (account menu), kind agent."
 
+NOT_STATED = ""
+MODEL_RUNS_LABELS = {
+    NOT_STATED: "Not stated",
+    LOCAL_MODEL: "This machine",
+    PROVIDER_MODEL: "A provider's servers",
+}
+
+FIND_HINT = (
+    "Looks for the agent harnesses on this machine, and asks each its version and sign-in with its "
+    "own commands. It installs nothing and sends nothing over the network itself; a harness's own "
+    "status command may."
+)
+
+STATE_TAGS = {
+    FOUND: ("found", "positive"),
+    MISSING: ("not installed", "grey"),
+    NOT_RUN: ("not run", "warning"),
+    SLOW: ("no answer", "warning"),
+    FAILED: ("check failed", "negative"),
+}
+
 
 @editor(
     label="Agents",
@@ -71,7 +107,10 @@ class AgentsEditor(BaseEditor):
     and as at least ``edit`` while its harness keeps its own tools. A profile whose
     principal is not in the roster does not start: create the principal in Accounts
     first. An edit of a running agent's profile takes effect when it starts again.
-    The header's add button adds a profile.
+    The header's add button adds a profile; its search button, *Find agents*, lists
+    the harnesses on this machine (installed, signed in, where the model runs) and
+    fills in a new profile from one. The search installs nothing: it runs each
+    harness's own version and sign-in commands, with a timeout, off the UI.
     """
 
     def __init__(self, wrapper: EditorWrapper) -> None:
@@ -80,6 +119,7 @@ class AgentsEditor(BaseEditor):
         self._dialog_host: ui.element | None = None
         self._dialog: ui.dialog | None = None
         self._statuses: dict[str, str] = {}
+        self._search: asyncio.Task[object] | None = None
 
     def _state(self, context: SessionContext) -> ChatState:
         return context.app_data[ChatState]
@@ -110,6 +150,9 @@ class AgentsEditor(BaseEditor):
                         )
                     return
                 with hui.slot_header("Agents", icon=ICON):
+                    hui.icon_action("travel_explore", tooltip="Find agents", on_click=self._open_find).mark(
+                        "agent-find"
+                    )
                     hui.icon_action(hui.icon.add, tooltip="Add an agent", on_click=self._open_add).mark(
                         "agent-add"
                     )
@@ -125,7 +168,10 @@ class AgentsEditor(BaseEditor):
                             hui.empty_state(
                                 "No agent profile",
                                 icon=ICON,
-                                hint=f"Add one with the + button; it is stored in {state.profiles_path}.",
+                                hint=(
+                                    "Find the agents on this machine with the search button, or add one "
+                                    f"with the + button; it is stored in {state.profiles_path}."
+                                ),
                             ).mark("agents-none")
                         for profile in profiles:
                             self._draw_row(state, profile, principals)
@@ -169,6 +215,9 @@ class AgentsEditor(BaseEditor):
             if profile.local_only:
                 details.append("local only")
             hui.hint(" · ".join(details)).classes("truncate w-full")
+            hui.hint(model_text(profile.model_runs, profile.model_by)).classes("truncate w-full").mark(
+                f"agent-model-{profile.name}"
+            )
             if problem is not None:
                 hui.warning_label(problem).mark(f"agent-problem-{profile.name}")
 
@@ -191,19 +240,24 @@ class AgentsEditor(BaseEditor):
     def _open_edit(self, profile: AgentProfile) -> None:
         self._open_dialog(profile)
 
-    def _open_dialog(self, profile: AgentProfile | None) -> None:
+    def _open_dialog(self, profile: AgentProfile | None, *, new: bool | None = None) -> None:
+        """Open the profile dialog: for ``profile``, or blank; ``new`` with a profile: filled in, to add."""
         if self._context is None:
             return
-        new = profile is None
-        chat = self._state(self._context).chat(profile.name) if profile is not None else None
+        self._cancel_search()
+        new = profile is None if new is None else new
+        chat = self._state(self._context).chat(profile.name) if profile is not None and not new else None
         principals = read_principals()
         dialog = self._new_dialog().mark("agent-dialog")
         with dialog, hui.dialog_card("w-[520px] max-w-full"):
-            hui.heading("Add an agent" if new else f"Edit {profile.label}")
-            if profile is None:
-                name = hui.input_field(label="Name (lower case, digits, - or _)").props('autocomplete="off"')
+            hui.heading("Add an agent" if new else f"Edit {profile.label if profile else ''}")
+            if new:
+                name = hui.input_field(
+                    label="Name (lower case, digits, - or _)", value=profile.name if profile else ""
+                ).props('autocomplete="off"')
                 name.mark("agent-dialog-name")
             else:
+                assert profile is not None
                 hui.info_row("Name", profile.name, label_width="w-24")
                 name = None
             label = hui.input_field(label="Label", value=profile.label if profile else "").mark(
@@ -234,6 +288,17 @@ class AgentsEditor(BaseEditor):
             local_only = ui.switch(
                 "Write from this machine only", value=profile.local_only if profile else True
             ).mark("agent-dialog-local-only")
+            model_runs = hui.select_field(
+                options=MODEL_RUNS_LABELS,
+                value=(profile.model_runs if profile else None) or NOT_STATED,
+                label="Where its model runs",
+            ).classes("w-full")
+            model_runs.mark("agent-dialog-model-runs")
+            model_by = hui.input_field(
+                label="Who runs the model (e.g. Ollama on localhost:11434, Anthropic)",
+                value=profile.model_by if profile else "",
+            ).props('autocomplete="off"')
+            model_by.mark("agent-dialog-model-by")
             if chat is not None and chat.alive:
                 hui.hint("The agent is running: changes take effect when it starts again.").mark(
                     "agent-dialog-running"
@@ -242,7 +307,9 @@ class AgentsEditor(BaseEditor):
             error.set_visibility(False)
 
             def save() -> None:
-                agent_name = profile.name if profile else (name.value if name else "").strip()
+                agent_name = (
+                    (name.value or "").strip() if name is not None else profile.name if profile else ""
+                )
                 try:
                     parts = tuple(shlex.split(command.value or ""))
                 except ValueError as exc:
@@ -259,11 +326,13 @@ class AgentsEditor(BaseEditor):
                     volume_key=volume.value or None,
                     own_tools=own_tools.value,
                     local_only=bool(local_only.value),
+                    model_runs=model_runs.value or None,
+                    model_by=(model_by.value or "").strip(),
                 )
                 self._save(dialog, error, written, new=new)
 
             with hui.action_row().classes("mt-2"):
-                if profile is not None:
+                if profile is not None and not new:
                     ui.button("Delete", on_click=lambda: self._confirm_delete(dialog, profile)).props(
                         "flat dense"
                     ).classes("hw-text-danger mr-auto").mark("agent-dialog-delete")
@@ -290,6 +359,98 @@ class AgentsEditor(BaseEditor):
             .classes("w-full")
             .mark("agent-dialog-principal")
         )
+
+    # ------------------------------------------------------------------
+    # Find agents
+    # ------------------------------------------------------------------
+
+    def _open_find(self) -> None:
+        """Open the search dialog and start the search; it runs off the UI, one row per harness."""
+        if self._context is None or not self._context.can_admin():
+            return
+        dialog = self._new_dialog().mark("find-dialog")
+        rows: dict[str, ui.element] = {}
+        with dialog, hui.dialog_card("w-[640px] max-w-full"):
+            hui.heading("Find agents")
+            hui.hint(FIND_HINT)
+            with ui.column().classes("w-full gap-1 overflow-auto").style("max-height: 60vh"):
+                for harness in HARNESSES:
+                    rows[harness.id] = (
+                        ui.column()
+                        .classes("w-full gap-0 px-2 py-1 rounded hw-list-item-hover")
+                        .mark(f"find-row-{harness.id}")
+                    )
+            with hui.action_row().classes("mt-2"):
+                ui.button("Check again", on_click=lambda: self._start_search(rows)).props("flat dense").mark(
+                    "find-again"
+                )
+                ui.button("Close", on_click=dialog.close).props("flat dense").mark("find-close")
+        dialog.on_value_change(lambda e: None if e.value else self._cancel_search())
+        dialog.open()
+        self._start_search(rows)
+
+    def _start_search(self, rows: dict[str, ui.element]) -> None:
+        self._cancel_search()
+        for harness in HARNESSES:
+            row = rows[harness.id]
+            row.clear()
+            with row:
+                _draw_checking(harness)
+
+        def found(finding: Finding) -> None:
+            row = rows.get(finding.harness.id)
+            if row is None or row.is_deleted:
+                return
+            row.clear()
+            with row:
+                self._draw_finding(finding)
+
+        self._search = background_tasks.create(find_harnesses(found), name="haybale-agents find agents")
+
+    def _cancel_search(self) -> None:
+        """Stop a running search; its commands' process groups are killed."""
+        if self._search is not None and not self._search.done():
+            self._search.cancel()
+        self._search = None
+
+    def _draw_finding(self, finding: Finding) -> None:
+        harness = finding.harness
+        text, color = STATE_TAGS.get(finding.state, (finding.state, "grey"))
+        with ui.row().classes("w-full items-center no-wrap gap-1"):
+            hui.subject(harness.label).classes("truncate flex-1 min-w-0")
+            hui.tag(text, color=color).mark(f"find-state-{harness.id}")
+            if finding.ready:
+                hui.button("Use", icon="add", on_click=lambda f=finding: self._use(f)).props(
+                    "dense flat"
+                ).mark(f"find-use-{harness.id}")
+        if finding.state == MISSING:
+            hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
+            return
+        details = [finding.version or harness.executable]
+        if finding.state == FOUND:
+            details.append(sign_in_text(finding))
+        if finding.keys_set:
+            details.append(f"passes {', '.join(finding.keys_set)}")
+        hui.hint(" · ".join(details)).classes("w-full").mark(f"find-details-{harness.id}")
+        if finding.model is not None:
+            hui.hint(model_text(finding.model.runs, finding.model.by)).classes("w-full").mark(
+                f"find-model-{harness.id}"
+            )
+        if not finding.ready and finding.why_not_ready:
+            hui.warning_label(finding.why_not_ready).classes("w-full").mark(f"find-problem-{harness.id}")
+        if harness.note:
+            hui.hint(harness.note).classes("w-full").mark(f"find-note-{harness.id}")
+        hui.hint(f"ran: {' · '.join(finding.ran)}" if finding.ran else "ran nothing").classes("w-full")
+
+    def _use(self, finding: Finding) -> None:
+        """Open the Add dialog filled in from ``finding``."""
+        if self._context is None:
+            return
+        try:
+            taken = {p.name for p in self._state(self._context).profiles()}
+        except ProfileError:
+            taken = set()
+        self._open_dialog(finding.profile(taken), new=True)
 
     # ------------------------------------------------------------------
     # Actions
@@ -375,6 +536,7 @@ class AgentsEditor(BaseEditor):
         self.wrapper.redraw()
 
     def cleanup(self) -> None:
+        self._cancel_search()
         self._context = None
         self._dialog = None
         self._dialog_host = None
@@ -383,3 +545,35 @@ class AgentsEditor(BaseEditor):
 def _show(error: ui.label, message: str) -> None:
     error.set_text(message)
     error.set_visibility(True)
+
+
+def _draw_checking(harness: Harness) -> None:
+    with ui.row().classes("w-full items-center no-wrap gap-1"):
+        hui.subject(harness.label).classes("truncate flex-1 min-w-0")
+        ui.spinner(size="xs").mark(f"find-checking-{harness.id}")
+    commands = harness.commands()
+    may_run = f" · may run: {' · '.join(commands)}" if commands else " · runs nothing"
+    hui.hint(f"looking for {harness.executable}{may_run}").classes("w-full")
+
+
+def sign_in_text(finding: Finding) -> str:
+    """Return the finding's sign-in in words."""
+    if finding.harness.status is None:
+        return "sign-in not checked (it has no status command)"
+    sign_in = finding.sign_in
+    if sign_in is None:
+        return "sign-in not checked"
+    if sign_in.signed_in is True:
+        return f"signed in ({sign_in.how})" if sign_in.how else "signed in"
+    if sign_in.signed_in is False:
+        return f"not signed in ({sign_in.how})" if sign_in.how else "not signed in"
+    return f"sign-in unknown: {sign_in.how}" if sign_in.how else "sign-in unknown"
+
+
+def model_text(runs: str | None, by: str) -> str:
+    """Return where a model runs, in words."""
+    if runs == LOCAL_MODEL:
+        return f"model on this machine: {by}" if by else "model on this machine"
+    if runs == PROVIDER_MODEL:
+        return f"model on a provider's servers: {by}" if by else "model on a provider's servers"
+    return f"model: not determined ({by})" if by else "model: not stated"

@@ -16,8 +16,9 @@ profile names. Several agents can run at once, one sub-tab each, to try them sid
    `haywire user add chat-opencode --agent --tier edit`. The tier caps what the agent may do
    in the studio.
 3. **Add the profile** in the **Agents** editor (left bar): name, label, command, principal,
-   the environment variables it passes, the volume it starts in, what its own tools are, and
-   whether only sessions on the studio's machine may write to it.
+   the environment variables it passes, the volume it starts in, what its own tools are,
+   whether only sessions on the studio's machine may write to it, and where its model runs.
+   *Find agents* (the search button) fills most of it in from a harness it finds.
 4. **Start it** from its row. Its chat opens in the Chat tab.
 
 The Agents editor writes `~/.haywire/db/haybale_agents/profiles.toml`, a per-user file that a
@@ -33,12 +34,65 @@ env = []                        # names of variables to pass from the studio's e
 # volume = "haywire-core:volume:project"   # left out: its own volume
 own_tools = "open"              # open / locked / sandboxed: your declaration
 local_only = true               # only sessions on the studio's machine may write
+model_runs = "provider"         # local (this machine) / provider (a provider's servers)
+model_by = "OpenCode Zen"       # who runs it, in words
 ```
 
 Without `volume` the agent starts in its own volume, `haybale-agents:volume:<name>` (see the
 Volumes editor). It gets a trimmed environment: `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`,
 `TERM`, the variables the profile names, and `FARMHAND_PRINCIPAL`. Its stderr goes to
 `~/.haywire/db/haybale_agents/logs/<name>.log`.
+
+`model_runs` and `model_by` are your declaration of where the model runs, shown on the
+agent's row; left out, the row says *not stated*.
+
+### Finding agents
+
+*Find agents* in the Agents editor lists the harnesses it knows and what it finds of each:
+whether it is installed and its version, whether it is signed in, whether it can start (Claude
+Code and Codex need their ACP adapters, `claude-agent-acp` and `codex-acp`), and where its model
+runs. *Use* on a row opens *Add an agent* filled in: the command, a principal named
+`chat-<name>` (create it in Accounts if it is not there), the harness's key variables the
+studio has, and where the model runs. You check it and save it; the search writes nothing.
+
+| Harness | Version | Sign-in | Command filled in |
+|---|---|---|---|
+| OpenCode | `opencode --version` | `opencode auth list` | `opencode acp` |
+| goose | `goose --version` | — (no login) | `goose acp` |
+| Claude Code | `claude --version` | `claude auth status` | `claude-agent-acp` |
+| Codex | `codex --version` | `codex login status` | `codex-acp` |
+| Gemini CLI | `gemini --version` | — | `gemini --acp` |
+| Cline | `cline --version` | — | `cline --acp` |
+| fast-agent | — (only whether it is installed) | — | `fast-agent-acp` |
+| GitHub Copilot CLI | `copilot --version` | — | `copilot --acp` |
+| Kimi Code | `kimi --version` | — | `kimi acp` |
+| Qwen Code | `qwen --version` | — | `qwen --acp` |
+| Cursor | `cursor-agent --version` | `cursor-agent status --format json` | `cursor-agent acp` |
+
+What the search runs, and what it never does:
+
+- **It installs nothing.** It never runs `npx` or `uvx`; a harness counts only when it is
+  installed. A mise shim runs only through the real binary `mise which` names: mise's *lazy*
+  tools install themselves the first time they run, so a shim whose tool is not active is
+  listed as *not run*. So is anything that resolves to aqua or pkgx, or a script that starts
+  through `npx`, `uvx` or `pkgx`. Every command runs with mise offline.
+- **Each command has 15 s**, four harnesses at a time, off the studio's UI; one that does not
+  answer is shown as *no answer*, and its process group is killed. Closing the dialog stops
+  the search the same way.
+- **It runs in an empty folder** with the environment the agent would get (the trimmed set and
+  the harness's key variables the studio has), so what it reports is what the agent sees, and
+  a project's own config cannot change it.
+- **It reads no credential file**, and keeps of a status command's answer only whether the
+  harness is signed in and how, never an account or e-mail address. Where the model runs comes
+  from that answer and one named key of the harness's own config: OpenCode's `model` (and that
+  provider's `baseURL`), goose's `GOOSE_PROVIDER`, Codex's `model_provider`. It does not check
+  that a local server (Ollama, LM Studio, llama-server) is running; the agent finds out when it
+  starts.
+- **It sends nothing over the network itself**; a harness's own status command may, to refresh
+  a login, say.
+- **Claude Code and a claude.ai subscription:** Anthropic's terms restrict claude.ai login in
+  third-party apps; an API key (`ANTHROPIC_API_KEY`) is the documented path. The Claude row says
+  so; the choice is yours.
 
 ### Who sees what
 
