@@ -6,14 +6,14 @@ description = "Local library for haybale-agents project"  # from haybale.descrip
 keywords = ["experimental", "project-local"]  # from haybale.tags
 
 # CANON, but owned by the release machinery — synced to haybale.toml
-version = "0.0.1"
+version = "0.0.2"
 
 # ── authored here ────────────────────────────────────────────────────────────
 requires-python = ">=3.12"
 license = {text = "MIT"}
 
 # CANON — pip requirements. Add third-party packages and sibling haybales here.
-dependencies = ["haywire-core>=0.6.8", "agent-client-protocol>=1.1.0,<1.2", "tomlkit>=0.13"]
+dependencies = ["haywire-core>=0.6.8", "agent-client-protocol>=1.1.0,<1.2", "tomlkit>=0.13", "nicegui"]
 
 # The key is the entry-point name (unique within the group; need not match the
 # library id). The value is <module>:<class>.

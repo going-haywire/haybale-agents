@@ -1,4 +1,4 @@
-# haybale-agents — component index (v0.0.1)
+# haybale-agents — component index (v0.0.2)
 
 ## state
 - `haybale-agents:state:ChatState` — Chat — The chats with agents: each agent process, its session and its transcript
