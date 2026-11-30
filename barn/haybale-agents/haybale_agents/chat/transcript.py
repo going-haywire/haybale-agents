@@ -1,16 +1,18 @@
 """What a chat shows: its entries, in order, each with a revision the editor compares.
 
-Every entry is a plain dataclass, so a later slice can store a transcript as JSON
-and show it again after a restart. An entry changes in place (streamed text grows,
-a tool call's status moves, a permission is answered) and bumps its ``rev``; the
-editor redraws only the entries whose ``rev`` it has not shown.
+Every entry is a plain dataclass that :func:`entry_to_dict` turns into JSON for the
+stored conversation (``chat.history``) and :func:`entry_from_dict` reads back. An
+entry changes in place (streamed text grows, a tool call's status moves, a
+permission is answered) and bumps its ``rev``; the editor redraws only the entries
+whose ``rev`` it has not shown. Neither ``id`` nor ``rev`` is stored: an entry read
+back gets a new id.
 """
 
 from __future__ import annotations
 
 import itertools
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from typing import Any
 
@@ -127,6 +129,72 @@ class NoticeEntry(Entry):
     """``info``, ``warning`` or ``error``."""
     detail: str | None = None
     """Longer text shown folded, such as the end of the agent's log."""
+
+
+_TEXT_KINDS = (USER, AGENT, THOUGHT)
+_NOT_STORED = ("id", "rev")
+
+
+class EntryError(ValueError):
+    """A stored entry is not one this version can read."""
+
+
+def entry_to_dict(entry: Entry) -> dict[str, Any]:
+    """Return ``entry`` as a JSON-ready dict, without its ``id`` and ``rev``."""
+    data = asdict(entry)
+    for key in _NOT_STORED:
+        data.pop(key, None)
+    return data
+
+
+_STRINGS = {"kind", "at", "text", "title", "tone"}
+_OPTIONAL_STRINGS = {"by", "tool_kind", "status", "tool_call_id", "chosen", "answered_by", "detail"}
+
+
+def entry_from_dict(data: object) -> Entry:
+    """Return the entry ``data`` describes, with a new id.
+
+    Raises:
+        EntryError: If ``data`` is not an entry of a known kind with fields of the right types.
+    """
+    if not isinstance(data, dict):
+        raise EntryError("an entry must be an object")
+    kind = data.get("kind")
+    cls: type[Entry]
+    if kind in _TEXT_KINDS:
+        cls = TextEntry
+    elif kind == TOOL:
+        cls = ToolEntry
+    elif kind == PERMISSION:
+        cls = PermissionEntry
+    elif kind == NOTICE:
+        cls = NoticeEntry
+    else:
+        raise EntryError(f"unknown entry kind {kind!r}")
+    known = {f.name for f in fields(cls)} - set(_NOT_STORED)
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise EntryError(f"a {kind} entry has unknown fields {', '.join(unknown)}")
+    values = dict(data)
+    for key, value in values.items():
+        if key in _STRINGS and not isinstance(value, str):
+            raise EntryError(f"a {kind} entry's {key!r} must be a string")
+        if key in _OPTIONAL_STRINGS and value is not None and not isinstance(value, str):
+            raise EntryError(f"a {kind} entry's {key!r} must be a string or null")
+    if cls is PermissionEntry:
+        values["options"] = [_choice(option) for option in values.get("options") or []]
+    try:
+        return cls(**values)
+    except TypeError as exc:  # a required field is missing
+        raise EntryError(f"a {kind} entry is incomplete: {exc}") from exc
+
+
+def _choice(data: object) -> PermissionChoice:
+    if not isinstance(data, dict) or set(data) != {"option_id", "name", "kind"}:
+        raise EntryError("a permission option must have option_id, name and kind")
+    if not all(isinstance(value, str) for value in data.values()):
+        raise EntryError("a permission option's fields must be strings")
+    return PermissionChoice(data["option_id"], data["name"], data["kind"])
 
 
 def _compact(value: Any, limit: int = 600) -> str:

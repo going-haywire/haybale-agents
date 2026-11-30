@@ -306,3 +306,51 @@ async def test_delete_closes_the_dialog_before_it_asks(user: User, state: ChatSt
     await until(lambda: [p.name for p in load_profiles(state.profiles_path)] == ["lost"])
     assert not any(popup.is_open for popup in user.find(kind=Popup).elements)
     await user.should_not_see(marker="agent-row-viewer")
+
+
+@pytest.mark.anyio
+async def test_deleting_an_agent_says_how_many_conversations_go_with_it(
+    user: User, state: ChatState
+) -> None:
+    from editor_support import started
+
+    chat = await started(state, "viewer")
+    chat.send("remember this", by="admin")
+    await until(
+        lambda: chat.status == READY
+        and "remember this" in "".join(getattr(e, "text", "") for e in chat.entries[-1:])
+    )
+    state.close("viewer")
+    await chat.wait_idle()
+    assert state.conversation_count("viewer") == 1
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-dialog-delete").click()
+    await user.should_see("Its 1 stored conversation is deleted too, in every project", retries=3)
+    user.find(kind=ui.button, content="Delete agent and 1 conversation").click()
+    await until(lambda: state.conversation_count("viewer") == 0)
+    await user.should_not_see(marker="agent-row-viewer")
+
+
+@pytest.mark.anyio
+async def test_start_shows_the_picker_when_the_agent_has_stored_conversations(
+    user: User, state: ChatState
+) -> None:
+    from editor_support import started
+
+    chat = await started(state, "viewer")
+    chat.send("earlier", by="admin")
+    await until(
+        lambda: chat.status == READY and chat.conversation is not None and chat.conversation.said_anything
+    )
+    await until(lambda: "earlier" in "".join(getattr(e, "text", "") for e in chat.entries))
+    state.close("viewer")
+    await chat.wait_idle()
+    try:
+        await open_editors(user, state, make_context(state, None), AgentsEditor, ChatEditor)
+        user.find(marker="agent-start-viewer").click()
+        opened = state.chat("viewer")
+        assert opened is not None and opened.conversation is None and opened._proc is None
+        await user.should_see(marker="chat-picker")
+    finally:
+        await stop_all(state)

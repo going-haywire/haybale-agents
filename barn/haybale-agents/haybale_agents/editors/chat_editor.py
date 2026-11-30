@@ -7,15 +7,24 @@ its tool calls with their status, and its permission requests as cards with the
 agent's own options, which wait for a person. Changes reach every session in place;
 a chat started or closed redraws the tab. The tab's badge counts the permission
 requests waiting in the chats this session sees.
+
+A chat shows one of its agent's stored conversations (``chat.history``). An admin
+picks it in the picker: a new one, or one to continue, the open project's first.
+The picker is this session's: the conversation goes on for everyone else until the
+admin picks another.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
 from haybale_agents.chat.access import Principals, may_see, may_write, read_principals
+from haybale_agents.chat.history import TITLE_MAX, Conversation, HistoryError
+from haybale_agents.chat.profiles import ProfileError
 from haybale_agents.chat.session import (
     FAILED,
     READY,
@@ -26,7 +35,7 @@ from haybale_agents.chat.session import (
     ChatBusy,
     preview,
 )
-from haybale_agents.chat.signals import ChatChanged, ShowChat
+from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ShowChat
 from haybale_agents.chat.transcript import (
     AGENT,
     ANSWERED,
@@ -41,7 +50,7 @@ from haybale_agents.chat.transcript import (
     ToolEntry,
     transcript_markdown,
 )
-from haybale_agents.states.chat_state import ChatState
+from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haywire.api.workbench import (
     AccessTier,
@@ -100,6 +109,11 @@ class ChatEditor(BaseEditor):
     puts the conversation on the clipboard as Markdown. The agent's own tools
     (shell, files, web) are the harness's: the chat shows what the agent reports,
     but cannot stop what it does outside the studio.
+
+    Conversations are stored and shared by everyone who sees the agent. Admins pick
+    one with the history button (a new one, or one to continue, picked up by the
+    agent where it can, else shown while the agent starts fresh), rename it with the
+    pencil, and delete one from the picker. Closing a chat keeps its conversation.
     """
 
     def __init__(self, wrapper: EditorWrapper) -> None:
@@ -120,6 +134,12 @@ class ChatEditor(BaseEditor):
         self._views: dict[str, tuple[int, ui.element, ui.markdown | None]] = {}
         self._footer_shown: tuple[str, bool] | None = None
         self._tab_shown: tuple[int, bool] | None = None
+        self._picking = False
+        """This session's admin opened the picker over the conversation."""
+        self._show_all = False
+        self._renaming = False
+        self._title: ui.label | None = None
+        self._conversation_shown: Conversation | None = None
 
     def _state(self, context: SessionContext) -> ChatState:
         return context.app_data[ChatState]
@@ -157,23 +177,38 @@ class ChatEditor(BaseEditor):
             if view is not None:
                 view.selected = chat.id
             self._chat = chat
+            self._conversation_shown = chat.conversation
             self._can_write = may_write(chat.profile, context)
+            picking = admin and (chat.conversation is None or self._picking)
             with ui.column().classes("w-full h-full gap-0 no-wrap"):
                 self._tab_row = ui.element("div").classes("w-full").mark("chat-tabs")
                 self._draw_tabs(chats)
                 with hui.panel_header(chat.profile.label, icon=ICON):
                     self._status = hui.hint("").classes("ml-auto").mark("chat-status")
-                    hui.icon_action(
-                        hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
-                    ).mark("chat-copy")
+                    if admin:
+                        hui.icon_action(
+                            "history",
+                            tooltip="Start or continue a conversation",
+                            on_click=self._toggle_picker,
+                        ).mark("chat-history")
+                    if chat.conversation is not None:
+                        hui.icon_action(
+                            hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
+                        ).mark("chat-copy")
                 with ui.column().classes("w-full gap-0 px-3 py-1"):
+                    if chat.conversation is not None:
+                        self._draw_title(chat.conversation, admin)
                     self._where = hui.hint("").mark("chat-where")
                     if context.principal is None:
-                        hui.warning_label(
+                        _warning(
                             "Authentication is off: the agent can use every studio tool, "
                             "whatever principal its profile names."
                         ).mark("chat-auth-off")
                 self._scroll = ui.scroll_area().classes("flex-1 w-full")
+                if picking:
+                    with self._scroll:
+                        self._draw_picker(chat)
+                    return
                 with self._scroll:
                     self._list = ui.column().classes("w-full gap-2 p-3").mark("chat-transcript")
                 self._footer = (
@@ -197,6 +232,107 @@ class ChatEditor(BaseEditor):
         self._prompt = None
         self._views = {}
         self._footer_shown = None
+        self._title = None
+        self._conversation_shown = None
+
+    def _draw_title(self, conversation: Conversation, admin: bool) -> None:
+        """The conversation's name; an admin renames it in place."""
+        with ui.row().classes("w-full items-center gap-1 no-wrap"):
+            if self._renaming and admin:
+                field = (
+                    ui.input(value=conversation.title or conversation.name)
+                    .props(f"dense autofocus maxlength={TITLE_MAX}")
+                    .classes("flex-1 text-sm")
+                    .mark("chat-title-input")
+                )
+                field.on("keydown.enter", lambda: self._rename(conversation, str(field.value or "")))
+                field.on("keydown.esc", self._stop_renaming)
+                hui.icon_action(
+                    "check",
+                    tooltip="Save the name",
+                    on_click=lambda: self._rename(conversation, str(field.value or "")),
+                ).mark("chat-title-save")
+                hui.icon_action(hui.icon.close, tooltip="Keep the name", on_click=self._stop_renaming)
+                return
+            self._title = (
+                ui.label(conversation.name).classes("text-sm font-medium truncate").mark("chat-title")
+            )
+            if admin:
+                hui.icon_action(
+                    hui.icon.edit,
+                    tooltip="Rename the conversation; empty gives back its automatic name",
+                    on_click=self._start_renaming,
+                ).mark("chat-rename")
+
+    def _draw_picker(self, chat: Chat) -> None:
+        """New conversation, or one of the agent's stored ones: the open project's first."""
+        if self._context is None:
+            return
+        state = self._state(self._context)
+        listing = state.conversations(chat.profile.name)
+        project = state.current_project()
+        here = [c for c in listing.conversations if c.project == project]
+        elsewhere = [c for c in listing.conversations if c.project != project]
+        with ui.column().classes("w-full gap-2 p-3").mark("chat-picker"):
+            with ui.row().classes("w-full items-center gap-2"):
+                ui.button("New conversation", icon="add", on_click=lambda: self._pick(chat, None)).props(
+                    "dense no-caps"
+                ).mark("chat-pick-new")
+                if chat.conversation is not None:
+                    ui.button("Back to the conversation", on_click=self._toggle_picker).props(
+                        "flat dense no-caps"
+                    ).mark("chat-pick-back")
+            if not listing.conversations:
+                hui.hint("No conversation with this agent is stored yet.")
+            elif here or not elsewhere:
+                hui.hint("Continue a conversation of this project:")
+            for conversation in here:
+                self._draw_choice(chat, conversation, elsewhere=False)
+            if elsewhere:
+                if self._show_all:
+                    hui.hint("Of other projects:")
+                    for conversation in elsewhere:
+                        self._draw_choice(chat, conversation, elsewhere=True)
+                else:
+                    ui.button(
+                        f"Show all ({len(elsewhere)} of other projects)", on_click=self._toggle_show_all
+                    ).props("flat dense no-caps").mark("chat-pick-all")
+            if listing.newer:
+                hui.hint(
+                    f"{listing.newer} stored by a newer haybale-agents: kept, and not shown here."
+                ).mark("chat-pick-newer")
+            if listing.set_aside:
+                folder = listing.set_aside[0].parent
+                _warning(
+                    f"{len(listing.set_aside)} conversation file(s) could not be read and were set aside, "
+                    f"in {folder}."
+                ).mark("chat-pick-unreadable")
+
+    def _draw_choice(self, chat: Chat, conversation: Conversation, *, elsewhere: bool) -> None:
+        is_open = chat.conversation is not None and chat.conversation.id == conversation.id
+        with (
+            ui.row()
+            .classes("w-full items-center gap-1 no-wrap px-2 py-1 rounded hw-list-item-hover cursor-pointer")
+            .on("click", lambda _e, c=conversation: self._pick(chat, c))
+            .mark(f"chat-pick-{conversation.id}")
+        ):
+            with ui.column().classes("flex-1 min-w-0 gap-0"):
+                ui.label(conversation.name).classes("text-sm truncate w-full")
+                details = [_when(conversation.updated_at)]
+                if elsewhere and conversation.project:
+                    details.append(f"in {Path(conversation.project).name}")
+                hui.hint(" · ".join(details))
+            if is_open:
+                hui.tag("open", color="positive")
+            (
+                hui.icon_action(
+                    hui.icon.delete,
+                    tooltip="Delete this conversation, for everyone",
+                    on_click=lambda c=conversation: self._confirm_delete(chat, c),
+                )
+                .on("click.stop", lambda _e: None)
+                .mark(f"chat-pick-delete-{conversation.id}")
+            )
 
     def _tab_key(self, chats: list[Chat]) -> tuple[tuple[str, int, bool, str], ...]:
         return tuple((c.id, len(c.open_permissions()), c.busy, c.profile.label) for c in chats)
@@ -239,10 +375,14 @@ class ChatEditor(BaseEditor):
     def _sync(self) -> None:
         """Bring the tab up to the chat: header, new or changed entries, and the footer."""
         chat = self._chat
-        if chat is None or self._list is None:
+        if chat is None:
             return
         if self._status is not None:
             self._status.set_text(_STATUS_TEXT.get(chat.status, chat.status))
+        if self._title is not None and chat.conversation is not None:
+            self._title.set_text(chat.conversation.name)
+        if self._list is None:
+            return
         if self._where is not None:
             parts = [chat.agent_name or " ".join(chat.profile.command), f"as {chat.profile.principal}"]
             if chat.cwd is not None:
@@ -441,6 +581,7 @@ class ChatEditor(BaseEditor):
         view = self._view(self._context)
         if view is not None:
             view.selected = chat_id
+        self._picking = self._renaming = False
         self.wrapper.redraw()
 
     def _send(self) -> None:
@@ -466,7 +607,10 @@ class ChatEditor(BaseEditor):
     @staticmethod
     def _markdown(chat: Chat) -> str:
         agent = chat.agent_name or chat.profile.label
-        return transcript_markdown(chat.entries, agent=agent, title=f"Chat with {agent}")
+        title = f"Chat with {agent}"
+        if chat.conversation is not None:
+            title = f"{chat.conversation.name} · chat with {agent}"
+        return transcript_markdown(chat.entries, agent=agent, title=title)
 
     def _cancel(self) -> None:
         if self._chat is not None and self._allowed():
@@ -489,11 +633,113 @@ class ChatEditor(BaseEditor):
             return
         confirm_modal(
             title=f"Close the chat with {chat.profile.label}?",
-            message="Its agent stops and its conversation is gone, for everyone.",
+            message="Its agent stops, for everyone. The conversation stays stored: continue it from "
+            "the picker when the agent starts again.",
             confirm_label="Close",
-            danger=True,
             on_confirm=lambda: self._close(chat.id),
         )
+
+    def _toggle_picker(self) -> None:
+        if not self._is_admin():
+            return
+        self._picking = not self._picking
+        self._renaming = False
+        self.wrapper.redraw()
+
+    def _toggle_show_all(self) -> None:
+        self._show_all = not self._show_all
+        self.wrapper.redraw()
+
+    def _start_renaming(self) -> None:
+        if self._is_admin():
+            self._renaming = True
+            self.wrapper.redraw()
+
+    def _stop_renaming(self) -> None:
+        self._renaming = False
+        self.wrapper.redraw()
+
+    def _rename(self, conversation: Conversation, title: str) -> None:
+        if self._context is None or not self._is_admin():
+            return
+        try:
+            self._state(self._context).rename(conversation.id, title)
+        except HistoryError as exc:
+            ui.notify(str(exc), type="warning")
+            return
+        self._stop_renaming()
+
+    def _pick(self, chat: Chat, conversation: Conversation | None) -> None:
+        """Open ``conversation`` (``None``: a new one), asking first when that interrupts or moves it."""
+        if not self._is_admin():
+            return
+        if (
+            conversation is not None
+            and chat.conversation is not None
+            and chat.conversation.id == conversation.id
+        ):
+            if chat.alive:
+                self._toggle_picker()
+                return
+        questions = []
+        if chat.busy or chat.open_permissions():
+            questions.append("A turn is running; it stops.")
+        project = self._state(self._context).current_project() if self._context is not None else None
+        if conversation is not None and conversation.project and conversation.project != project:
+            here = Path(project).name if project else "no project"
+            questions.append(
+                f"It was had in the project {Path(conversation.project).name}; the agent now works on {here}."
+            )
+        name = conversation.name if conversation is not None else "a new conversation"
+        if not questions:
+            self._open(chat, conversation)
+            return
+        confirm_modal(
+            title=f"Open {name}?",
+            message=" ".join(questions),
+            confirm_label="Open",
+            on_confirm=lambda: self._open(chat, conversation),
+        )
+
+    def _open(self, chat: Chat, conversation: Conversation | None) -> None:
+        if self._context is None or not self._is_admin():
+            return
+        try:
+            self._state(self._context).start(
+                chat.id,
+                by=self._principal(),
+                conversation=conversation.id if conversation is not None else None,
+                new=conversation is None,
+            )
+        except (ProfileError, ChatRefused, ChatBusy) as exc:
+            ui.notify(str(exc), type="warning")
+            self.wrapper.redraw()
+            return
+        self._picking = False
+        self.wrapper.redraw()
+
+    def _confirm_delete(self, chat: Chat, conversation: Conversation) -> None:
+        if not self._is_admin():
+            return
+        is_open = chat.conversation is not None and chat.conversation.id == conversation.id
+        stops = " Its agent stops." if is_open and chat.alive else ""
+        confirm_modal(
+            title=f"Delete {conversation.name}?",
+            message=f"The conversation is gone for everyone who sees {chat.profile.label}.{stops} "
+            "The agent's own copy of its session, in the agent's data, stays.",
+            confirm_label="Delete",
+            danger=True,
+            on_confirm=lambda: self._delete(conversation),
+        )
+
+    def _delete(self, conversation: Conversation) -> None:
+        if self._context is None or not self._is_admin():
+            return
+        try:
+            self._state(self._context).delete_conversation(conversation.id)
+        except HistoryError as exc:
+            ui.notify(str(exc), type="warning")
+        self.wrapper.redraw()
 
     def _close(self, chat_id: str) -> None:
         if self._context is not None and self._is_admin():
@@ -518,8 +764,10 @@ class ChatEditor(BaseEditor):
         # The roster as read at the last redraw: streamed text must not read it 20 times a second.
         chats = state.visible_chats(context.principal, self._principals)
         ids = tuple(c.id for c in chats)
-        if ids != self._shown_ids or (
-            self._chat is not None and state.chat(self._chat.id) is not self._chat
+        if (
+            ids != self._shown_ids
+            or (self._chat is not None and state.chat(self._chat.id) is not self._chat)
+            or (self._chat is not None and self._chat.conversation is not self._conversation_shown)
         ):
             self.wrapper.redraw()
         else:
@@ -532,6 +780,15 @@ class ChatEditor(BaseEditor):
             self._tab_shown = tab
             self.wrapper.refresh_tab_bar()
 
+    @react_on(ConversationsChanged)
+    def _on_conversations_changed(self, context: SessionContext, signal: ConversationsChanged) -> None:
+        """Redraw an open picker of that agent: a conversation came, went or was renamed."""
+        chat = self._chat
+        if chat is None or chat.profile.name != signal.agent:
+            return
+        if (self._picking or chat.conversation is None) and self._is_admin():
+            self.wrapper.redraw()
+
     @react_on(ShowChat)
     def _on_show_chat(self, context: SessionContext, signal: ShowChat) -> None:
         """Show the chat an admin just started from this session."""
@@ -543,3 +800,22 @@ class ChatEditor(BaseEditor):
     def cleanup(self) -> None:
         self._context = None
         self._reset()
+
+
+def _warning(text: str) -> ui.label:
+    """A warning line that wraps (``hui.warning_label`` is padded and truncates)."""
+    return hui.hint(text).classes("w-full").style("color: var(--hw-warning) !important;")
+
+
+def _when(stamp: str) -> str:
+    """Return a stored time as the picker shows it: today, yesterday, or the date."""
+    try:
+        moment = datetime.fromisoformat(stamp).astimezone()
+    except ValueError:
+        return stamp
+    days = (datetime.now().astimezone().date() - moment.date()).days
+    if days == 0:
+        return f"today {moment:%H:%M}"
+    if days == 1:
+        return f"yesterday {moment:%H:%M}"
+    return f"{moment:%d %b %Y}"
