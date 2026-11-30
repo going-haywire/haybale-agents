@@ -40,8 +40,10 @@ from haybale_agents.chat.profiles import (
 from haybale_agents.chat.signals import ChatChanged, ProfilesChanged, ShowChat
 from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
+from haybale_agents.editors.endpoints_section import EndpointsSection
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
+from haybale_agents.states.llm_state import LlmState
 from haywire.api.workbench import (
     AccessTier,
     BaseEditor,
@@ -120,6 +122,7 @@ class AgentsEditor(BaseEditor):
         self._dialog: ui.dialog | None = None
         self._statuses: dict[str, str] = {}
         self._search: asyncio.Task[object] | None = None
+        self._endpoints = EndpointsSection(self)
 
     def _state(self, context: SessionContext) -> ChatState:
         return context.app_data[ChatState]
@@ -136,6 +139,7 @@ class AgentsEditor(BaseEditor):
                 self._dialog_host = root
                 try:
                     profiles = state.profiles()
+                    endpoints = self._llm(context).endpoints()
                 except ProfileError as exc:
                     with hui.slot_header("Agents", icon=ICON):
                         pass
@@ -175,6 +179,10 @@ class AgentsEditor(BaseEditor):
                             ).mark("agents-none")
                         for profile in profiles:
                             self._draw_row(state, profile, principals)
+                        self._endpoints.draw(endpoints)
+
+    def _llm(self, context: SessionContext) -> LlmState:
+        return context.app_data[LlmState]
 
     def _draw_row(self, state: ChatState, profile: AgentProfile, principals: Principals) -> None:
         chat = state.chat(profile.name)

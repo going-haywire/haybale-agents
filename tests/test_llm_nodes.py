@@ -1,0 +1,268 @@
+"""Ask LLM, Stream LLM and LLM Chunk Event, placed in a graph, against a fake OpenAI-compatible server."""
+
+from __future__ import annotations
+
+import importlib
+import threading
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+from llm_support import Reply
+
+from haybale_agents.chat.profiles import profiles_path
+from haybale_agents.llm.backend import EndpointMissing, LlmError
+from haybale_agents.llm.endpoints import LlmEndpoint, save_endpoint
+
+pytestmark = pytest.mark.integration
+
+ASK = ("haybale_agents.nodes.ask_llm", "AskLlmNode")
+STREAM = ("haybale_agents.nodes.stream_llm", "StreamLlmNode")
+EVENT = ("haybale_agents.nodes.llm_chunk_event", "LlmChunkEventNode")
+
+
+@pytest.fixture
+def graph(library_system: Any) -> Any:
+    from haywire.api.workbench import BaseGraph
+    from haywire.core.graph.scheduler import SyncScheduler
+
+    return BaseGraph(filestem="LLM Test Graph", validation_scheduler=SyncScheduler())
+
+
+@pytest.fixture
+def endpoint(chat_home: Path, fake_openai: Any) -> LlmEndpoint:
+    """The fake server as endpoint ``fake``, in this test's own profiles file."""
+    found = LlmEndpoint("fake", "Fake", fake_openai.base_url, "fake-model", timeout_s=5)
+    save_endpoint(found, profiles_path())
+    return found
+
+
+def _node(graph: Any, module: str, name: str) -> Any:
+    cls = getattr(importlib.import_module(module), name)
+    wrapper = graph.create_node_wrapper(cls.class_identity.registry_key, position=(0, 0))
+    assert wrapper is not None and isinstance(wrapper.node, cls)
+    return wrapper.node
+
+
+def _context(pin: str = "") -> MagicMock:
+    context = MagicMock()
+    context.control_pin = pin
+    context.cancel = None
+    return context
+
+
+def _warnings(node: Any) -> list[str]:
+    return [w.message for w in node.wrapper.state.warnings if w.kind == "llm"]
+
+
+# --- Ask LLM ------------------------------------------------------------------------------------
+
+
+def test_ask_gives_out_the_whole_answer(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    fake_openai.reply = ["The answer ", "is 42."]
+
+    node.worker(_context(), prompt="What is it?", system="Be brief")
+
+    assert node.ports["text"].get_value() == "The answer is 42."
+    body = fake_openai.requests[-1]["body"]
+    assert body["messages"][0] == {"role": "system", "content": "Be brief"}
+    assert body["temperature"] == 0.3 and "max_tokens" not in body
+
+
+def test_ask_keeps_its_answer_and_asks_again_only_on_a_change(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = ["first"]
+    node.worker(_context(), prompt="Q")
+
+    fake_openai.reply = ["second"]
+    node.worker(_context(), prompt="Q")  # a graph opened or run again: no new call
+    assert node.ports["text"].get_value() == "first"
+    assert len(fake_openai.requests) == 1
+
+    node.worker(_context(), prompt="Q, again")
+    assert node.ports["text"].get_value() == "second"
+    node.settings.max_tokens = 10
+    node.worker(_context(), prompt="Q, again")
+    assert len(fake_openai.requests) == 3
+
+
+def test_ask_with_an_empty_prompt_asks_nothing(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *ASK)
+    node.worker(_context(), prompt="  ")
+
+    assert node.ports["text"].get_value() == ""
+    assert fake_openai.requests == []
+
+
+def test_ask_without_an_endpoint_says_to_pick_one(graph: Any, endpoint: LlmEndpoint) -> None:
+    node = _node(graph, *ASK)
+
+    with pytest.raises(ValueError, match="pick an LLM endpoint"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_a_missing_endpoint_is_an_error_never_another_endpoint(graph: Any, endpoint: LlmEndpoint) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "gpt-at-work"
+
+    with pytest.raises(EndpointMissing, match="no LLM endpoint named 'gpt-at-work' on this machine"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_an_http_error_is_a_node_error_with_the_reason(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(status=404, body={"error": {"message": "model 'fake-model' not found"}})
+
+    with pytest.raises(LlmError, match="HTTP 404.*model 'fake-model' not found"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_a_cut_off_answer_warns_on_the_card(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["Once"], finish_reason="length")
+
+    node.worker(_context(), prompt="A story")
+    assert _warnings(node) == ["The answer was cut off at Max tokens"]
+
+    fake_openai.reply = ["Done."]
+    node.worker(_context(), prompt="Another story")
+    assert _warnings(node) == []
+
+
+def test_a_stopping_graph_ends_the_call(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["never"], delay_s=30)
+    context = _context()
+    context.cancel = threading.Event()
+    threading.Timer(0.3, context.cancel.set).start()
+
+    assert node.worker(context, prompt="Q") is None
+    assert not hasattr(node.store, "answer")
+
+
+def test_the_endpoint_picker_lists_this_machines_endpoints(graph: Any, endpoint: LlmEndpoint) -> None:
+    from haybale_agents.llm.node_support import endpoint_options
+
+    save_endpoint(LlmEndpoint("other", "Other", "http://127.0.0.1:9/v1", "m"), profiles_path())
+    assert endpoint_options() == ["fake", "other"]
+
+
+# --- Stream LLM and LLM Chunk Event -----------------------------------------------------------
+
+
+def _subscribed(graph: Any) -> tuple[Any, Any]:
+    stream = _node(graph, *STREAM)
+    event = _node(graph, *EVENT)
+    edge = graph.create_edge_wrapper(event.node_id, "listen_callback", stream.node_id, "chunks")
+    assert edge is not None and edge.state.is_valid()
+    stream.settings.endpoint = "fake"
+    return stream, event
+
+
+def test_stream_sends_each_sentence_to_its_listener(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    stream, event = _subscribed(graph)
+    fake_openai.reply = ["Hello the", "re. How are", " you? Fi", "ne"]
+    context = _context("ask")
+
+    assert stream.worker(context, prompt="Hi", chunks=stream.ports["chunks"].get_value()) == "done"
+
+    payloads = [call.kwargs["payload"] for call in context.emit_callback.call_args_list]
+    assert {tuple(call.kwargs["event_name"]) for call in context.emit_callback.call_args_list} == {
+        (event.node_id,)
+    }
+    assert payloads == [
+        {"chunk": "Hello there. ", "text": "Hello there. ", "index": 0, "last": False},
+        {"chunk": "How are you? ", "text": "Hello there. How are you? ", "index": 1, "last": False},
+        {"chunk": "Fine", "text": "Hello there. How are you? Fine", "index": 2, "last": True},
+    ]
+    assert stream.ports["text"].get_value() == "Hello there. How are you? Fine"
+
+
+def test_stream_ends_with_an_empty_last_chunk_when_nothing_is_left(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    stream, _ = _subscribed(graph)
+    stream.stream.split = "piece"
+    fake_openai.reply = ["a", "b"]
+    context = _context("ask")
+
+    stream.worker(context, prompt="Hi", chunks=stream.ports["chunks"].get_value())
+
+    chunks = [
+        (c.kwargs["payload"]["chunk"], c.kwargs["payload"]["last"])
+        for c in context.emit_callback.call_args_list
+    ]
+    assert chunks == [("a", False), ("b", False), ("", True)]
+
+
+def test_stream_without_a_listener_still_gives_the_answer(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    stream = _node(graph, *STREAM)
+    stream.settings.endpoint = "fake"
+    context = _context("ask")
+
+    assert stream.worker(context, prompt="Hi") == "done"
+    context.emit_callback.assert_not_called()
+    assert stream.ports["text"].get_value() == "Hello"
+
+
+def test_stream_asks_again_on_every_ask(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    stream = _node(graph, *STREAM)
+    stream.settings.endpoint = "fake"
+    stream.worker(_context("ask"), prompt="Hi")
+    stream.worker(_context("ask"), prompt="Hi")
+
+    assert len(fake_openai.requests) == 2
+
+
+def test_stream_refuses_an_empty_prompt(graph: Any, endpoint: LlmEndpoint) -> None:
+    stream = _node(graph, *STREAM)
+    stream.settings.endpoint = "fake"
+
+    with pytest.raises(ValueError, match="no prompt"):
+        stream.worker(_context("ask"), prompt="")
+
+
+def test_the_chunk_event_puts_the_chunk_on_its_outlets(graph: Any) -> None:
+    event = _node(graph, *EVENT)
+    context = _context()
+    context.trigger.payload = {"chunk": "Hi. ", "text": "Hi. ", "index": 0, "last": True}
+
+    assert event.worker(context) == "chunk_ready"
+    assert event.ports["chunk"].get_value() == "Hi. "
+    assert event.ports["text"].get_value() == "Hi. "
+    assert event.ports["index"].get_value() == 0
+    assert event.ports["last"].get_value() is True
+    assert event.ports["listen_callback"].get_value().name == event.node_id
+    assert event.event_subscription.event_name == event.node_id
+
+
+def test_the_chunk_event_ignores_another_payload(graph: Any) -> None:
+    event = _node(graph, *EVENT)
+    context = _context()
+    context.trigger.payload = {"audio": object()}
+
+    assert event.worker(context) is None
+
+
+def test_a_chunk_event_connects_only_to_stream_llm(graph: Any) -> None:
+    event = _node(graph, *EVENT)
+    ask = _node(graph, *ASK)
+
+    edge = graph.create_edge_wrapper(event.node_id, "listen_callback", ask.node_id, "prompt")
+    assert edge is None or not edge.state.is_valid()

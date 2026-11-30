@@ -19,6 +19,10 @@ studio runs). The file can also be written by hand; the editor keeps its comment
 Without ``volume`` the agent starts in its own volume, ``haybale-agents:volume:<name>``.
 ``model_runs`` and ``model_by`` are the admin's declaration of where the agent's model
 runs (*Find agents* fills them in); left out, the profile does not say.
+
+The same file holds the LLM endpoints, ``[endpoints.<name>]`` (``llm.endpoints``). Agents
+and endpoints share one name space, and no agent may pass an endpoint's key variable
+through (``env``): a file that breaks either rule has an error.
 """
 
 from __future__ import annotations
@@ -70,7 +74,8 @@ _KEYS = {
     "model_by",
 }
 
-_WRITE_LOCK = threading.Lock()
+WRITE_LOCK = threading.Lock()
+"""Held while the profiles file is read for a change and written."""
 
 
 class ProfileError(ValueError):
@@ -130,25 +135,70 @@ def profiles_path() -> Path:
 def load_profiles(path: Path | None = None) -> list[AgentProfile]:
     """Return the profiles in ``path`` (default: :func:`profiles_path`), in file order.
 
-    A missing file holds no profiles.
+    A missing file holds no profiles. The file's LLM endpoints (``llm.endpoints``) are
+    not profiles of agents, and are left out.
 
     Raises:
         ProfileError: If the file is not valid TOML, or a profile is incomplete or wrong.
     """
     path = path if path is not None else profiles_path()
+    return agents_from(load_data(path), path)
+
+
+def load_data(path: Path) -> dict[str, Any]:
+    """Return the parsed file at ``path``; a missing file is empty.
+
+    Raises:
+        ProfileError: If the file cannot be read, is not valid TOML, or has an unknown top-level key.
+    """
     if not path.is_file():
-        return []
+        return {}
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ProfileError(f"{path}: {exc}") from exc
-    unknown = sorted(set(data) - {"agents"})
+    unknown = sorted(set(data) - {"agents", "endpoints"})
     if unknown:
-        raise ProfileError(f"{path}: unknown top-level keys {', '.join(unknown)}; expected [agents.<name>]")
+        raise ProfileError(
+            f"{path}: unknown top-level keys {', '.join(unknown)}; expected [agents.<name>] "
+            "or [endpoints.<name>]"
+        )
+    return data
+
+
+def agents_from(data: dict[str, Any], where: object) -> list[AgentProfile]:
+    """Return the agent profiles of the parsed file ``data``, checked against its endpoints.
+
+    An agent may not take an endpoint's name (one name space), nor pass an endpoint's key
+    variable through to its process.
+
+    Raises:
+        ProfileError: If a profile is incomplete or wrong.
+    """
     agents = data.get("agents", {})
     if not isinstance(agents, dict):
-        raise ProfileError(f"{path}: 'agents' must be a table of [agents.<name>] tables")
-    return [_profile(name, table) for name, table in agents.items()]
+        raise ProfileError(f"{where}: 'agents' must be a table of [agents.<name>] tables")
+    found = [_profile(name, table) for name, table in agents.items()]
+    endpoints = data.get("endpoints", {})
+    if isinstance(endpoints, dict):
+        keys = {
+            table["key_env"]: name
+            for name, table in endpoints.items()
+            if isinstance(table, dict) and isinstance(table.get("key_env"), str)
+        }
+        for profile in found:
+            if profile.name in endpoints:
+                raise ProfileError(
+                    f"{where}: [agents.{profile.name}] and [endpoints.{profile.name}] share a name; "
+                    "agents and LLM endpoints need names of their own"
+                )
+            for variable in profile.env:
+                if variable in keys:
+                    raise ProfileError(
+                        f"{where}: [agents.{profile.name}] passes {variable} through, the key of "
+                        f"the LLM endpoint {keys[variable]!r}; an agent never gets an endpoint's key"
+                    )
+    return found
 
 
 def check_profile(profile: AgentProfile) -> None:
@@ -176,8 +226,8 @@ def save_profile(profile: AgentProfile, path: Path | None = None, *, new: bool =
     """
     check_profile(profile)
     path = path if path is not None else profiles_path()
-    with _WRITE_LOCK:
-        doc = _read_doc(path)
+    with WRITE_LOCK:
+        doc = read_doc(path)
         agents = doc.get("agents")
         if agents is None:
             agents = tomlkit.table(is_super_table=True)
@@ -195,7 +245,7 @@ def save_profile(profile: AgentProfile, path: Path | None = None, *, new: bool =
         for key, value in values.items():
             if table.get(key) != value:
                 table[key] = value
-        _replace_file(path, tomlkit.dumps(doc))
+        replace_checked(path, doc)
 
 
 def delete_profile(name: str, path: Path | None = None) -> bool:
@@ -205,25 +255,50 @@ def delete_profile(name: str, path: Path | None = None) -> bool:
         ProfileError: If the file has an error.
     """
     path = path if path is not None else profiles_path()
-    with _WRITE_LOCK:
-        doc = _read_doc(path)
+    with WRITE_LOCK:
+        doc = read_doc(path)
         agents = doc.get("agents")
         if agents is None or name not in agents:
             return False
         del agents[name]
-        _replace_file(path, tomlkit.dumps(doc))
+        replace_checked(path, doc)
         return True
 
 
-def _read_doc(path: Path) -> Any:
-    """Return the file as a tomlkit document, refusing a file whose profiles are wrong."""
-    load_profiles(path)  # never write over a file with an error: the admin's text would be lost
+def read_doc(path: Path) -> Any:
+    """Return the file as a tomlkit document, refusing a file that has an error."""
+    check_data(
+        load_data(path), path
+    )  # never write over a file with an error: the admin's text would be lost
     if not path.is_file():
         return tomlkit.document()
     try:
         return tomlkit.parse(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomlkit.exceptions.ParseError) as exc:
         raise ProfileError(f"{path}: {exc}") from exc
+
+
+def check_data(data: dict[str, Any], where: object) -> None:
+    """Check the whole parsed file: its agents and its LLM endpoints.
+
+    Raises:
+        ProfileError: If anything in it is wrong.
+    """
+    from haybale_agents.llm.endpoints import endpoints_from  # the endpoints build on this module
+
+    agents_from(data, where)
+    endpoints_from(data, where)
+
+
+def replace_checked(path: Path, doc: Any) -> None:
+    """Write ``doc`` over ``path`` once the whole file it makes is checked.
+
+    Raises:
+        ProfileError: If the new file would have an error; the file stays as it was.
+    """
+    text = tomlkit.dumps(doc)
+    check_data(tomllib.loads(text), path)
+    _replace_file(path, text)
 
 
 def _replace_file(path: Path, text: str) -> None:
