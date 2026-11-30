@@ -4,13 +4,14 @@
 [[haybales]]
 name = "haybale-agents"
 label = "Haybale Agents"
-version = "0.0.2"
+version = "0.0.3"
 require = "haywire-core>=0.6.8"
 description = "Local library for haybale-agents project"
 source = "pypi"
-install_spec = "haybale-agents==0.0.2"
+install_spec = "haybale-agents==0.0.3"
 tags = [ "experimental", "project-local",]
 on_reload = "none"
+linked_libraries = [ "haybale_core",]
 origin = "https://github.com/going-haywire/haybale-agents"
 origin_provider = "github"
 
