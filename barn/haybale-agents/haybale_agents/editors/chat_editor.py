@@ -200,7 +200,7 @@ class ChatEditor(BaseEditor):
                         self._draw_title(chat.conversation, admin)
                     self._where = hui.hint("").mark("chat-where")
                     if context.principal is None:
-                        hui.warning_label(
+                        _warning(
                             "Authentication is off: the agent can use every studio tool, "
                             "whatever principal its profile names."
                         ).mark("chat-auth-off")
@@ -303,7 +303,7 @@ class ChatEditor(BaseEditor):
                 ).mark("chat-pick-newer")
             if listing.set_aside:
                 folder = listing.set_aside[0].parent
-                hui.warning_label(
+                _warning(
                     f"{len(listing.set_aside)} conversation file(s) could not be read and were set aside, "
                     f"in {folder}."
                 ).mark("chat-pick-unreadable")
@@ -800,6 +800,11 @@ class ChatEditor(BaseEditor):
     def cleanup(self) -> None:
         self._context = None
         self._reset()
+
+
+def _warning(text: str) -> ui.label:
+    """A warning line that wraps (``hui.warning_label`` is padded and truncates)."""
+    return hui.hint(text).classes("w-full").style("color: var(--hw-warning) !important;")
 
 
 def _when(stamp: str) -> str:
