@@ -17,6 +17,8 @@ _ENDS = {
     LINE: re.compile(r"\n+"),
     SENTENCE: re.compile(r"(?:[.!?…]+[\"'”’)\]]*\s+|\n+)"),
 }
+# A list's number ("1. ", "(a) ") is no sentence: it goes with the sentence after it.
+_LIST_MARK = re.compile(r"^\s*(?:\d+|[a-z])[.)]\s+$|^\s*\((?:\d+|[a-z])\)\s+$", re.IGNORECASE)
 
 
 class Splitter:
@@ -41,13 +43,15 @@ class Splitter:
         if self.unit == PIECE:
             return [piece] if piece else []
         self._held += piece
-        end = 0
+        end = start = 0
         chunks: list[str] = []
         for match in _ENDS[self.unit].finditer(self._held):
             if match.end() == len(self._held):
                 break  # more white space may follow: the chunk is not complete yet
-            chunks.append(self._held[end : match.end()])
-            end = match.end()
+            if self.unit == SENTENCE and _LIST_MARK.match(self._held[start : match.end()]):
+                continue  # keep the number with its sentence
+            chunks.append(self._held[start : match.end()])
+            start = end = match.end()
         self._held = self._held[end:]
         return [c for c in chunks if c]
 

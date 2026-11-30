@@ -53,3 +53,13 @@ def test_a_chunk_waits_while_its_white_space_may_go_on() -> None:
 def test_an_unknown_unit_is_refused() -> None:
     with pytest.raises(ValueError, match="unit must be one of"):
         Splitter("paragraph")
+
+
+def test_a_lists_number_stays_with_its_sentence() -> None:
+    pieces = ["1. Red is warm.  \n2", ". Blue is cool. a) one. (b) two."]
+    assert _chunks("sentence", pieces) == [
+        "1. Red is warm.  \n",
+        "2. Blue is cool. ",
+        "a) one. ",
+        "(b) two.",
+    ]
