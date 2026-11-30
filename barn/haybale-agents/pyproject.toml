@@ -13,7 +13,7 @@ requires-python = ">=3.12"
 license = {text = "MIT"}
 
 # CANON — pip requirements. Add third-party packages and sibling haybales here.
-dependencies = ["haywire-core>=0.6.8", "haybale-core>=0.6.8", "agent-client-protocol>=1.1.0,<1.2", "tomlkit>=0.13", "nicegui"]
+dependencies = ["haywire-core>=0.6.8", "haybale-core>=0.6.8", "agent-client-protocol>=1.1.0,<1.2", "tomlkit>=0.13", "nicegui>=3.18.0"]
 
 # The key is the entry-point name (unique within the group; need not match the
 # library id). The value is <module>:<class>.
