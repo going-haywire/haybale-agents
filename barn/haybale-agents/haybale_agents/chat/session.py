@@ -6,6 +6,11 @@ or terminal capability, so whatever the agent does in the studio goes through th
 bridge, capped by the profile's agent principal. Permission requests become cards
 in the transcript and wait for a person; nothing answers them automatically.
 
+A chat holds one conversation (``chat.history``) at a time. Started on a stored one,
+it picks up the agent's session: ``session/resume`` when the agent offers it, else
+``session/load`` (its replay is dropped: the transcript is already shown), else a
+fresh session, which the transcript marks.
+
 Every method that changes the chat runs on the event loop that started it (the
 studio's). Only :meth:`Chat.kill` may be called from any thread.
 """
@@ -43,6 +48,7 @@ from acp.schema import (
 )
 
 from haybale_agents.chat.access import principal_problem, read_principals
+from haybale_agents.chat.history import Conversation, now
 from haybale_agents.chat.profiles import AgentProfile, volume_key
 from haybale_agents.chat.transcript import (
     AGENT,
@@ -223,6 +229,9 @@ class Chat:
         project_root: The project whose studio the bridge connects to; ``None`` when no
             project is open, which keeps the agent from starting.
         notify: Called with ``chat_id`` after every change.
+        conversation: The conversation it shows; ``None`` makes a new one on start.
+        checkpoint: Called with ``chat_id`` when the conversation should be stored now
+            (a turn ended, the agent stopped).
         log_dir: Where the agent's stderr goes, one file per profile.
         start_timeout: Seconds ``initialize`` and ``session/new`` may take each.
         check_bridge: Check that the bridge's command runs before starting the agent.
@@ -235,6 +244,8 @@ class Chat:
         *,
         project_root: Path | None,
         notify: Callable[[str], None],
+        conversation: Conversation | None = None,
+        checkpoint: Callable[[str], None] | None = None,
         log_dir: Path | None = None,
         start_timeout: float = 120.0,
         check_bridge: bool = True,
@@ -242,7 +253,12 @@ class Chat:
         self.id = chat_id
         self.profile = profile
         self.project_root = project_root
+        self.conversation: Conversation | None = None
+        """The conversation shown; ``None`` while an admin picks one."""
         self.entries: list[Entry] = []
+        """The conversation's entries (the same list)."""
+        self.picked_up: bool | None = None
+        """After a start: whether the agent picked up the conversation's session."""
         self.status = STOPPED
         self.cancelling = False
         self.agent_name: str | None = None
@@ -262,6 +278,11 @@ class Chat:
         self._waiting: dict[str, asyncio.Future[str | None]] = {}
         self._last_text: TextEntry | None = None
         self._disposed = False
+        self._checkpoint_cb = checkpoint
+        self._drop_replay = False
+        """After ``session/load``: drop the agent's replay until the next prompt."""
+        if conversation is not None:
+            self._use(conversation)
 
     # -- reading -------------------------------------------------------------
 
@@ -291,14 +312,40 @@ class Chat:
     def start(self, *, by: str | None = None, then_send: str | None = None) -> None:
         """Start the agent and open a session; does nothing while one is alive.
 
+        Without a conversation the chat makes a new one first.
+
         Args:
             by: Who starts it; ``None`` when authentication is off.
             then_send: A prompt to send as soon as the session is open.
         """
         if self.alive:
             return
+        if self.conversation is None:
+            self._use(self._new_conversation())
         self.started_by = by
         self._spawn(self._run_start(then_send, by))
+
+    def open(self, conversation: Conversation | None, *, by: str | None = None) -> None:
+        """Show ``conversation`` (``None``: a new one) and start the agent on it.
+
+        A running agent stops first; the conversation it had stays stored.
+
+        Raises:
+            ChatBusy: If the agent is starting.
+        """
+        if self.status == STARTING:
+            raise ChatBusy("The agent is starting; wait until it is ready.")
+        target = conversation if conversation is not None else self._new_conversation()
+        if self.alive or self._proc is not None:
+            self._spawn(self._run_switch(target, by))
+            return
+        self._use(target)
+        self._changed()
+        self.start(by=by)
+
+    def close_conversation(self) -> None:
+        """Stop the agent and show no conversation: the tab goes back to the picker."""
+        self._spawn(self._run_close_conversation())
 
     def send(self, text: str, *, by: str | None = None) -> None:
         """Send ``text`` as a prompt; the answer streams into the transcript.
@@ -313,6 +360,7 @@ class Chat:
             return
         self._append(TextEntry(kind="user", text=text, by=by))
         self._last_text = None
+        self._drop_replay = False
         self.status = RUNNING
         self.cancelling = False
         self._changed()
@@ -388,7 +436,9 @@ class Chat:
         self.status = STARTING
         self.agent_name = None
         self.session_id = None
-        self._notice(f"Starting {self.profile.label}…")
+        self.picked_up = None
+        by_text = f" (by {by})" if by else ""
+        self._notice(f"Starting {self.profile.label}{by_text}…")
         try:
             await self._start()
             if then_send and self.status == READY:
@@ -455,21 +505,82 @@ class Chat:
         info = init.agent_info
         if info is not None:
             self.agent_name = " ".join(part for part in (info.title or info.name, info.version) if part)
-        try:
-            session = await asyncio.wait_for(
-                conn.new_session(cwd=str(cwd), mcp_servers=[bridge]), self._start_timeout
-            )
-        except RequestError as exc:
-            if exc.code == AUTH_REQUIRED:
-                methods = ", ".join(m.name for m in init.auth_methods or []) or "its own login"
-                raise _StartError(
-                    f"{self.profile.label} wants you to sign in first ({methods}). "
-                    "Sign in with the agent in a terminal, then start it again."
-                ) from exc
-            raise _StartError(f"The agent refused to open a session: {exc}") from exc
-        self.session_id = session.session_id
+        identity = info.name if info is not None else None
+        session_id, why_not = await self._pick_up(conn, init, identity, cwd, bridge)
+        if session_id is None:
+            try:
+                session = await asyncio.wait_for(
+                    conn.new_session(cwd=str(cwd), mcp_servers=[bridge]), self._start_timeout
+                )
+            except RequestError as exc:
+                if exc.code == AUTH_REQUIRED:
+                    methods = ", ".join(m.name for m in init.auth_methods or []) or "its own login"
+                    raise _StartError(
+                        f"{self.profile.label} wants you to sign in first ({methods}). "
+                        "Sign in with the agent in a terminal, then start it again."
+                    ) from exc
+                raise _StartError(f"The agent refused to open a session: {exc}") from exc
+            session_id = session.session_id
+        self.session_id = session_id
+        self.picked_up = why_not is None and self._has_history()
+        conversation = self.conversation
+        if conversation is not None:
+            conversation.session_id = session_id
+            conversation.agent_name = identity
+            conversation.agent_info = self.agent_name
+            conversation.cwd = str(cwd)
         self.status = READY
+        if why_not is not None:
+            self._notice(
+                f"The agent starts fresh and does not know the conversation above: {why_not}.", "warning"
+            )
+        elif self.picked_up:
+            self._notice("The agent picked up the conversation where it left off.")
         self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
+        self._checkpoint()
+
+    async def _pick_up(
+        self, conn: Any, init: Any, identity: str | None, cwd: Path, bridge: McpServerStdio
+    ) -> tuple[str | None, str | None]:
+        """Pick up the conversation's session; return its id, or ``None`` and why not.
+
+        Returns ``(None, None)`` for a conversation with nothing to pick up.
+        """
+        conversation = self.conversation
+        if conversation is None or not self._has_history():
+            return None, None
+        session_id = conversation.session_id
+        if session_id is None:
+            return None, "no session of the agent was open before"
+        if conversation.agent_name is not None and conversation.agent_name != identity:
+            return None, f"the conversation was had with {conversation.agent_name}"
+        caps = init.agent_capabilities
+        sessions = caps.session_capabilities if caps is not None else None
+        try:
+            if sessions is not None and sessions.resume is not None:
+                await asyncio.wait_for(
+                    conn.resume_session(session_id=session_id, cwd=str(cwd), mcp_servers=[bridge]),
+                    self._start_timeout,
+                )
+                return session_id, None
+            if caps is not None and caps.load_session:
+                self._drop_replay = True
+                await asyncio.wait_for(
+                    conn.load_session(session_id=session_id, cwd=str(cwd), mcp_servers=[bridge]),
+                    self._start_timeout,
+                )
+                return session_id, None
+        except RequestError as exc:
+            self._drop_replay = False
+            return None, f"it could not pick up its session ({exc})"
+        return (
+            None,
+            "this agent cannot pick up a session (it offers neither session/resume nor session/load)",
+        )
+
+    def _has_history(self) -> bool:
+        conversation = self.conversation
+        return conversation is not None and conversation.said_anything
 
     def _command(self) -> list[str]:
         command = list(self.profile.command)
@@ -565,6 +676,7 @@ class Chat:
         await self._shutdown()
         self.status = FAILED
         self._notice(message, "error", detail=self._log_tail() if proc is not None else None)
+        self._checkpoint()
 
     # -- a turn ---------------------------------------------------------------
 
@@ -599,9 +711,19 @@ class Chat:
             self._last_text = None
             self._close_permissions(CANCELLED)
             self._changed()
+            self._checkpoint()
 
     def _apply_update(self, update: Any) -> None:
         kind = getattr(update, "session_update", None)
+        if kind == "session_info_update":
+            title = getattr(update, "title", None)
+            conversation = self.conversation
+            if conversation is not None and isinstance(title, str) and title.strip():
+                conversation.agent_title = title.strip()[:120]
+                self._changed()
+            return
+        if self._drop_replay:
+            return  # the replay of session/load: the transcript already shows it
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             self._append_text(
                 AGENT if kind == "agent_message_chunk" else THOUGHT, _content_text(update.content)
@@ -701,6 +823,32 @@ class Chat:
         await self._shutdown()
         if was_alive:
             self._notice("Stopped.")
+        self._checkpoint()
+
+    async def _run_switch(self, conversation: Conversation, by: str | None) -> None:
+        await self._run_stop()
+        await self._wait_exit()
+        self._use(conversation)
+        self._changed()
+        self.start(by=by)
+
+    async def _run_close_conversation(self) -> None:
+        await self._run_stop()
+        await self._wait_exit()
+        self.conversation = None
+        self.entries = []
+        self._tools = {}
+        self._last_text = None
+        self.agent_name = None
+        self.cwd = None
+        self._changed()
+
+    async def _wait_exit(self) -> None:
+        """Wait until the exit watcher let go of the stopped process."""
+        for _ in range(100):
+            if self._proc is None:
+                return
+            await asyncio.sleep(0.02)
 
     async def _shutdown(self) -> None:
         """Answer what waits, close the connection, and end the process group."""
@@ -734,6 +882,7 @@ class Chat:
             self.status = STOPPED
             await self._shutdown()
             self._notice(f"The agent exited (code {code}).", "warning", detail=self._log_tail())
+            self._checkpoint()
 
     def _kill_if_alive(self, pid: int) -> None:
         if pid in _LIVE_GROUPS:
@@ -756,6 +905,27 @@ class Chat:
 
     def _append(self, entry: Entry) -> None:
         self.entries.append(entry)
+        if self.conversation is not None:
+            self.conversation.updated_at = now()
+
+    def _use(self, conversation: Conversation) -> None:
+        """Show ``conversation``: its entries become the chat's."""
+        self.conversation = conversation
+        self.entries = conversation.entries
+        self._tools = {e.tool_call_id: e for e in conversation.entries if isinstance(e, ToolEntry)}
+        self._last_text = None
+        self._drop_replay = False
+        self.picked_up = None
+
+    def _new_conversation(self) -> Conversation:
+        return Conversation(
+            agent=self.profile.name,
+            project=str(self.project_root) if self.project_root is not None else None,
+        )
+
+    def _checkpoint(self) -> None:
+        if not self._disposed and self._checkpoint_cb is not None:
+            self._checkpoint_cb(self.id)
 
     def _changed(self) -> None:
         if not self._disposed:

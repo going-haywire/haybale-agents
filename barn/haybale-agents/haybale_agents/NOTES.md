@@ -17,7 +17,8 @@ profile names. Several agents can run at once, one sub-tab each, to try them sid
    the environment variables it passes, the volume it starts in, what its own tools are,
    whether only sessions on the studio's machine may write to it, and where its model runs.
    *Find agents* (the search button) fills most of it in from a harness it finds.
-4. **Start it** from its row. Its chat opens in the Chat tab.
+4. **Start it** from its row. Its chat opens in the Chat tab: on a new conversation the first
+   time, and after that on the picker, to start a new one or continue one (below).
 
 The Agents editor writes `~/.haywire/db/haybale_agents/profiles.toml`, a per-user file that a
 project cannot override. It can also be written by hand; the editor keeps its comments, and
@@ -43,6 +44,33 @@ Volumes editor). It gets a trimmed environment: `HOME`, `PATH`, `USER`, `LOGNAME
 
 `model_runs` and `model_by` are your declaration of where the model runs, shown on the
 agent's row; left out, the row says *not stated*.
+
+### Conversations
+
+Every conversation is stored from its first prompt, in
+`~/.haywire/db/haybale_agents/conversations/<id>.json`: yours alone (`0600`), kept across
+projects and studio runs, and shared by everyone who sees the agent. A chat shows one
+conversation at a time.
+
+- **The picker** (the history button in the chat's header, admins only) starts a new
+  conversation or continues a stored one, the open project's first; *Show all* lists the
+  others. Continuing stops the open conversation, which stays stored, and asks first while a
+  turn runs or when the conversation was had in another project. Until an admin picks, only
+  admins see the chat.
+- **Picking up.** Continued, the agent picks up its own session where it can: `session/resume`,
+  else `session/load`. An agent that offers neither, or no longer has the session, or a
+  profile that now starts another harness, starts fresh: the transcript is shown, a warning
+  says the agent does not know it, and the new session is the one picked up next time.
+- **Its name** is the one an admin gave (the pencil in the header), else the title the agent
+  reported, else the first line of the first prompt.
+- **Closing a chat** keeps its conversation. **Deleting** one (the picker, admins) removes it
+  for everyone; **deleting an agent** deletes its conversations too, in every project, and
+  says how many. Neither deletes the agent's own copy of its sessions, in the harness's data.
+- **One studio at a time.** Every studio of yours shares the folder; the last write wins. A
+  file written by a newer haybale-agents is left in place and not shown; one that cannot be
+  read is renamed to `<id>.unreadable-<time>.json`, and the picker says so.
+- **What a transcript holds** is what the chat shows, tool input and output included, so it
+  may hold whatever the agent read. There is no size or age limit.
 
 ### Finding agents
 
@@ -101,7 +129,7 @@ What the search runs, and what it never does:
   unless the profile is *local only* and their browser is on another machine.
 - **Starting, stopping and closing** are an admin's acts. An agent whose principal is not in
   the roster does not start; the Agents editor says so.
-- **Conversations are shared** by everyone who sees the agent, and live as long as the studio.
+- **Conversations are shared** by everyone who sees the agent, and stored (below).
 
 What to keep in mind:
 

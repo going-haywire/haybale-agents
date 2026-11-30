@@ -20,7 +20,7 @@ from chat_support import (
 )
 from haybale_agents.chat.access import read_principals
 from haybale_agents.chat.session import READY
-from haybale_agents.chat.signals import ChatChanged, ProfilesChanged
+from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haywire.api import volume_location
 from haywire.api.workbench import AccessTier
@@ -46,6 +46,7 @@ class _Dispatcher:
 def _state(tmp_path: Path, text: str | None = PROFILE) -> ChatState:
     state = ChatState()
     state._profiles_path = tmp_path / "profiles.toml"
+    state._conversations_dir = tmp_path / "conversations"
     if text is not None:
         state._profiles_path.write_text(text, encoding="utf-8")
     return state
@@ -162,7 +163,7 @@ def test_saving_and_deleting_a_profile_send_profiles_changed(chat_home: Path, tm
     assert volume_location("haybale-agents:volume:new").name == "new"
     state.delete_profile("new")
     assert state.profiles() == []
-    assert dispatcher.signals == [ProfilesChanged(), ProfilesChanged()]
+    assert dispatcher.signals == [ProfilesChanged(), ConversationsChanged(agent="new"), ProfilesChanged()]
 
 
 def test_on_enable_adds_each_profiles_volume(chat_home: Path, tmp_path: Path) -> None:
