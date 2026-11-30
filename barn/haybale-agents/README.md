@@ -59,14 +59,20 @@ conversation at a time.
   others. Continuing stops the open conversation, which stays stored, and asks first while a
   turn runs or when the conversation was had in another project. Until an admin picks, only
   admins see the chat.
+- **The list in the Agents editor.** Under each agent's row, `▸ n conversations` unfolds the
+  same list as the picker, the open project's first, with *Show all*. Each conversation can be
+  continued (▶, which starts the agent on it and opens its chat, asking first as the picker
+  does), copied as Markdown, renamed in place and deleted. *open* marks the one its chat shows.
+  LLM endpoints have no conversations and no line. A line after the last agent lists the
+  conversations whose profile is gone (removed from the file by hand), for copy and delete.
 - **Picking up.** Continued, the agent picks up its own session where it can: `session/resume`,
   else `session/load`. An agent that offers neither, or no longer has the session, or a
   profile that now starts another harness, starts fresh: the transcript is shown, a warning
   says the agent does not know it, and the new session is the one picked up next time.
-- **Its name** is the one an admin gave (the pencil in the header), else the title the agent
+- **Its name** is the one an admin gave (the pencil in the header or in the list), else the title the agent
   reported, else the first line of the first prompt.
-- **Closing a chat** keeps its conversation. **Deleting** one (the picker, admins) removes it
-  for everyone; **deleting an agent** deletes its conversations too, in every project, and
+- **Closing a chat** keeps its conversation. **Deleting** one (the picker or the list, admins)
+  removes it for everyone, and stops its agent first if its chat shows it; **deleting an agent** deletes its conversations too, in every project, and
   says how many. Neither deletes the agent's own copy of its sessions, in the harness's data.
 - **One studio at a time.** Every studio of yours shares the folder; the last write wins. A
   file written by a newer haybale-agents is left in place and not shown; one that cannot be

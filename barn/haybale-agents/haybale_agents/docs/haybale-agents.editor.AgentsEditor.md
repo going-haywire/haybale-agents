@@ -23,3 +23,7 @@ The header's add button adds a profile; its search button, *Find agents*, lists
 the harnesses on this machine (installed, signed in, where the model runs) and
 fills in a new profile from one. The search installs nothing: it runs each
 harness's own version and sign-in commands, with a timeout, off the UI.
+
+Under each agent's row, ``▸ n conversations`` unfolds its stored conversations, the
+open project's first: continue one, copy its transcript, rename or delete it. A line
+after the last agent lists the conversations whose profile is gone, for copy and delete.
