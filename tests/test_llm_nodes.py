@@ -162,27 +162,29 @@ def test_the_endpoint_picker_lists_this_machines_endpoints(graph: Any, endpoint:
 # --- Stream LLM and LLM Chunk Event -----------------------------------------------------------
 
 
-def _subscribed(graph: Any) -> tuple[Any, Any]:
+def _subscribed(graph: Any, listeners: int = 1) -> tuple[Any, list[Any]]:
     stream = _node(graph, *STREAM)
-    event = _node(graph, *EVENT)
-    edge = graph.create_edge_wrapper(event.node_id, "listen_callback", stream.node_id, "chunks")
-    assert edge is not None and edge.state.is_valid()
+    events = [_node(graph, *EVENT) for _ in range(listeners)]
+    for event in events:
+        edge = graph.create_edge_wrapper(event.node_id, "listen_callback", stream.node_id, "chunks")
+        assert edge is not None and edge.state.is_valid()
     stream.settings.endpoint = "fake"
-    return stream, event
+    return stream, events
 
 
-def test_stream_sends_each_sentence_to_its_listener(
+def test_stream_sends_each_sentence_to_every_listener(
     graph: Any, endpoint: LlmEndpoint, fake_openai: Any
 ) -> None:
-    stream, event = _subscribed(graph)
+    stream, events = _subscribed(graph, listeners=2)
     fake_openai.reply = ["Hello the", "re. How are", " you? Fi", "ne"]
     context = _context("ask")
 
     assert stream.worker(context, prompt="Hi", chunks=stream.ports["chunks"].get_value()) == "done"
 
     payloads = [call.kwargs["payload"] for call in context.emit_callback.call_args_list]
-    assert {tuple(call.kwargs["event_name"]) for call in context.emit_callback.call_args_list} == {
-        (event.node_id,)
+    # One emit per chunk, naming every listener: each gets each chunk.
+    assert {frozenset(call.kwargs["event_name"]) for call in context.emit_callback.call_args_list} == {
+        frozenset(event.node_id for event in events)
     }
     assert payloads == [
         {"chunk": "Hello there. ", "text": "Hello there. ", "index": 0, "last": False},

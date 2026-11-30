@@ -19,7 +19,7 @@ class LLM_CHUNK_CALLBACK(BaseType):  # noqa: N801 — type names are upper case
     """Subscription value: the callback name an LLM Chunk Event listens under.
 
     A `BaseType` on `CallbackWire`, of its own like haybale-audio's `AUDIO_CALLBACK`: only
-    Stream LLM's `Chunks` inlet takes it. Stream LLM's payload for each chunk:
+    Stream LLM's `Chunks` inlet, `POOLED[LLM_CHUNK_CALLBACK]`, takes it. Stream LLM's payload for each chunk:
     `{"chunk": str, "text": str, "index": int, "last": bool}`.
 
     Attributes:

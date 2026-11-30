@@ -54,10 +54,10 @@ class StreamSettings(NodeSettings):
 )
 class StreamLlmNode(BaseNode):
     """Sends a prompt to an LLM endpoint when `Ask` fires, and sends the answer in chunks
-    to an LLM Chunk Event while it arrives.
+    to LLM Chunk Events while it arrives.
 
-    Connect an LLM Chunk Event's `Listen` to `Chunks`: its flow runs once per chunk, in
-    order, with the chunk, the text so far and `Last` on the final one. `Split` decides
+    Connect the `Listen` of one or more LLM Chunk Events to `Chunks`: each one's flow runs
+    once per chunk, in order, with the chunk, the text so far and `Last` on the final one. `Split` decides
     what a chunk is: a `sentence` (the default, what a voice needs), a `line`, a `word`,
     or a `piece` as the server sends it, a few characters. Every chunk ends with its
     white space, so the chunks joined are the answer; the last chunk holds what is left
@@ -68,7 +68,8 @@ class StreamLlmNode(BaseNode):
     missing endpoint or a failed call is an error on the node, with the reason, and
     stopping the graph ends the call within a second. Each `Ask` makes a new call.
 
-    A stream is never pooled (ADR 0097): one listener takes every chunk.
+    A stream is never pooled (ADR 0097): every listener gets every chunk, so one can speak
+    the sentences while another shows them.
     """
 
     settings = bag(LlmCallSettings)
@@ -76,6 +77,8 @@ class StreamLlmNode(BaseNode):
     progress = bag(LlmProgress)
 
     def init(self) -> None:
+        from haybale_core.types import POOLED
+
         from haybale_agents.types.llm_chunk_callback import LLM_CHUNK_CALLBACK
 
         self.add(EXEC.as_inlet("ask", label="Ask"))
@@ -94,8 +97,10 @@ class StreamLlmNode(BaseNode):
                 )
             )
         self.add(
-            LLM_CHUNK_CALLBACK.as_inlet(
-                "chunks", label="Chunks", description="An LLM Chunk Event's Listen: it gets each chunk"
+            POOLED[LLM_CHUNK_CALLBACK].as_inlet(
+                "chunks",
+                label="Chunks",
+                description="The Listen of each LLM Chunk Event: every one gets each chunk",
             )
         )
         self.add(EXEC.as_outlet("done", label="Done"))
@@ -107,7 +112,7 @@ class StreamLlmNode(BaseNode):
         name = endpoint_name(self.settings)
         if not (prompt or "").strip():
             raise ValueError("no prompt: connect or type one")
-        listener = getattr(chunks, "name", "") or ""
+        listeners = [n for sub in (chunks or {}).values() if (n := getattr(sub, "name", None))]
         splitter = Splitter(str(self.stream.split or SENTENCE))
         sent = ""
         index = 0
@@ -115,9 +120,10 @@ class StreamLlmNode(BaseNode):
         def send(chunk: str, last: bool) -> None:
             nonlocal sent, index
             sent += chunk
-            if listener:
+            if listeners:
+                # One emit for every listener: each gets each chunk (a stream is never pooled).
                 payload = {"chunk": chunk, "text": sent, "index": index, "last": last}
-                context.emit_callback(event_name=[listener], payload=payload)
+                context.emit_callback(event_name=listeners, payload=payload)
             index += 1
 
         def take(piece: str) -> None:
