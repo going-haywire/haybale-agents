@@ -23,3 +23,8 @@ or close its chat here, and start agents in the Agents editor. The copy button
 puts the conversation on the clipboard as Markdown. The agent's own tools
 (shell, files, web) are the harness's: the chat shows what the agent reports,
 but cannot stop what it does outside the studio.
+
+Conversations are stored and shared by everyone who sees the agent. Admins pick
+one with the history button (a new one, or one to continue, picked up by the
+agent where it can, else shown while the agent starts fresh), rename it with the
+pencil, and delete one from the picker. Closing a chat keeps its conversation.

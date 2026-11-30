@@ -505,11 +505,21 @@ class AgentsEditor(BaseEditor):
                 return
             self.wrapper.redraw()
 
+        count = self._state(self._context).conversation_count(profile.name) if self._context else 0
+        stored = (
+            f" Its {count} stored conversation{'s are' if count != 1 else ' is'} deleted too, in every "
+            "project: copy a transcript first from its chat if you want to keep it. The agent's own "
+            "copy of its sessions, in the agent's data, stays."
+            if count
+            else ""
+        )
         with client.layout:  # the handler's own slot went with the dialog
             confirm_modal(
                 title=f"Delete the agent {profile.label}?",
-                message="Its chat closes for everyone; its volume and the folder stay.",
-                confirm_label="Delete",
+                message=f"Its chat closes for everyone; its volume and the folder stay.{stored}",
+                confirm_label=f"Delete agent and {count} conversation{'s' if count != 1 else ''}"
+                if count
+                else "Delete",
                 danger=True,
                 on_confirm=delete,
             )
@@ -518,7 +528,7 @@ class AgentsEditor(BaseEditor):
         if self._context is None or not self._context.can_admin():
             return
         try:
-            self._state(self._context).start(name, by=self._principal())
+            self._state(self._context).open(name, by=self._principal())
         except (ProfileError, ChatRefused) as exc:
             ui.notify(str(exc), type="warning")
             self.wrapper.redraw()

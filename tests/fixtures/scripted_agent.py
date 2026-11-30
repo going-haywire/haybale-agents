@@ -3,7 +3,8 @@
 # authors, licensed under the Apache License, Version 2.0:
 # https://www.apache.org/licenses/LICENSE-2.0
 # Changed: scripted answers for the tests (tool calls, permissions, a slow turn, an
-# exit, stderr output, a child process) and a report of what the client sent.
+# exit, stderr output, a child process, a title, a recall), a report of what the
+# client sent, and sessions stored on disk to resume or load.
 """A scripted ACP agent for the tests: no network, no model.
 
 It echoes a prompt back in two chunks, unless the prompt is one of these:
@@ -17,9 +18,16 @@ It echoes a prompt back in two chunks, unless the prompt is one of these:
 - ``/exit``: exits with code 3 in the middle of the turn.
 - ``/stderr``: writes 300 kB to stderr, then says ``survived``.
 - ``/spawn``: starts a child process and answers with its pid.
+- ``/title``: reports the session's title ``Scripted title``, then says ``titled``.
+- ``/recall``: answers ``recall:`` and the session's earlier prompts, joined by ``|``.
 
 With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 *authentication required*.
+
+``SCRIPTED_AGENT_STORE`` names a JSON file the sessions are kept in, so another
+process of the agent finds them. ``SCRIPTED_AGENT_SESSIONS`` says what it offers to
+pick one up: ``resume``, ``load`` (it replays each prompt and its answer first;
+``load-late`` sends the last replayed chunk after answering) or nothing.
 """
 
 import asyncio
@@ -41,16 +49,39 @@ from acp import (
 )
 from acp.interfaces import Client
 from acp.schema import (
+    AgentCapabilities,
     AgentMessageChunk,
     AuthMethodAgent,
+    LoadSessionResponse,
+    ResumeSessionResponse,
     ClientCapabilities,
     Implementation,
     PermissionOption,
+    SessionCapabilities,
+    SessionInfoUpdate,
+    SessionResumeCapabilities,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    UserMessageChunk,
 )
+
+OFFERS = os.environ.get("SCRIPTED_AGENT_SESSIONS", "")
+STORE = os.environ.get("SCRIPTED_AGENT_STORE")
+
+
+def _read_store() -> dict[str, Any]:
+    if not STORE or not os.path.exists(STORE):
+        return {}
+    with open(STORE, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _write_store(sessions: dict[str, Any]) -> None:
+    if STORE:
+        with open(STORE, "w", encoding="utf-8") as handle:
+            json.dump(sessions, handle)
 
 
 class ScriptedAgent(Agent):
@@ -77,7 +108,54 @@ class ScriptedAgent(Agent):
             protocol_version=PROTOCOL_VERSION,
             agent_info=Implementation(name="scripted-agent", title="Scripted agent", version="1.0"),
             auth_methods=[AuthMethodAgent(id="login", name="scripted login")],
+            agent_capabilities=AgentCapabilities(
+                load_session=OFFERS.startswith("load"),
+                session_capabilities=SessionCapabilities(
+                    resume=SessionResumeCapabilities() if OFFERS == "resume" else None
+                ),
+            ),
         )
+
+    def _open(self, session_id: str, cwd: str, mcp_servers: list[Any] | None) -> list[str]:
+        stored = _read_store().get(session_id)
+        if stored is None:
+            raise RequestError.invalid_params({"sessionId": f"no session {session_id}"})
+        self.sessions[session_id] = {
+            "cwd": cwd,
+            "mcp_servers": [
+                server.model_dump(mode="json", by_alias=True, exclude_none=True)
+                for server in mcp_servers or []
+            ],
+            "prompts": list(stored["prompts"]),
+        }
+        self.cancelled[session_id] = asyncio.Event()
+        return list(stored["prompts"])
+
+    async def resume_session(
+        self, session_id: str, cwd: str, mcp_servers: list[Any] | None = None, **kwargs: Any
+    ) -> ResumeSessionResponse:
+        self._open(session_id, cwd, mcp_servers)
+        return ResumeSessionResponse()
+
+    async def load_session(
+        self, cwd: str, session_id: str, mcp_servers: list[Any] | None = None, **kwargs: Any
+    ) -> LoadSessionResponse:
+        prompts = self._open(session_id, cwd, mcp_servers)
+        chunks: list[Any] = []
+        for text in prompts:
+            chunks.append(UserMessageChunk(content=TextContentBlock(type="text", text=text)))
+            chunks.append(AgentMessageChunk(content=TextContentBlock(type="text", text=f"replayed {text}")))
+        late = chunks.pop() if OFFERS == "load-late" and chunks else None
+        for chunk in chunks:
+            await self._conn.session_update(session_id=session_id, update=chunk)
+        if late is not None:
+
+            async def send_late() -> None:
+                await asyncio.sleep(0.2)
+                await self._conn.session_update(session_id=session_id, update=late)
+
+            self.late = asyncio.get_running_loop().create_task(send_late())
+        return LoadSessionResponse()
 
     async def new_session(
         self, cwd: str, mcp_servers: list[Any] | None = None, **kwargs: Any
@@ -93,7 +171,14 @@ class ScriptedAgent(Agent):
             ],
         }
         self.cancelled[session_id] = asyncio.Event()
+        self.sessions[session_id]["prompts"] = []
+        self._store(session_id)
         return NewSessionResponse(session_id=session_id)
+
+    def _store(self, session_id: str) -> None:
+        sessions = _read_store()
+        sessions[session_id] = {"prompts": self.sessions[session_id]["prompts"]}
+        _write_store(sessions)
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         self.cancelled[session_id].set()
@@ -107,11 +192,15 @@ class ScriptedAgent(Agent):
         text = "".join(getattr(block, "text", "") for block in prompt).strip()
         cancelled = self.cancelled[session_id]
         cancelled.clear()
+        earlier = list(self.sessions[session_id]["prompts"])
+        self.sessions[session_id]["prompts"].append(text)
+        self._store(session_id)
         if text == "/report":
             env = {
                 name: os.environ.get(name) for name in ("FARMHAND_PRINCIPAL", "SCRIPTED_SECRET", "LEAKED")
             }
-            report = {**self.sessions[session_id], "capabilities": self.capabilities, "env": env}
+            report = {key: value for key, value in self.sessions[session_id].items() if key != "prompts"}
+            report.update({"capabilities": self.capabilities, "env": env})
             await self._say(session_id, json.dumps(report))
         elif text == "/tool":
             await self._conn.session_update(
@@ -163,6 +252,13 @@ class ScriptedAgent(Agent):
                 sys.stderr.write("x" * 99 + "\n")
             sys.stderr.flush()
             await self._say(session_id, "survived")
+        elif text == "/title":
+            await self._conn.session_update(
+                session_id=session_id, update=SessionInfoUpdate(title="Scripted title")
+            )
+            await self._say(session_id, "titled")
+        elif text == "/recall":
+            await self._say(session_id, "recall: " + " | ".join(earlier))
         elif text == "/spawn":
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             await self._say(session_id, str(child.pid))

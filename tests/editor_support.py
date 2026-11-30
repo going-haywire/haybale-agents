@@ -13,7 +13,7 @@ from nicegui.testing import User
 
 from chat_support import until
 from haybale_agents.chat.session import READY, Chat
-from haybale_agents.chat.signals import ChatChanged, ProfilesChanged, ShowChat
+from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
 from haybale_agents.states.llm_state import LlmState
@@ -52,6 +52,7 @@ def _handler(editor: Any, signal: Any) -> Callable[[Any, Any], None] | None:
     names = {
         ChatChanged: "_on_chat_changed",
         ProfilesChanged: "_on_profiles_changed",
+        ConversationsChanged: "_on_conversations_changed",
         ShowChat: "_on_show_chat",
     }
     name = names.get(type(signal))
@@ -65,6 +66,7 @@ def make_state(tmp_path: Path, text: str | None, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("haybale_agents.states.chat_state._project_root", lambda: project)
     state = ChatState()
     state._profiles_path = tmp_path / "profiles.toml"
+    state._conversations_dir = tmp_path / "conversations"
     if text is not None:
         state._profiles_path.write_text(text, encoding="utf-8")
     return state
