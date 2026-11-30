@@ -240,6 +240,32 @@ async def test_continue_starts_the_agent_on_the_conversation_and_shows_its_chat(
 
 
 @pytest.mark.anyio
+async def test_the_running_conversation_offers_stop_in_place_of_continue(
+    user: User, state: ChatState
+) -> None:
+    chat = await started(state, "scripted")
+    try:
+        chat.send("hello", by="admin")
+        await until(lambda: chat.status == READY and "hello" in last_text(chat))
+        assert chat.conversation is not None
+        conversation_id = chat.conversation.id
+        await _open(user, state)
+        user.find(marker="agent-conversations-scripted").click()
+        await user.should_see(marker=f"conv-open-{conversation_id}")
+        await user.should_see(marker=f"conv-stop-{conversation_id}")
+        await user.should_not_see(marker=f"conv-continue-{conversation_id}")
+        user.find(marker=f"conv-stop-{conversation_id}").click()
+        await until(lambda: not chat.alive)
+        await user.should_see(marker=f"conv-continue-{conversation_id}")  # the chat keeps it open, stopped
+        await user.should_not_see(marker=f"conv-stop-{conversation_id}")
+        user.find(marker=f"conv-continue-{conversation_id}").click()
+        await until(lambda: chat.status == READY)
+        assert chat.conversation is not None and chat.conversation.id == conversation_id
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
 async def test_continue_while_a_turn_runs_asks_first(user: User, state: ChatState) -> None:
     other = _stored(state, "the other one")
     chat = await started(state, "scripted")

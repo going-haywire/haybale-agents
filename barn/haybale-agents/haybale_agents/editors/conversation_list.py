@@ -14,6 +14,7 @@ draw it for admins alone.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -82,6 +83,7 @@ class ConversationList:
         chat: Chat | None,
         label: str,
         on_continue: Callable[[Conversation], None] | None = None,
+        on_stop: Callable[[], None] | None = None,
     ) -> None:
         """Draw ``listing``'s conversations, the open project's first.
 
@@ -91,39 +93,40 @@ class ConversationList:
             chat: The agent's chat, if it has one: its conversation is marked *open*.
             label: The agent's label, as the delete question names it.
             on_continue: Continues a conversation (``PICK`` and ``MANAGE``).
+            on_stop: Stops the agent: ``MANAGE`` offers it on the open conversation
+                while the agent runs, in place of continue.
         """
         project = state.current_project()
         here = [c for c in listing.conversations if c.project == project]
         elsewhere = [c for c in listing.conversations if c.project != project]
+        draw = partial(
+            self._draw_row, state, chat=chat, label=label, on_continue=on_continue, on_stop=on_stop
+        )
         if not listing.conversations:
-            hui.hint("No conversation with this agent is stored yet.")
+            hui.hint("No conversation with this agent is stored yet.").classes("px-2")
         elif here or not elsewhere:
-            hui.hint("Continue a conversation of this project:" if self.mode == PICK else "Of this project:")
+            hui.section_label("Continue one of this project" if self.mode == PICK else "This project")
         for conversation in here:
-            self._draw_row(
-                state, conversation, chat=chat, label=label, on_continue=on_continue, elsewhere=False
-            )
+            draw(conversation, elsewhere=False)
         if elsewhere:
             if self.show_all:
-                hui.hint("Of other projects:")
+                hui.section_label("Other projects")
                 for conversation in elsewhere:
-                    self._draw_row(
-                        state, conversation, chat=chat, label=label, on_continue=on_continue, elsewhere=True
-                    )
+                    draw(conversation, elsewhere=True)
             else:
                 ui.button(
                     f"Show all ({len(elsewhere)} of other projects)", on_click=self._toggle_show_all
-                ).props("flat dense no-caps").mark(f"{self.mark}-all")
+                ).props("flat dense no-caps size=sm").classes("self-start").mark(f"{self.mark}-all")
         if listing.newer:
-            hui.hint(f"{listing.newer} stored by a newer haybale-agents: kept, and not shown here.").mark(
-                f"{self.mark}-newer"
-            )
+            hui.hint(f"{listing.newer} stored by a newer haybale-agents: kept, and not shown here.").classes(
+                "px-2"
+            ).mark(f"{self.mark}-newer")
         if listing.set_aside:
             folder = listing.set_aside[0].parent
             warning(
                 f"{len(listing.set_aside)} conversation file(s) could not be read and were set aside, "
                 f"in {folder}."
-            ).mark(f"{self.mark}-unreadable")
+            ).classes("px-2").mark(f"{self.mark}-unreadable")
 
     def _draw_row(
         self,
@@ -133,11 +136,19 @@ class ConversationList:
         chat: Chat | None,
         label: str,
         on_continue: Callable[[Conversation], None] | None,
+        on_stop: Callable[[], None] | None,
         elsewhere: bool,
     ) -> None:
+        """One conversation: its name over its time (and project), then its acts.
+
+        The open one is tinted and marked at its left edge, as its chat shows it.
+        """
         cid = conversation.id
         is_open = chat is not None and chat.conversation is not None and chat.conversation.id == cid
+        running = is_open and chat is not None and chat.alive
         row = ui.row().classes("w-full items-center gap-1 no-wrap px-2 py-1 rounded hw-list-item-hover")
+        if is_open:
+            row.style("background: var(--hw-bg-surface); box-shadow: inset 2px 0 0 var(--hw-success);")
         if self.mode == PICK and on_continue is not None:
             row.classes("cursor-pointer").on("click", lambda _e, c=conversation: on_continue(c))
         with row.mark(f"{self.row_mark}-{cid}"):
@@ -145,17 +156,32 @@ class ConversationList:
                 self._draw_rename(state, conversation)
                 return
             with ui.column().classes("flex-1 min-w-0 gap-0"):
-                ui.label(conversation.name).classes("text-sm truncate w-full").mark(
-                    f"{self.row_mark}-name-{cid}"
-                )
+                if self.mode == PICK:  # the picker's rows are its panel's content
+                    name = ui.label(conversation.name).classes("text-sm truncate w-full")
+                else:  # under an agent's row: no louder than the agent's own name
+                    name = hui.subject(conversation.name).classes("truncate w-full")
+                name.mark(f"{self.row_mark}-name-{cid}")
                 details = [when(conversation.updated_at)]
                 if self.mode == LEFTOVER:
                     details.append(f"with {conversation.agent}")
                 if elsewhere and conversation.project:
                     details.append(f"in {Path(conversation.project).name}")
-                hui.hint(" · ".join(details))
+                meta = hui.hint(" · ".join(details)).classes("truncate w-full")
+                if elsewhere and conversation.project:
+                    meta.tooltip(conversation.project)
             if is_open:
-                hui.tag("open", color="positive").mark(f"{self.row_mark}-open-{cid}")
+                hui.tag("open", color="positive").classes("shrink-0").mark(f"{self.row_mark}-open-{cid}")
+            if self.mode == MANAGE:
+                if running and on_stop is not None:
+                    _action("stop", "Stop the agent; the conversation stays", on_stop).mark(
+                        f"{self.row_mark}-stop-{cid}"
+                    )
+                elif on_continue is not None:
+                    _action(
+                        "play_arrow",
+                        "Start the agent on it" if is_open else "Continue it in its chat",
+                        lambda c=conversation: on_continue(c),
+                    ).mark(f"{self.row_mark}-continue-{cid}")
             if self.mode != PICK:
                 _action(
                     hui.icon.copy, "Copy the transcript as Markdown", lambda c=conversation: self._copy(c)
@@ -171,14 +197,6 @@ class ConversationList:
                 "Delete this conversation, for everyone",
                 lambda c=conversation: self._confirm_delete(state, c, chat=chat, label=label),
             ).mark(f"{self.row_mark}-delete-{cid}")
-            if self.mode == MANAGE and on_continue is not None:
-                _action(
-                    "play_arrow",
-                    "Show its chat"
-                    if is_open and chat is not None and chat.alive
-                    else "Continue it in its chat",
-                    lambda c=conversation: on_continue(c),
-                ).mark(f"{self.row_mark}-continue-{cid}")
 
     def _draw_rename(self, state: ChatState, conversation: Conversation) -> None:
         cid = conversation.id
@@ -300,13 +318,14 @@ class ConversationsSection:
         self._draw_toggle(name, count_text(count), unfolded, f"agent-conversations-{name}")
         if not unfolded:
             return
-        with ui.column().classes("w-full gap-0 pl-4").mark(f"agent-conversation-list-{name}"):
+        with _nested().mark(f"agent-conversation-list-{name}"):
             self._list(name, MANAGE).draw(
                 state,
                 listing,
                 chat=state.chat(name),
                 label=profile.label,
                 on_continue=lambda c: self._continue(state, name, c),
+                on_stop=lambda: self._stop(state, name),
             )
 
     def draw_leftovers(self, state: ChatState, profiles: list[AgentProfile]) -> None:
@@ -330,13 +349,13 @@ class ConversationsSection:
                 "agent-conversations-leftover",
             )
             if unfolded:
-                with ui.column().classes("w-full gap-0 pl-4").mark("agent-conversation-list-leftover"):
+                with _nested().mark("agent-conversation-list-leftover"):
                     self._list(LEFTOVER_KEY, LEFTOVER).draw(state, listing, chat=None, label="its agent")
 
     def _draw_toggle(self, key: str, text: str, unfolded: bool, mark: str) -> None:
         with (
             ui.row()
-            .classes("items-center gap-0 no-wrap cursor-pointer")
+            .classes("items-center gap-0 no-wrap cursor-pointer rounded pr-1 mt-0.5 hw-list-item-hover")
             .on("click", lambda _e: self._toggle(key))
             .mark(mark)
         ):
@@ -349,6 +368,11 @@ class ConversationsSection:
         else:
             self.unfolded.add(key)
         self.editor.wrapper.redraw()
+
+    def _stop(self, state: ChatState, name: str) -> None:
+        """Stop agent ``name``, as its row's stop does; the conversation stays open in its chat."""
+        if self._admin():
+            state.stop(name)
 
     def _continue(self, state: ChatState, name: str, conversation: Conversation) -> None:
         """Continue ``conversation`` in its agent's chat, asking first as the picker does."""
@@ -476,6 +500,15 @@ def when(stamp: str) -> str:
     if days == 1:
         return f"yesterday {moment:%H:%M}"
     return f"{moment:%d %b %Y}"
+
+
+def _nested() -> ui.column:
+    """The block a list unfolds into: indented under its line, with a rule at its left."""
+    return (
+        ui.column()
+        .classes("w-full gap-0 ml-2 pl-1 mt-0.5 mb-1")
+        .style("border-left: 1px solid var(--hw-border-strong);")
+    )
 
 
 def _action(icon: str, tooltip: str, on_click: Callable[[], object]) -> ui.element:
