@@ -1,0 +1,173 @@
+"""A fake OpenAI-compatible server for the LLM tests: no network beyond loopback, no model.
+
+The test sets what it answers::
+
+    server.reply = ["Hello. ", "World."]          # streamed in these pieces
+    server.reply = Reply(status=401, body={...})  # an error answer
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+
+@dataclass
+class Reply:
+    """One answer of the fake server."""
+
+    pieces: list[str] = field(default_factory=lambda: ["Hello"])
+    """The text, in the pieces a stream sends."""
+    finish_reason: str = "stop"
+    status: int = 200
+    body: Any = None
+    """An answer other than chat chunks: sent as JSON with ``status``."""
+    stream: bool | None = None
+    """``False`` answers in one piece whatever the request asks; ``None`` follows the request."""
+    delay_s: float = 0.0
+    """Waited before each piece (and before the headers)."""
+    error_mid_stream: Any = None
+    """An ``error`` object sent after the pieces, instead of the end."""
+
+
+class FakeOpenAI:
+    """A threading HTTP server on 127.0.0.1 serving ``/v1/chat/completions`` and ``/v1/models``."""
+
+    def __init__(self) -> None:
+        self.reply: Reply | list[str] = Reply()
+        self.models = ["fake-model", "other-model"]
+        self.requests: list[dict[str, Any]] = []
+        self.release = threading.Event()
+        """Set to end a reply that waits (``delay_s``) at once."""
+        handler = _handler(self)
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    @property
+    def base_url(self) -> str:
+        host, port = self._server.server_address[:2]
+        return f"http://{host}:{port}/v1"
+
+    def current(self) -> Reply:
+        reply = self.reply
+        return Reply(pieces=list(reply)) if isinstance(reply, list) else reply
+
+    def start(self) -> FakeOpenAI:
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self.release.set()
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def _handler(fake: FakeOpenAI) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            fake.requests.append({"method": "GET", "path": self.path, "headers": dict(self.headers)})
+            reply = fake.current()
+            if self.path != "/v1/models":
+                self._json(404, {"error": {"message": f"no route {self.path}"}})
+            elif reply.status != 200:
+                self._json(reply.status, reply.body)
+            else:
+                self._json(
+                    200, {"object": "list", "data": [{"id": m, "object": "model"} for m in fake.models]}
+                )
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}")
+            fake.requests.append(
+                {"method": "POST", "path": self.path, "headers": dict(self.headers), "body": body}
+            )
+            reply = fake.current()
+            if self.path != "/v1/chat/completions":
+                self._json(404, {"error": {"message": f"no route {self.path}"}})
+                return
+            self._wait(reply.delay_s)
+            if reply.status != 200 or reply.body is not None:
+                self._json(reply.status, reply.body)
+                return
+            stream = body.get("stream", False) if reply.stream is None else reply.stream
+            if not stream:
+                self._json(
+                    200,
+                    {
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": "".join(reply.pieces)},
+                                "finish_reason": reply.finish_reason,
+                            }
+                        ]
+                    },
+                )
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                for event in _events(reply):
+                    if event is None:
+                        self._wait(reply.delay_s)
+                        continue
+                    self.wfile.write(f"data: {event}\n\n".encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
+
+        def _wait(self, seconds: float) -> None:
+            if seconds > 0:
+                fake.release.wait(seconds)
+
+        def _json(self, status: int, payload: Any) -> None:
+            data = (
+                json.dumps(payload).encode()
+                if not isinstance(payload, bytes | str)
+                else (payload.encode() if isinstance(payload, str) else payload)
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    return Handler
+
+
+def _events(reply: Reply) -> Iterator[str | None]:
+    """The stream's ``data:`` payloads; ``None`` marks where to wait ``delay_s``."""
+    yield json.dumps({"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]})
+    for piece in reply.pieces:
+        yield None
+        yield json.dumps({"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]})
+    if reply.error_mid_stream is not None:
+        yield json.dumps({"error": reply.error_mid_stream})
+        return
+    yield json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": reply.finish_reason}]})
+    yield "[DONE]"
+
+
+def wait_for(condition: Any, timeout: float = 5.0) -> bool:
+    """Return once ``condition()`` is true, or ``False`` after ``timeout`` seconds."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return bool(condition())

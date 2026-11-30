@@ -2,9 +2,19 @@
 
 Local library for haybale-agents project
 
+## Nodes
+### Agents
+- **Ask LLM** — Sends a prompt to an LLM endpoint and gives out the whole answer
+- **LLM Chunk Event** — Triggered for each chunk of an answer Stream LLM sends, cut by its Split
+- **Stream LLM** — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives
+
+## Types
+- **LLM Chunk Callback** — Subscription for the chunks of a streamed LLM answer
+
 ## States
 - **Chat** — The chats with agents: each agent process, its session and its transcript
 - **Chat view** — The chat this session's chat editor shows
+- **LLM endpoints** — The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
 
 ## Editors
 - **Agents** — The agents this studio can start, and as whom

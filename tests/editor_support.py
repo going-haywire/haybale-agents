@@ -16,6 +16,7 @@ from haybale_agents.chat.session import READY, Chat
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
+from haybale_agents.states.llm_state import LlmState
 
 
 def backends() -> list[object]:
@@ -78,7 +79,9 @@ def make_context(
     from haywire.api.workbench import AccessTier, resolve_tier
 
     context = MagicMock()
-    context.app_data = {ChatState: state}
+    llm = LlmState()
+    llm._profiles_path = state.profiles_path  # one file: agents and LLM endpoints
+    context.app_data = {ChatState: state, LlmState: llm}
     context.data = {ChatView: ChatView()}
     context.principal = principal
     context.from_loopback = local
@@ -92,6 +95,7 @@ async def open_editors(user: User, state: ChatState, context: Any, *classes: typ
     """Open an editor of each of ``classes`` in one simulated page, sharing ``context``."""
     bus = Bus()
     state._dispatcher = lambda: bus  # type: ignore[assignment]
+    context.app_data[LlmState]._dispatcher = lambda: bus  # type: ignore[attr-defined]
     context.session.publish = bus.publish
     editors: list[Any] = []
 

@@ -20,7 +20,7 @@ tags = ["experimental", "project-local"]  # filter tags in the library browser
 
 # Sibling haybales this library subscribes to, as MODULE names (not
 # distribution names). Required for hot-reload scope tracking.
-linked_libraries = []
+linked_libraries = ["haybale_core"]
 
 # ── declared paths, relative to the project root ────────────────────────────
 # examples_path = "examples/"

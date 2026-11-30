@@ -568,6 +568,7 @@ version = "0.0.2"
 source = { editable = "barn/haybale-agents" }
 dependencies = [
     { name = "agent-client-protocol" },
+    { name = "haybale-core" },
     { name = "haywire-core" },
     { name = "nicegui" },
     { name = "tomlkit" },
@@ -576,8 +577,9 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "agent-client-protocol", specifier = ">=1.1.0,<1.2" },
+    { name = "haybale-core", editable = "../haywire-repo/barn/haybale-core" },
     { name = "haywire-core", editable = "../haywire-repo/packages/haywire-core" },
-    { name = "nicegui" },
+    { name = "nicegui", specifier = ">=3.18.0" },
     { name = "tomlkit", specifier = ">=0.13" },
 ]
 

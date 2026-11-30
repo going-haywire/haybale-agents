@@ -1,0 +1,128 @@
+"""Stream LLM — a prompt in, the answer out in chunks to LLM Chunk Events while it arrives."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from haywire.api import EXEC, STRING, BaseNode, ExecutionContext, NodeType, TextWidget, bag, node
+
+from haybale_agents.llm.backend import Cancelled
+from haybale_agents.llm.node_support import (
+    LlmCallSettings,
+    LlmProgress,
+    call,
+    endpoint_name,
+    request_of,
+)
+from haybale_agents.llm.split import SENTENCE, UNITS, Splitter
+
+
+@node(
+    label="Stream LLM",
+    description="Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives",
+    menu="agents",
+    search_tags=["llm", "ai", "prompt", "stream", "chunk", "sentence", "model", "openai", "ollama"],
+    node_type=NodeType.CONTROL,
+)
+class StreamLlmNode(BaseNode):
+    """Sends a prompt to an LLM endpoint when `Ask` fires, and sends the answer in chunks
+    to LLM Chunk Events while it arrives.
+
+    Connect the `Listen` of one or more LLM Chunk Events to `Chunks`. Each event says what
+    a chunk is for it (its `Split`: sentence, line, word or piece), and gets the answer cut
+    that way, chunk by chunk, in order; `Last` marks the final one. So one stream can feed a
+    voice by sentences and a display by words at once.
+
+    `Done` fires once the answer is complete, with the whole answer on `Text`. The
+    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM; a
+    missing endpoint or a failed call is an error on the node, with the reason, and
+    stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask`
+    makes a new call.
+
+    A stream is never pooled (ADR 0097): every listener gets every chunk.
+    """
+
+    settings = bag(LlmCallSettings)
+    progress = bag(LlmProgress)
+
+    def init(self) -> None:
+        from haybale_core.types import POOLED
+
+        from haybale_agents.types.llm_chunk_callback import LLM_CHUNK_CALLBACK
+
+        self.add(EXEC.as_inlet("ask", label="Ask"))
+        self.add(
+            STRING.as_inlet(
+                "prompt", label="Prompt", widget=TextWidget.config(), description="What to ask the model"
+            )
+        )
+        with self.fold("Advanced", default=False):
+            self.add(
+                STRING.as_inlet(
+                    "system",
+                    label="System",
+                    widget=TextWidget.config(),
+                    description="Instructions the model reads before the prompt",
+                )
+            )
+        self.add(
+            POOLED[LLM_CHUNK_CALLBACK].as_inlet(
+                "chunks",
+                label="Chunks",
+                description="The Listen of each LLM Chunk Event: each gets the answer cut by its own Split",
+            )
+        )
+        self.add(EXEC.as_outlet("done", label="Done"))
+        self.add(STRING.as_outlet("text", label="Text", description="The whole answer, once Done fires"))
+
+    def worker(
+        self, context: ExecutionContext, prompt: str = "", system: str = "", chunks: Any = None
+    ) -> str | None:
+        name = endpoint_name(self.settings)
+        if not (prompt or "").strip():
+            raise ValueError("no prompt: connect or type one")
+        streams = _streams(chunks)
+
+        def take(piece: str) -> None:
+            for stream in streams:
+                for chunk in stream.splitter.feed(piece):
+                    stream.send(context, chunk, last=False)
+
+        try:
+            result = call(self, context, name, request_of(self.settings, prompt or "", system), on_text=take)
+        except Cancelled:
+            return None
+        for stream in streams:
+            stream.send(context, stream.splitter.flush(), last=True)
+        self.out("text", result.text)
+        return "done"
+
+
+@dataclass
+class _Stream:
+    """The listeners that split one way, with their splitter: one emit per chunk names them all."""
+
+    splitter: Splitter
+    names: list[str] = field(default_factory=list)
+    sent: str = ""
+    index: int = 0
+
+    def send(self, context: ExecutionContext, chunk: str, *, last: bool) -> None:
+        self.sent += chunk
+        payload = {"chunk": chunk, "text": self.sent, "index": self.index, "last": last}
+        context.emit_callback(event_name=self.names, payload=payload)
+        self.index += 1
+
+
+def _streams(chunks: Any) -> list[_Stream]:
+    """Group the subscribed listeners by their Split, in the order they appear."""
+    streams: dict[str, _Stream] = {}
+    for subscription in (chunks or {}).values():
+        listener = getattr(subscription, "name", None)
+        if not listener:
+            continue
+        unit = getattr(subscription, "split", SENTENCE)
+        unit = unit if unit in UNITS else SENTENCE
+        streams.setdefault(unit, _Stream(Splitter(unit))).names.append(listener)
+    return list(streams.values())

@@ -1,0 +1,105 @@
+"""Ask LLM — a prompt in, the model's whole answer out, through an LLM endpoint."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget, bag, node
+
+from haybale_agents.llm.backend import Cancelled, open_backend
+from haybale_agents.llm.node_support import (
+    LlmCallSettings,
+    LlmProgress,
+    call,
+    endpoint_name,
+    request_of,
+)
+
+
+@node(
+    label="Ask LLM",
+    description="Sends a prompt to an LLM endpoint and gives out the whole answer",
+    menu="agents",
+    search_tags=["llm", "ai", "prompt", "model", "chat", "completion", "openai", "ollama", "text"],
+    node_type=NodeType.DATA,
+)
+class AskLlmNode(BaseNode):
+    """Sends a prompt to an LLM endpoint and gives out the whole answer as `Text`.
+
+    Pick the `Endpoint` in the node's settings: an LLM endpoint made in the Agents editor
+    (an OpenAI-compatible server such as Ollama, llama-server, LM Studio or a hosted API, and
+    a model on it). The graph stores only its name, which each machine resolves to its own
+    endpoint; a name this machine lacks is an error on the node, never another endpoint.
+
+    - `Prompt`: what to ask. An empty prompt asks nothing and gives an empty `Text`.
+    - `System`: instructions the model reads first (under *Advanced*).
+    - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
+      at `Max tokens` shows a warning on the card.
+
+    The node asks again only when the prompt, the instructions, a setting or the endpoint's
+    server or model changes: the last answer is kept with the graph, so opening or running a
+    graph again makes no new call. The answer streams in while the card counts its
+    characters; stopping the graph ends the call once the graph's stop grace (2 s) is over. A server that cannot be
+    reached, an error answer, a missing key and no new text for the endpoint's timeout are
+    errors on the node, with the reason. To get the answer in chunks while it arrives, use
+    Stream LLM.
+    """
+
+    settings = bag(LlmCallSettings)
+    progress = bag(LlmProgress)
+
+    def init(self) -> None:
+        self.add(
+            STRING.as_inlet(
+                "prompt",
+                label="Prompt",
+                widget=TextWidget.config(),
+                description="What to ask the model",
+            )
+        )
+        with self.fold("Advanced", default=False):
+            self.add(
+                STRING.as_inlet(
+                    "system",
+                    label="System",
+                    widget=TextWidget.config(),
+                    description="Instructions the model reads before the prompt",
+                )
+            )
+        self.add(STRING.as_outlet("text", label="Text", description="The model's whole answer"))
+
+    def post_init(self) -> None:
+        self.settings._subscribe(self._on_settings_changed)
+
+    def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
+        """Another endpoint or setting asks again at the next run."""
+        self.run_again()
+
+    def worker(self, context: ExecutionContext, prompt: str = "", system: str = "") -> None:
+        prompt = prompt or ""
+        if not prompt.strip():
+            self.out("text", "")
+            return None
+        name = endpoint_name(self.settings)
+        request = request_of(self.settings, prompt, system)
+        backend = open_backend(name)
+        key = _answer_key(name, backend.identity, request)
+        if getattr(self.store, "answer_key", None) == key:
+            self.out("text", getattr(self.store, "answer", ""))
+            return None
+        try:
+            result = call(self, context, name, request, backend=backend)
+        except Cancelled:
+            return None
+        self.store.answer_key = key
+        self.store.answer = result.text
+        self.out("text", result.text)
+        return None
+
+
+def _answer_key(name: str, identity: tuple[str, ...], request: Any) -> str:
+    """Return what decides an answer, hashed: the same key gives the kept answer."""
+    data = [name, list(identity), request.prompt, request.system, request.temperature, request.max_tokens]
+    return hashlib.sha256(json.dumps(data).encode("utf-8")).hexdigest()

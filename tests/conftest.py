@@ -95,3 +95,13 @@ def roster() -> Iterator[object]:
     set_access_provider(fake)  # type: ignore[arg-type]
     yield fake
     set_access_provider(before)
+
+
+@pytest.fixture
+def fake_openai() -> Iterator[object]:
+    """A fake OpenAI-compatible server on loopback (``llm_support.FakeOpenAI``)."""
+    from llm_support import FakeOpenAI
+
+    server = FakeOpenAI().start()
+    yield server
+    server.stop()
