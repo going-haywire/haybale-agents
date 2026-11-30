@@ -161,11 +161,24 @@ class ChatState(AppState):
     def conversations(self, agent: str | None = None) -> Listing:
         """Return the stored conversations of ``agent`` (``None``: all), newest first.
 
-        A conversation open in a chat is that chat's own object, so its name is current.
+        A conversation open in a chat is that chat's own object, so its name is current,
+        and it is listed from its first prompt on, before its first write has landed
+        (``ConversationsChanged`` comes as the write starts).
         """
         listing = self.store.list(agent)
-        open_ones = {c.conversation.id: c.conversation for c in self.chats.values() if c.conversation}
+        open_ones = {
+            c.conversation.id: c.conversation
+            for c in self.chats.values()
+            if c.conversation is not None
+            and c.conversation.said_anything
+            and not self.store.deleted(c.conversation.id)
+        }
+        listed = {c.id for c in listing.conversations}
         listing.conversations = [open_ones.get(c.id, c) for c in listing.conversations]
+        listing.conversations += [
+            c for i, c in open_ones.items() if i not in listed and (agent is None or c.agent == agent)
+        ]
+        listing.conversations.sort(key=lambda c: c.updated_at, reverse=True)
         return listing
 
     def current_project(self) -> str | None:
@@ -309,7 +322,7 @@ class ChatState(AppState):
 
     def conversation_count(self, name: str) -> int:
         """Return how many conversations of agent ``name`` are stored, in every project."""
-        return len(self.store.list(name).conversations)
+        return len(self.conversations(name).conversations)
 
     def save_profile(self, profile: AgentProfile, *, new: bool = False) -> None:
         """Write ``profile`` into the profiles file and add its own volume if it uses it.

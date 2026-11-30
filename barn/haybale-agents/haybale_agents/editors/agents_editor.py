@@ -37,9 +37,10 @@ from haybale_agents.chat.profiles import (
     AgentProfile,
     ProfileError,
 )
-from haybale_agents.chat.signals import ChatChanged, ProfilesChanged, ShowChat
+from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
+from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
@@ -113,6 +114,10 @@ class AgentsEditor(BaseEditor):
     the harnesses on this machine (installed, signed in, where the model runs) and
     fills in a new profile from one. The search installs nothing: it runs each
     harness's own version and sign-in commands, with a timeout, off the UI.
+
+    Under each agent's row, ``▸ n conversations`` unfolds its stored conversations, the
+    open project's first: continue one, copy its transcript, rename or delete it. A line
+    after the last agent lists the conversations whose profile is gone, for copy and delete.
     """
 
     def __init__(self, wrapper: EditorWrapper) -> None:
@@ -123,6 +128,7 @@ class AgentsEditor(BaseEditor):
         self._statuses: dict[str, str] = {}
         self._search: asyncio.Task[object] | None = None
         self._endpoints = EndpointsSection(self)
+        self._conversations = ConversationsSection(self)
 
     def _state(self, context: SessionContext) -> ChatState:
         return context.app_data[ChatState]
@@ -162,6 +168,7 @@ class AgentsEditor(BaseEditor):
                     )
                 principals = read_principals()
                 self._statuses = {}
+                self._conversations.begin()
                 with (
                     ui.scroll_area()
                     .classes("flex-1 w-full")
@@ -179,6 +186,7 @@ class AgentsEditor(BaseEditor):
                             ).mark("agents-none")
                         for profile in profiles:
                             self._draw_row(state, profile, principals)
+                        self._conversations.draw_leftovers(state, profiles)
                         self._endpoints.draw(endpoints)
 
     def _llm(self, context: SessionContext) -> LlmState:
@@ -186,7 +194,7 @@ class AgentsEditor(BaseEditor):
 
     def _draw_row(self, state: ChatState, profile: AgentProfile, principals: Principals) -> None:
         chat = state.chat(profile.name)
-        self._statuses[profile.name] = chat.status if chat is not None else ""
+        self._statuses[profile.name] = _status_key(state, profile.name)
         problem = principal_problem(profile, principals)
         tier = agent_tier(profile, principals)
         with (
@@ -228,6 +236,7 @@ class AgentsEditor(BaseEditor):
             )
             if problem is not None:
                 _warning(problem).mark(f"agent-problem-{profile.name}")
+            self._conversations.draw_line(state, profile)
 
     # ------------------------------------------------------------------
     # The dialog
@@ -508,7 +517,7 @@ class AgentsEditor(BaseEditor):
         count = self._state(self._context).conversation_count(profile.name) if self._context else 0
         stored = (
             f" Its {count} stored conversation{'s are' if count != 1 else ' is'} deleted too, in every "
-            "project: copy a transcript first from its chat if you want to keep it. The agent's own "
+            "project: copy a transcript first from the list under its row if you want to keep it. The agent's own "
             "copy of its sessions, in the agent's data, stays."
             if count
             else ""
@@ -558,10 +567,14 @@ class AgentsEditor(BaseEditor):
 
     @react_on(ChatChanged)
     def _on_chat_changed(self, context: SessionContext, signal: ChatChanged) -> None:
-        """Redraw when an agent started or stopped; streamed text does not."""
-        chat = self._state(context).chat(signal.chat_id)
-        status = chat.status if chat is not None else ""
-        if self._statuses.get(signal.chat_id, "") != status:
+        """Redraw when an agent started or stopped, or opened another conversation; streamed text does not."""
+        if self._statuses.get(signal.chat_id, "") != _status_key(self._state(context), signal.chat_id):
+            self.wrapper.redraw()
+
+    @react_on(ConversationsChanged)
+    def _on_conversations_changed(self, context: SessionContext, signal: ConversationsChanged) -> None:
+        """Redraw when an agent's stored conversations came, went or were renamed, where it shows."""
+        if self._conversations.changed(self._state(context), signal.agent):
             self.wrapper.redraw()
 
     @react_on(ProfilesChanged)
@@ -573,6 +586,14 @@ class AgentsEditor(BaseEditor):
         self._context = None
         self._dialog = None
         self._dialog_host = None
+
+
+def _status_key(state: ChatState, name: str) -> str:
+    """Return what a row shows of agent ``name``'s chat: its status and its open conversation."""
+    chat = state.chat(name)
+    if chat is None:
+        return ""
+    return f"{chat.status}:{chat.conversation.id if chat.conversation is not None else ''}"
 
 
 def _show(error: ui.label, message: str) -> None:

@@ -361,6 +361,10 @@ class ConversationStore:
                 raise HistoryError(f"{path}: {exc}") from exc
             return True
 
+    def deleted(self, conversation_id: str) -> bool:
+        """Return whether conversation ``conversation_id`` was deleted through this store."""
+        return conversation_id in self._forgotten
+
     def delete_agent(self, agent: str) -> int:
         """Remove every conversation of ``agent``; return how many there were."""
         return sum(self.delete(c.id) for c in self.list(agent).conversations)
