@@ -41,7 +41,7 @@ class AskLlmNode(BaseNode):
     The node asks again only when the prompt, the instructions, a setting or the endpoint's
     server or model changes: the last answer is kept with the graph, so opening or running a
     graph again makes no new call. The answer streams in while the card counts its
-    characters; stopping the graph ends the call within a second. A server that cannot be
+    characters; stopping the graph ends the call once the graph's stop grace (2 s) is over. A server that cannot be
     reached, an error answer, a missing key and no new text for the endpoint's timeout are
     errors on the node, with the reason. To get the answer in chunks while it arrives, use
     Stream LLM.

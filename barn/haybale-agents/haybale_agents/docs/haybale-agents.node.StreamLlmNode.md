@@ -42,7 +42,7 @@ and may be empty.
 `Done` fires once the answer is complete, with the whole answer on `Text`. The
 `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM; a
 missing endpoint or a failed call is an error on the node, with the reason, and
-stopping the graph ends the call within a second. Each `Ask` makes a new call.
+stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask` makes a new call.
 
 A stream is never pooled (ADR 0097): every listener gets every chunk, so one can speak
 the sentences while another shows them.
