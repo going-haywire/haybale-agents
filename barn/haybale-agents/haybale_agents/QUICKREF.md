@@ -2,7 +2,7 @@
 
 ## node
 - `haybale-agents:node:AskLlmNode` — Ask LLM — Sends a prompt to an LLM endpoint and gives out the whole answer  _tags: llm, ai, prompt, model, chat, completion, openai, ollama, text_
-- `haybale-agents:node:LlmChunkEventNode` — LLM Chunk Event — Triggered for each chunk of an answer Stream LLM sends  _tags: llm, stream, chunk, sentence, event, callback, text_
+- `haybale-agents:node:LlmChunkEventNode` — LLM Chunk Event — Triggered for each chunk of an answer Stream LLM sends, cut by its Split  _tags: llm, stream, chunk, sentence, word, event, callback, text_
 - `haybale-agents:node:StreamLlmNode` — Stream LLM — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives  _tags: llm, ai, prompt, stream, chunk, sentence, model, openai, ollama_
 
 ## type

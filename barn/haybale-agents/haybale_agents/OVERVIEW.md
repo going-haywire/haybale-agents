@@ -5,7 +5,7 @@ Local library for haybale-agents project
 ## Nodes
 ### Agents
 - **Ask LLM** — Sends a prompt to an LLM endpoint and gives out the whole answer
-- **LLM Chunk Event** — Triggered for each chunk of an answer Stream LLM sends
+- **LLM Chunk Event** — Triggered for each chunk of an answer Stream LLM sends, cut by its Split
 - **Stream LLM** — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives
 
 ## Types

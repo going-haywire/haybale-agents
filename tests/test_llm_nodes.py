@@ -197,8 +197,8 @@ def test_stream_sends_each_sentence_to_every_listener(
 def test_stream_ends_with_an_empty_last_chunk_when_nothing_is_left(
     graph: Any, endpoint: LlmEndpoint, fake_openai: Any
 ) -> None:
-    stream, _ = _subscribed(graph)
-    stream.stream.split = "piece"
+    stream, (event,) = _subscribed(graph)
+    event.chunking.split = "piece"
     fake_openai.reply = ["a", "b"]
     context = _context("ask")
 
@@ -209,6 +209,36 @@ def test_stream_ends_with_an_empty_last_chunk_when_nothing_is_left(
         for c in context.emit_callback.call_args_list
     ]
     assert chunks == [("a", False), ("b", False), ("", True)]
+
+
+def test_each_listener_gets_the_answer_cut_by_its_own_split(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    stream, (voice, display, also_voice) = _subscribed(graph, listeners=3)
+    display.chunking.split = "word"
+    fake_openai.reply = ["One two. Thr", "ee"]
+    context = _context("ask")
+
+    stream.worker(context, prompt="Hi", chunks=stream.ports["chunks"].get_value())
+
+    got: dict[str, list[tuple[str, int, bool]]] = {}
+    for call in context.emit_callback.call_args_list:
+        payload = call.kwargs["payload"]
+        for name in call.kwargs["event_name"]:
+            got.setdefault(name, []).append((payload["chunk"], payload["index"], payload["last"]))
+    sentences = [("One two. ", 0, False), ("Three", 1, True)]
+    assert got[voice.node_id] == sentences
+    assert got[also_voice.node_id] == sentences  # same Split: one emit names both
+    assert got[display.node_id] == [("One ", 0, False), ("two. ", 1, False), ("Three", 2, True)]
+
+
+def test_a_new_split_is_published_on_listen(graph: Any) -> None:
+    event = _node(graph, *EVENT)
+    assert event.ports["listen_callback"].get_value().split == "sentence"
+
+    event.chunking.split = "line"
+    assert event.ports["listen_callback"].get_value().split == "line"
+    assert event.ports["listen_callback"].get_value().name == event.node_id
 
 
 def test_stream_without_a_listener_still_gives_the_answer(
