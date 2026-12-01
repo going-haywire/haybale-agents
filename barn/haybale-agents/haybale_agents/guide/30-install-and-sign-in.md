@@ -7,6 +7,9 @@ installed into a folder the studio's `PATH` lacks is not found.
 Try it once in the terminal before you add it to the studio: if it answers there, the studio
 can start it.
 
+If mise manages your tools, install with mise instead of `npm install -g`
+([Installed with mise](#installed-with-mise)).
+
 ## OpenCode
 
 1. Install it: see [opencode.ai/docs](https://opencode.ai/docs/), for example
@@ -52,6 +55,21 @@ environment you start the studio from, and name it in the profile's *environment
 Haywire stores no key itself.
 
 ## Installed with mise
+
+If mise manages your tools, install the harness and its adapter with mise too. With mise's
+Node, `npm install -g` puts a package in the folder of one Node version, and the package is
+gone once mise moves to a newer Node. mise keeps each tool in a folder of its own:
+
+| Harness | Install it with |
+|---|---|
+| OpenCode | `mise use -g opencode` |
+| Claude Code | `mise use -g claude npm:@agentclientprotocol/claude-agent-acp` |
+| Codex | `mise use -g codex npm:@agentclientprotocol/codex-acp` |
+| goose | `mise use -g goose-agent` |
+
+Leave out a harness you already have, such as `claude` when mise installs it for you already.
+Then open a new terminal, so that its `PATH` holds the new tools, and start the studio from
+it. Sign in as the harness's section above says.
 
 A harness installed through mise works when its tool is active in the studio's environment.
 *Find agents* does not run a mise shim whose tool is not active, because mise would install
