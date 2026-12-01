@@ -206,7 +206,7 @@ async def test_deleting_the_open_conversation_stops_its_agent_first(user: User, 
         state.flush()
         await _open(user, state, ChatEditor)
         user.find(marker="agent-conversations-scripted").click()
-        await user.should_see(marker=f"conv-open-{conversation_id}")
+        await user.should_see(marker=f"conv-stop-{conversation_id}")  # its agent runs on it
         user.find(marker=f"conv-delete-{conversation_id}").click()
         await user.should_see("Its agent stops.")
         user.find(kind=ui.button, content="Delete").click()
@@ -234,7 +234,7 @@ async def test_continue_starts_the_agent_on_the_conversation_and_shows_its_chat(
         assert Reveal(editor=ChatEditor) in context.session.publish.__self__.published  # type: ignore[attr-defined]
         assert ShowChat(chat_id="scripted") in context.session.publish.__self__.published  # type: ignore[attr-defined]
         await user.should_see(marker="chat-title", content="earlier words")
-        await user.should_see(marker=f"conv-open-{conversation_id}")
+        await user.should_see(marker=f"conv-stop-{conversation_id}")  # its agent runs on it
     finally:
         await stop_all(state)
 
@@ -251,7 +251,6 @@ async def test_the_running_conversation_offers_stop_in_place_of_continue(
         conversation_id = chat.conversation.id
         await _open(user, state)
         user.find(marker="agent-conversations-scripted").click()
-        await user.should_see(marker=f"conv-open-{conversation_id}")
         await user.should_see(marker=f"conv-stop-{conversation_id}")
         await user.should_not_see(marker=f"conv-continue-{conversation_id}")
         user.find(marker=f"conv-stop-{conversation_id}").click()

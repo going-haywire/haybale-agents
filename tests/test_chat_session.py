@@ -18,7 +18,6 @@ from haybale_agents.chat.session import (
     STOPPED,
     ChatBusy,
     bridge_command,
-    default_volume_location,
 )
 from haybale_agents.chat.transcript import (
     ANSWERED,
@@ -28,7 +27,8 @@ from haybale_agents.chat.transcript import (
     TextEntry,
     ToolEntry,
 )
-from haywire.api import ensure_volume, volume_location
+from haybale_agents.chat.profiles import own_folder
+from haywire.api import ensure_volume, list_volumes
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
@@ -48,19 +48,24 @@ async def _turn(chat, text: str) -> None:
     await until(lambda: chat.status != RUNNING)
 
 
-def test_it_starts_in_the_profiles_own_volume(
+def test_it_starts_in_its_own_folder_made_again_if_missing_and_no_volume(
     loop_factory: Any, chat_home: Path, chat_project: Path
 ) -> None:
     async def run() -> None:
         chat, seen = make_chat(chat_project)
         await _ready(chat)
         expected = chat_home / ".haywire" / "db" / "haybale_agents" / "volumes" / "scripted"
-        assert chat.cwd == expected == default_volume_location(chat.profile)
-        assert volume_location("haybale-agents:volume:scripted") == expected
+        assert chat.cwd == expected == own_folder("scripted")
         assert expected.is_dir()
+        assert not [v for v in list_volumes() if v.key.startswith("haybale-agents:")]
         assert chat.agent_name == "Scripted agent 1.0"
         assert chat.started_by == "admin"
         assert seen and set(seen) == {"test"}
+        chat.stop()
+        await chat.wait_idle()
+        expected.rmdir()  # someone removed it: the next start makes it again
+        await _ready(chat)
+        assert expected.is_dir()
         chat.stop()
         await chat.wait_idle()
 
@@ -324,14 +329,14 @@ def test_an_agent_that_cannot_start_says_why(
     asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_a_volume_moved_to_a_missing_folder_keeps_the_agent_from_starting(
+def test_a_volume_whose_folder_is_missing_keeps_the_agent_from_starting(
     loop_factory: Any, chat_home: Path, chat_project: Path, tmp_path: Path
 ) -> None:
     missing = tmp_path / "unmounted"
-    ensure_volume("haybale-agents:volume:scripted", label="Agent", description="", location=missing)
+    ensure_volume("user:volume:elsewhere", label="Elsewhere", description="", location=missing)
 
     async def run() -> None:
-        chat, _ = make_chat(chat_project)
+        chat, _ = make_chat(chat_project, volume_key="user:volume:elsewhere")
         chat.start()
         await until(lambda: chat.status == FAILED)
         await chat.wait_idle()

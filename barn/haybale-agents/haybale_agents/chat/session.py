@@ -57,7 +57,7 @@ from acp.schema import (
 
 from haybale_agents.chat.access import principal_problem, read_principals
 from haybale_agents.chat.history import Conversation, now
-from haybale_agents.chat.profiles import AgentProfile, volume_key
+from haybale_agents.chat.profiles import AgentProfile, own_folder
 from haybale_agents.chat.recipes import BRIDGE_SERVER_NAME, SESSION_TITLE, recipe_for, start_notice
 from haybale_agents.chat.transcript import (
     AGENT,
@@ -73,7 +73,7 @@ from haybale_agents.chat.transcript import (
     TextEntry,
     ToolEntry,
 )
-from haywire.api import VolumeError, ensure_volume, library_storage_dir, volume_location
+from haywire.api import VolumeError, library_storage_dir, volume_location
 
 logger = logging.getLogger(__name__)
 
@@ -223,21 +223,6 @@ def bridge_command(project_root: Path, principal: str) -> list[str]:
     raise _StartError(
         "Found no way to start the Farmhand bridge: the project has no pyproject.toml or uv is not "
         f"on the studio's PATH, and the studio's interpreter {sys.executable} is gone."
-    )
-
-
-def default_volume_location(profile: AgentProfile) -> Path:
-    """Return where a profile's volume lives unless an admin moved it."""
-    return library_storage_dir(__name__) / "volumes" / profile.name
-
-
-def ensure_profile_volume(profile: AgentProfile) -> None:
-    """Add the profile's own volume unless it exists; never moves one an admin moved."""
-    ensure_volume(
-        volume_key(profile.name),
-        label=f"Agent: {profile.label}",
-        description=f"The folder the agent {profile.label} starts in",
-        location=default_volume_location(profile),
     )
 
 
@@ -774,18 +759,23 @@ class Chat:
         return command
 
     def _starting_folder(self) -> Path:
+        """Return the folder the agent starts in: its own, made if missing, or its volume's."""
+        key = self.profile.volume_key
+        if key is None:
+            folder = own_folder(self.profile.name)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)  # again, if someone removed it
+            except OSError as exc:
+                raise _StartError(f"The agent's own folder {folder} cannot be made: {exc}") from exc
+            return folder
         try:
-            if self.profile.uses_own_volume:
-                ensure_profile_volume(self.profile)
-            location = volume_location(self.profile.volume)
+            location = volume_location(key)
         except (VolumeError, ValueError) as exc:
-            raise _StartError(f"The agent's volume {self.profile.volume} has a problem: {exc}") from exc
-        if self.profile.uses_own_volume and location == default_volume_location(self.profile):
-            location.mkdir(parents=True, exist_ok=True)
+            raise _StartError(f"The agent's volume {key} has a problem: {exc}") from exc
         if not location.is_dir():
-            raise _StartError(
-                f"The agent's volume {self.profile.volume} points to {location}, which is missing."
-            )
+            # A volume's folder is a person's choice: on a drive that is not mounted, making it
+            # would leave a stray folder on the mount point.
+            raise _StartError(f"The agent's volume {key} points to {location}, which is missing.")
         return location
 
     def _bridge_server(self) -> McpServerStdio:

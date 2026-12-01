@@ -36,6 +36,7 @@ from haybale_agents.chat.recipes import (
     recipe_folder,
     recipe_for,
     start_notice,
+    tools_text,
 )
 from haybale_agents.chat.session import FAILED, READY, RUNNING
 from haybale_agents.chat.transcript import NoticeEntry
@@ -187,6 +188,14 @@ def test_the_words_for_each_case() -> None:
         own_tools_text(_profile(volume_key=PROJECT_VOLUME))
         == "own tools as its starting folder sets them up"
     )
+
+
+def test_the_rows_short_words_for_each_case() -> None:
+    assert tools_text(_profile()) == "tools locked"
+    assert tools_text(_profile(recipe="codex", own_tools=SANDBOXED)) == "tools sandboxed"
+    assert tools_text(_profile(own_tools=OPEN)) == "tools open"
+    assert tools_text(_profile(recipe=None)) == "tools locked, not enforced"
+    assert tools_text(_profile(volume_key=PROJECT_VOLUME)) == "tools from folder"
 
 
 def test_the_start_notice_says_whether_the_recipe_is_checked_with_this_version() -> None:

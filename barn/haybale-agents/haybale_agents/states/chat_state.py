@@ -21,13 +21,12 @@ from haybale_agents.chat.history import (
 )
 from haybale_agents.chat.profiles import (
     AgentProfile,
-    ProfileError,
     delete_profile,
     load_profiles,
     profiles_path,
     save_profile,
 )
-from haybale_agents.chat.session import Chat, ensure_profile_volume
+from haybale_agents.chat.session import Chat
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged
 from haywire.api import get_workspace_root
 from haywire.api.workbench import AccessTier, AppState, resolve_tier, state
@@ -101,22 +100,8 @@ class ChatState(AppState):
         return self._store
 
     def on_enable(self) -> None:
-        """Add the own volume of every profile, so the Volumes editor shows where each agent starts.
-
-        Also stores the conversations when the studio exits: it does not disable its states then.
-        """
+        """Store the conversations when the studio exits: it does not disable its states then."""
         atexit.register(self.flush)
-        try:
-            profiles = load_profiles(self.profiles_path)
-        except ProfileError:
-            return  # the Agents editor shows the problem
-        for profile in profiles:
-            if not profile.uses_own_volume:
-                continue
-            try:
-                ensure_profile_volume(profile)
-            except Exception:
-                logger.exception("could not add the volume of agent profile %s", profile.name)
 
     def on_disable(self) -> None:
         """Store what changed, then kill every agent process; a reload must not leave one behind."""
@@ -343,7 +328,7 @@ class ChatState(AppState):
         return len(self.conversations(name).conversations)
 
     def save_profile(self, profile: AgentProfile, *, new: bool = False) -> None:
-        """Write ``profile`` into the profiles file and add its own volume if it uses it.
+        """Write ``profile`` into the profiles file.
 
         A running agent keeps the version it started with until it starts again.
 
@@ -352,17 +337,13 @@ class ChatState(AppState):
                 the name is taken.
         """
         save_profile(profile, self.profiles_path, new=new)
-        if profile.uses_own_volume:
-            try:
-                ensure_profile_volume(profile)
-            except Exception:
-                logger.exception("could not add the volume of agent profile %s", profile.name)
         self._emit_profiles()
 
     def delete_profile(self, name: str) -> None:
         """Remove profile ``name`` from the file, close its chat and delete its stored conversations.
 
-        Its volume stays: the Volumes editor shows it, and its folder may hold the agent's work.
+        Its own folder stays: it may hold the agent's work. A volume made for that folder is
+        the user's, and stays too.
 
         Raises:
             ProfileError: If the file has an error.

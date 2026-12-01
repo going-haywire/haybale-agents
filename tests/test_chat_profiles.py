@@ -15,6 +15,7 @@ from haybale_agents.chat.profiles import (
     load_profiles,
     profiles_path,
     save_profile,
+    own_folder,
     volume_key,
 )
 
@@ -56,9 +57,18 @@ principal = " chat-goose "
     ]
 
 
-def test_a_profile_starts_in_its_own_volume() -> None:
+def test_a_profile_starts_in_its_own_folder(chat_home: Path) -> None:
     profile = AgentProfile("opencode", "OpenCode", ("opencode", "acp"), "chat-opencode")
-    assert profile.volume == volume_key("opencode") == "haybale-agents:volume:opencode"
+    assert profile.volume_key is None and profile.uses_own_folder
+    assert (
+        own_folder("opencode") == chat_home / ".haywire" / "db" / "haybale_agents" / "volumes" / "opencode"
+    )
+
+
+def test_the_volume_earlier_versions_named_for_its_folder_means_its_own_folder(tmp_path: Path) -> None:
+    path = _write(tmp_path, f'[agents.a]\ncommand = ["a"]\nprincipal = "p"\nvolume = "{volume_key("a")}"\n')
+    (profile,) = load_profiles(path)
+    assert profile.volume_key is None and profile.uses_own_folder
 
 
 @pytest.mark.parametrize(
@@ -94,10 +104,10 @@ def test_mistakes_are_refused_with_a_reason(tmp_path: Path, text: str, message: 
         load_profiles(_write(tmp_path, text))
 
 
-def test_new_fields_default_to_own_volume_open_tools_and_local_only(tmp_path: Path) -> None:
+def test_new_fields_default_to_own_folder_open_tools_and_local_only(tmp_path: Path) -> None:
     path = _write(tmp_path, '[agents.a]\ncommand = ["a"]\nprincipal = "p"\n')
     (profile,) = load_profiles(path)
-    assert profile.volume == volume_key("a") and profile.uses_own_volume
+    assert profile.volume_key is None and profile.uses_own_folder
     assert profile.own_tools == "open" and profile.tools_open
     assert profile.local_only is True
     assert profile.model_runs is None and profile.model_by == ""
@@ -128,7 +138,7 @@ def test_a_profile_can_start_in_another_volume(tmp_path: Path) -> None:
         'own_tools = "locked"\nlocal_only = false\n',
     )
     (profile,) = load_profiles(path)
-    assert profile.volume == PROJECT_VOLUME and not profile.uses_own_volume
+    assert profile.volume_key == PROJECT_VOLUME and not profile.uses_own_folder
     # There the folder decides what the harness may do, so it counts as open whatever it declares.
     assert profile.own_tools == LOCKED and profile.tools_open
     assert profile.local_only is False

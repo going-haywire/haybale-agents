@@ -28,7 +28,9 @@ a time.
   conversation or continues a stored one, the open project's first. Continuing stops the
   open conversation, which stays stored.
 - **The list in the Agents editor.** Under each agent's row, `▸ n conversations` unfolds the
-  same list: continue (▶), copy as Markdown, rename, delete.
+  same list: continue (▶) or stop (■), and in its ☰ menu copy as Markdown, rename, delete.
+  The conversation open in the agent's chat is marked green at its left edge, as is the row
+  of an agent that runs.
 - **Picking up.** A continued conversation picks up the agent's own session where the agent
   can. When it cannot, the chat shows the transcript, says the agent does not know it, and
   starts a fresh session.
@@ -39,8 +41,11 @@ a time.
 
 ## Who sees a chat
 
-A user sees an agent's tab when their tier is at least the agent's, and may write to it
-unless the profile is *local only* and their browser is on another machine. Starting,
+A user sees an agent's tab when their tier is at least the agent's: the tag on the agent's
+row in the Agents editor (`view`, `edit`, `admin`…), its principal's tier, raised to `edit`
+while its own tools are open. A user may write to it (send prompts, answer permission
+cards, cancel) unless the profile is *local only* (*Write from this machine only* in the
+profile) and their browser is on another machine: then they read along. Starting,
 stopping and closing are an admin's acts.
 
 Next: [When something goes wrong](70-when-something-goes-wrong.md).

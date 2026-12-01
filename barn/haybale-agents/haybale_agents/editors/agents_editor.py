@@ -36,10 +36,11 @@ from haybale_agents.chat.profiles import (
     PROVIDER_MODEL,
     AgentProfile,
     ProfileError,
+    own_folder,
 )
-from haybale_agents.chat.recipes import RECIPES, folder_settings_in, own_tools_text
+from haybale_agents.chat.recipes import RECIPES, folder_settings_in, own_tools_text, tools_text
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
-from haybale_agents.chat.volumes import OWN, volume_choices
+from haybale_agents.chat.volumes import OWN, folder_volume, make_folder_volume, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
@@ -61,6 +62,8 @@ from haywire.api.workbench import (
 
 if TYPE_CHECKING:
     from nicegui.element import Element
+
+    from haybale_agents.chat.session import Chat
 
     from haywire.api.workbench import EditorWrapper, SessionContext
 
@@ -88,6 +91,9 @@ FIND_HINT = (
     "own commands. It installs nothing and sends nothing over the network itself; a harness's own "
     "status command may."
 )
+
+RUNNING_EDGE = "box-shadow: inset 2px 0 0 var(--hw-success);"
+"""A running agent's row, and its open conversation, are marked at their left edge."""
 
 STATE_TAGS = {
     FOUND: ("found", "positive"),
@@ -204,55 +210,89 @@ class AgentsEditor(BaseEditor):
         return context.app_data[LlmState]
 
     def _draw_row(self, state: ChatState, profile: AgentProfile, principals: Principals) -> None:
-        chat = state.chat(profile.name)
-        self._statuses[profile.name] = _status_key(state, profile.name)
+        """The agent's name, its tier, start or stop and its menu; then its model and its tools.
+
+        A running agent's row is marked at its left edge, as its open conversation is.
+        The rest (command, principal, where it starts) is the name's tooltip.
+        """
+        name = profile.name
+        chat = state.chat(name)
+        self._statuses[name] = _status_key(state, name)
         problem = principal_problem(profile, principals)
         tier = agent_tier(profile, principals)
-        with (
-            ui.column()
-            .classes("w-full gap-0 px-2 py-1 rounded hw-list-item-hover")
-            .mark(f"agent-row-{profile.name}")
-        ):
+        running = chat is not None and chat.alive
+        row = ui.column().classes("w-full gap-0 px-2 py-1 rounded hw-list-item-hover")
+        if running:
+            row.style(RUNNING_EDGE)
+        with row.mark(f"agent-row-{name}"):
             with ui.row().classes("w-full items-center no-wrap gap-1"):
-                hui.subject(profile.label).classes("truncate flex-1 min-w-0")
+                with (
+                    hui.subject(profile.label).classes("truncate flex-1 min-w-0").mark(f"agent-name-{name}")
+                ):
+                    ui.tooltip(about_text(profile)).classes("whitespace-pre-line")
                 if tier is not None:
-                    hui.tag(tier.value).mark(f"agent-tier-{profile.name}")
-                if chat is not None and chat.alive:
-                    hui.tag("running", color="positive")
+                    with hui.tag(tier.value).mark(f"agent-tier-{name}"):
+                        ui.tooltip(tier_text(profile, tier, principals))
+                if running:
                     hui.icon_action(
-                        "stop", tooltip="Stop the agent", on_click=lambda n=profile.name: self._stop(n)
-                    ).mark(f"agent-stop-{profile.name}")
+                        "stop", tooltip="Stop the agent", on_click=lambda n=name: self._stop(n)
+                    ).mark(f"agent-stop-{name}")
                 else:
                     start = hui.icon_action(
                         "play_arrow",
                         tooltip=problem or "Start the agent and open its chat",
-                        on_click=lambda n=profile.name: self._start(n),
-                    ).mark(f"agent-start-{profile.name}")
+                        on_click=lambda n=name: self._start(n),
+                    ).mark(f"agent-start-{name}")
                     if problem is not None:
                         start.disable()
-                if chat is not None:
-                    hui.icon_action(
-                        "forum", tooltip="Open its chat", on_click=lambda n=profile.name: self._show(n)
-                    ).mark(f"agent-chat-{profile.name}")
-                hui.icon_action(
-                    hui.icon.edit, tooltip="Edit", on_click=lambda p=profile: self._open_edit(p)
-                ).mark(f"agent-edit-{profile.name}")
-            hui.hint(f"{' '.join(profile.command)} · as {profile.principal}").classes("truncate w-full")
-            details = [f"in {profile.volume}", own_tools_text(profile)]
-            if profile.model:
-                details.append(f"model {profile.model}")
-            if profile.local_only:
-                details.append("local only")
-            hui.hint(" · ".join(details)).classes("truncate w-full")
-            hui.hint(model_text(profile.model_runs, profile.model_by)).classes("truncate w-full").mark(
-                f"agent-model-{profile.name}"
+                self._row_menu(profile, chat)
+            hui.hint(f"model {profile.model or 'default'}").classes("truncate w-full").mark(
+                f"agent-model-{name}"
             )
+            with hui.hint(tools_text(profile)).classes("truncate w-full").mark(f"agent-tools-{name}"):
+                ui.tooltip(own_tools_text(profile))
             if problem is not None:
                 _warning(problem).mark(f"agent-problem-{profile.name}")
                 self._guide_link(
                     "How to create its principal", "add-the-agent", "create-its-principal"
                 ).mark(f"agent-problem-guide-{profile.name}")
             self._conversations.draw_line(state, profile)
+
+    def _row_menu(self, profile: AgentProfile, chat: Chat | None) -> None:
+        """The row's menu: its chat, edit, and a volume for its own folder."""
+        name = profile.name
+        with (
+            ui.button(icon="menu")
+            .props("flat round dense size=sm")
+            .classes("shrink-0")
+            .tooltip("More")
+            .mark(f"agent-menu-{name}")
+        ):
+            with hui.menu():
+                if chat is not None:
+                    hui.menu_row("Open its chat", icon="forum", on_click=lambda n=name: self._show(n)).mark(
+                        f"agent-chat-{name}"
+                    )
+                hui.menu_row("Edit", icon=hui.icon.edit, on_click=lambda p=profile: self._open_edit(p)).mark(
+                    f"agent-edit-{name}"
+                )
+                if not profile.uses_own_folder:
+                    return
+                volume = folder_volume(profile)
+                if volume is None:
+                    hui.menu_row(
+                        "Make its folder a volume",
+                        icon="create_new_folder",
+                        tooltip=f"A volume of yours at {own_folder(name)}, to see or move in the Volumes editor",
+                        on_click=lambda p=profile: self._make_volume(p),
+                    ).mark(f"agent-make-volume-{name}")
+                else:
+                    hui.menu_row(
+                        f"Its folder is the volume {volume.label}",
+                        icon="folder",
+                        enabled=False,
+                        tooltip=volume.key,
+                    ).mark(f"agent-volume-{name}")
 
     # ------------------------------------------------------------------
     # The dialog
@@ -587,7 +627,8 @@ class AgentsEditor(BaseEditor):
         with client.layout:  # the handler's own slot went with the dialog
             confirm_modal(
                 title=f"Delete the agent {profile.label}?",
-                message=f"Its chat closes for everyone; its volume and the folder stay.{stored}",
+                message=f"Its chat closes for everyone; its own folder stays, and so does a volume made "
+                f"for it.{stored}",
                 confirm_label=f"Delete agent and {count} conversation{'s' if count != 1 else ''}"
                 if count
                 else "Delete",
@@ -610,6 +651,18 @@ class AgentsEditor(BaseEditor):
     def _stop(self, name: str) -> None:
         if self._context is not None and self._context.can_admin():
             self._state(self._context).stop(name)
+
+    def _make_volume(self, profile: AgentProfile) -> None:
+        """Make the agent's own folder a user volume; it is the user's from then on."""
+        if self._context is None or not self._context.can_admin():
+            return
+        try:
+            key = make_folder_volume(profile)
+        except (ValueError, OSError) as exc:
+            ui.notify(str(exc), type="warning")
+            return
+        ui.notify(f"Its folder is now the volume {key}: the Volumes editor shows it.", type="positive")
+        self.wrapper.redraw()
 
     def _show(self, name: str) -> None:
         """Open the Chat editor on chat ``name`` in this session."""
@@ -658,6 +711,37 @@ def _status_key(state: ChatState, name: str) -> str:
     return f"{chat.status}:{chat.conversation.id if chat.conversation is not None else ''}"
 
 
+def about_text(profile: AgentProfile) -> str:
+    """Return the row's tooltip on the agent's name: what it runs, as whom, and where."""
+    where = (
+        f"its own folder, {own_folder(profile.name)}"
+        if profile.uses_own_folder
+        else f"the volume {profile.volume_key}"
+    )
+    lines = [
+        f"runs {' '.join(profile.command)}",
+        f"as the principal {profile.principal}",
+        f"starts in {where}",
+        model_text(profile.model_runs, profile.model_by),
+    ]
+    if profile.local_only:
+        lines.append("takes prompts from this machine only")
+    return "\n".join(lines)
+
+
+def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -> str:
+    """Return the tier tag's tooltip: what the tier is and where it comes from."""
+    if principals is None:
+        return (
+            "The tier the agent acts with in the studio. Authentication is off: every agent acts as admin."
+        )
+    own = next((p.tier for p in principals if p.name == profile.principal), None)
+    text = f"The tier the agent acts with in the studio: that of its principal {profile.principal}"
+    if own is not None and own != tier:
+        text += f" ({own.value}), raised to {tier.value} while its own tools are open"
+    return text + "."
+
+
 def rights_text(recipe_id: str, volume: str, locked: bool) -> str:
     """Return what the dialog's choices give the harness's own tools, in words."""
     recipe = RECIPES.get(recipe_id)
@@ -694,7 +778,7 @@ def heading_id(text: str) -> str:
 def _own_tools(profile: AgentProfile | None, recipe_id: str, volume: str, locked: object) -> str:
     """Return the ``own_tools`` the dialog's choices store.
 
-    Outside its own volume the folder decides, stored as ``open``. Locked with a recipe
+    Outside its own folder the folder decides, stored as ``open``. Locked with a recipe
     stores the recipe's level; without one, a declaration already in the file is kept.
     """
     if volume != OWN or not locked:

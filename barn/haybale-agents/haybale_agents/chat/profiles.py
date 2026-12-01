@@ -10,7 +10,7 @@ studio runs). The file can also be written by hand; the editor keeps its comment
     command = ["opencode", "acp"]
     principal = "chat-opencode"   # a roster agent principal
     env = ["OPENCODE_CONFIG"]     # names of variables passed through from the studio
-    volume = "haywire-core:volume:project"  # left out: the agent's own volume
+    volume = "haywire-core:volume:project"  # left out: the agent's own folder
     own_tools = "locked"          # open (default) / locked / sandboxed
     recipe = "opencode"           # Haywire's lock for this harness (chat.recipes)
     local_only = true             # only sessions on the studio's machine may write (default)
@@ -18,11 +18,13 @@ studio runs). The file can also be written by hand; the editor keeps its comment
     model_by = "OpenCode Zen"     # who runs it, in words
     model = "opencode/big-pickle" # the model the chat chose last, as the agent names it
 
-Without ``volume`` the agent starts in its own volume, ``haybale-agents:volume:<name>``.
-There, ``own_tools = "locked"`` (or ``"sandboxed"``) with a ``recipe`` turns the
-harness's own tools off (``chat.recipes``); without a recipe it is the admin's
-declaration. In any other volume the folder decides what the harness may do, and the
-agent counts as having its own tools open.
+Without ``volume`` the agent starts in its own folder, ``~/.haywire/db/haybale_agents/
+volumes/<name>`` (:func:`own_folder`): a plain folder of the library's, made when the
+agent starts, and no volume unless an admin makes one for it (``chat.volumes``). There,
+``own_tools = "locked"`` (or ``"sandboxed"``) with a ``recipe`` turns the harness's own
+tools off (``chat.recipes``); without a recipe it is the admin's declaration. In a
+volume the folder decides what the harness may do, and the agent counts as having its
+own tools open.
 ``model_runs`` and ``model_by`` are the admin's declaration of where the agent's model
 runs (*Find agents* fills them in); left out, the profile does not say. ``model`` is the
 model an admin last chose in the chat, by the agent's own value for it; the chat asks
@@ -98,7 +100,7 @@ class AgentProfile:
     """One agent the studio can start."""
 
     name: str
-    """The profile's key in the file; also names its own volume."""
+    """The profile's key in the file; also names its own folder."""
     label: str
     command: tuple[str, ...]
     """The harness command line; the first item is looked up on ``PATH``."""
@@ -107,7 +109,7 @@ class AgentProfile:
     env: tuple[str, ...] = ()
     """Names of environment variables passed from the studio's environment to the agent."""
     volume_key: str | None = None
-    """The volume the agent starts in; ``None`` for its own."""
+    """The volume the agent starts in; ``None`` for its own folder."""
     own_tools: str = OPEN
     """``open``, ``locked`` or ``sandboxed``: the admin's declaration about the harness's tools."""
     local_only: bool = True
@@ -122,27 +124,30 @@ class AgentProfile:
     """The model the chat asks the agent for, by the agent's value for it; ``None``: its default."""
 
     @property
-    def volume(self) -> str:
-        """Return the key of the volume the agent starts in."""
-        return self.volume_key or volume_key(self.name)
-
-    @property
-    def uses_own_volume(self) -> bool:
-        """Return whether the agent starts in its own volume."""
-        return self.volume == volume_key(self.name)
+    def uses_own_folder(self) -> bool:
+        """Return whether the agent starts in its own folder, not in a volume."""
+        return self.volume_key is None
 
     @property
     def tools_open(self) -> bool:
         """Return whether the harness counts as keeping its own tools (then at least ``edit``).
 
-        Outside its own volume the starting folder decides what the harness may do, which
+        Outside its own folder the starting folder decides what the harness may do, which
         Haywire cannot see, so it counts as open whatever ``own_tools`` says.
         """
-        return self.own_tools == OPEN or not self.uses_own_volume
+        return self.own_tools == OPEN or not self.uses_own_folder
+
+
+def own_folder(name: str) -> Path:
+    """Return the folder agent ``name`` starts in when its profile names no volume."""
+    return library_storage_dir(__name__) / "volumes" / name
 
 
 def volume_key(name: str) -> str:
-    """Return the key of profile ``name``'s own volume."""
+    """Return the key earlier versions gave profile ``name``'s own folder as a volume.
+
+    A profile that names it starts in its own folder.
+    """
     return f"{LIBRARY_ID}:volume:{name}"
 
 
@@ -343,7 +348,7 @@ def _table(profile: AgentProfile) -> dict[str, Any]:
     }
     if profile.env:
         table["env"] = list(profile.env)
-    if profile.volume_key and not profile.uses_own_volume:
+    if profile.volume_key is not None:
         table["volume"] = profile.volume_key
     if profile.own_tools != OPEN:
         table["own_tools"] = profile.own_tools

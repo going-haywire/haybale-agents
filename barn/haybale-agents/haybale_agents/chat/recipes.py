@@ -3,7 +3,7 @@
 A recipe turns off a harness's own shell, file and web tools, so that the agent reaches
 only the studio, through the Farmhand bridge. It applies when the profile names it
 (``recipe = "opencode"``), declares its own tools locked or sandboxed, and starts in its
-own volume. Anywhere else the starting folder decides: the agent's own tools are what
+own folder. In a volume the starting folder decides: the agent's own tools are what
 that folder sets up for its harness (``opencode.json``, ``.claude/settings.json`` …),
 merged with the user's global settings. Haywire adds nothing there, and the agent counts
 as at least ``edit`` (``AgentProfile.tools_open``).
@@ -265,8 +265,8 @@ RECIPES: dict[str, Recipe] = {
 
 
 def recipe_for(profile: AgentProfile) -> Recipe | None:
-    """Return the recipe that applies to ``profile``: named, its tools not open, in its own volume."""
-    if profile.recipe is None or profile.own_tools == OPEN or not profile.uses_own_volume:
+    """Return the recipe that applies to ``profile``: named, its tools not open, in its own folder."""
+    if profile.recipe is None or profile.own_tools == OPEN or not profile.uses_own_folder:
         return None
     return RECIPES.get(profile.recipe)
 
@@ -281,7 +281,7 @@ def folder_settings_in(recipe_id: str | None, location: Path) -> list[str]:
 
 def own_tools_text(profile: AgentProfile) -> str:
     """Return, in words, what the agent's own tools are."""
-    if not profile.uses_own_volume:
+    if not profile.uses_own_folder:
         return "own tools as its starting folder sets them up"
     if profile.own_tools == OPEN:
         return "own tools open"
@@ -291,11 +291,23 @@ def own_tools_text(profile: AgentProfile) -> str:
     return f"own tools {profile.own_tools}: your declaration, not enforced"
 
 
+def tools_text(profile: AgentProfile) -> str:
+    """Return the Agents editor row's short words for the agent's own tools."""
+    if not profile.uses_own_folder:
+        return "tools from folder"
+    if profile.own_tools == OPEN:
+        return "tools open"
+    recipe = recipe_for(profile)
+    if recipe is None:
+        return f"tools {profile.own_tools}, not enforced"
+    return f"tools {recipe.level}"
+
+
 def start_notice(profile: AgentProfile, name: str | None, version: str | None) -> tuple[str, str]:
     """Return the chat's notice on what the started agent's own tools are, and its tone."""
-    if not profile.uses_own_volume:
+    if not profile.uses_own_folder:
         return (
-            f"It starts in {profile.volume}: its own tools are what that folder sets up for its "
+            f"It starts in {profile.volume_key}: its own tools are what that folder sets up for its "
             "harness, merged with your global settings. Haywire adds no lock.",
             "info",
         )

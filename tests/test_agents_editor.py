@@ -20,14 +20,18 @@ from haybale_agents.chat.profiles import (
     PROJECT_VOLUME,
     PROVIDER_MODEL,
     load_profiles,
+    own_folder,
 )
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
-from haybale_agents.editors.agents_editor import AgentsEditor
+from haybale_agents.chat.volumes import folder_volume, make_folder_volume
+from haybale_agents.editors.agents_editor import AgentsEditor, tier_text
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
-from haywire.api.workbench import AccessTier, Reveal, SlotName
+from haywire.api import list_volumes
+from haywire.api.workbench import AccessTier, AgentPrincipal, Reveal, SlotName
+from haywire.core.volumes.store import get_volume_store
 from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
@@ -135,14 +139,15 @@ async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: F
     assert goose.command == ("goose", "acp", "--with-builtin", "developer, memory")
     assert goose.principal == "chat-edit"
     assert goose.env == ("GOOSE_PROVIDER", "OLLAMA_HOST")
-    assert goose.volume == PROJECT_VOLUME
+    assert goose.volume_key == PROJECT_VOLUME
     assert goose.own_tools == OPEN and goose.recipe is None
     assert goose.local_only is True
-    await user.should_see("own tools as its starting folder sets them up")
+    await user.should_see("tools from folder", marker="agent-tools-goose")
+    await user.should_see("model default", marker="agent-model-goose")
 
 
 @pytest.mark.anyio
-async def test_the_dialog_locks_an_agent_in_its_own_volume_with_a_recipe(
+async def test_the_dialog_locks_an_agent_in_its_own_folder_with_a_recipe(
     user: User, state: ChatState, roster: FakeRoster
 ) -> None:
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
@@ -158,8 +163,8 @@ async def test_the_dialog_locks_an_agent_in_its_own_volume_with_a_recipe(
     user.find(marker="agent-dialog-save").click()
     await user.should_see(marker="agent-row-oc")
     oc = next(p for p in load_profiles(state.profiles_path) if p.name == "oc")
-    assert oc.recipe == "opencode" and oc.own_tools == LOCKED and oc.uses_own_volume
-    await user.should_see("own tools locked by Haywire's OpenCode recipe")
+    assert oc.recipe == "opencode" and oc.own_tools == LOCKED and oc.uses_own_folder
+    await user.should_see("tools locked", marker="agent-tools-oc")
     await user.should_see(marker="agent-tier-oc", content="view")
 
 
@@ -384,3 +389,80 @@ async def test_start_shows_the_picker_when_the_agent_has_stored_conversations(
         await user.should_see(marker="chat-picker")
     finally:
         await stop_all(state)
+
+
+# -- the row: two lines, a menu, the running edge, and the agent's folder as a volume ---------
+
+
+def _element(user: User, marker: str) -> ui.element:
+    return next(iter(user.find(marker=marker).elements))
+
+
+@pytest.mark.anyio
+async def test_a_row_shows_its_model_and_tools_and_explains_the_rest_in_tooltips(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    await user.should_see("model default", marker="agent-model-viewer")
+    await user.should_see("tools locked, not enforced", marker="agent-tools-viewer")  # no recipe
+    await user.should_see("tools open", marker="agent-tools-admin")
+    await user.should_not_see("as chat-view")  # the command and principal are the name's tooltip
+    await user.should_see(content="as the principal chat-view")
+    await user.should_see(
+        content="The tier the agent acts with in the studio: that of its principal chat-view."
+    )
+
+
+def test_the_tier_tooltip_says_where_the_tier_comes_from() -> None:
+    profile = scripted_profile(principal="p")
+    assert "Authentication is off" in tier_text(profile, AccessTier.ADMIN, None)
+    roster = [AgentPrincipal(name="p", tier=AccessTier.VIEW)]
+    assert tier_text(profile, AccessTier.EDIT, roster) == (
+        "The tier the agent acts with in the studio: that of its principal p (view), "
+        "raised to edit while its own tools are open."
+    )
+
+
+@pytest.mark.anyio
+async def test_a_running_agents_row_is_marked_at_its_left_edge(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    try:
+        assert "box-shadow" not in _element(user, "agent-row-viewer")._style
+        user.find(marker="agent-start-viewer").click()
+        chat = state.chat("viewer")
+        assert chat is not None
+        await until(lambda: chat.status == READY)
+        await user.should_see(marker="agent-stop-viewer")
+        assert "var(--hw-success)" in _element(user, "agent-row-viewer")._style["box-shadow"]
+        assert not [e for e in user.find(content="running").elements if getattr(e, "text", "") == "running"]
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_the_menu_makes_the_agents_folder_a_user_volume_it_never_removes(
+    user: User, state: ChatState, chat_home: Path
+) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-menu-viewer").click()
+    user.find(marker="agent-make-volume-viewer").click()
+    folder = own_folder("viewer")
+    volume = next(v for v in list_volumes() if v.key == "user:volume:agent-viewer")
+    assert volume.location == folder and folder.is_dir()
+    await user.should_see(marker="agent-volume-viewer")  # the menu now names it
+    get_volume_store().remove("user:volume:agent-viewer")  # the user deletes it in the Volumes editor
+    state.delete_profile("viewer")
+    assert folder.is_dir()  # deleting the agent leaves its folder
+    assert not [v for v in list_volumes() if v.key == "user:volume:agent-viewer"]
+
+
+def test_a_folder_volume_is_found_by_its_location_and_never_made_twice(chat_home: Path) -> None:
+    profile = scripted_profile(name="viewer")
+    assert folder_volume(profile) is None
+    assert make_folder_volume(profile) == "user:volume:agent-viewer"
+    found = folder_volume(profile)
+    assert found is not None and found.key == "user:volume:agent-viewer"
+    with pytest.raises(ValueError, match="exists already"):
+        make_folder_volume(profile)
+    get_volume_store().update("user:volume:agent-viewer", location=chat_home / "elsewhere")
+    assert folder_volume(profile) is None  # moved away: no longer the agent's folder

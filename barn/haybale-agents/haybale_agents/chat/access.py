@@ -4,7 +4,7 @@ Read live on every call, from core's roster read (``agent_principals()``), so a
 demoted user or agent principal takes effect at the next redraw:
 
 - An agent counts as its principal's tier; one whose harness keeps its own tools
-  (``own_tools = "open"``, or any start outside its own volume, where the folder
+  (``own_tools = "open"``, or any start outside its own folder, where the folder
   decides) counts as at least ``edit``, since a shell holds the authority of the machine.
 - A user sees an agent when their tier is at least the agent's.
 - Everyone who sees it may write to it, unless the profile is ``local_only`` and the

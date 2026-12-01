@@ -12,20 +12,24 @@ label = "OpenCode"
 command = ["opencode", "acp"]   # the first item is looked up on PATH
 principal = "chat-opencode"     # a roster agent principal
 env = []                        # names of variables to pass from the studio's environment
-# volume = "haywire-core:volume:project"   # left out: its own volume
+# volume = "haywire-core:volume:project"   # left out: its own folder
 own_tools = "locked"            # open / locked / sandboxed
 recipe = "opencode"             # Haywire's lock: opencode, claude, codex or goose
 local_only = true               # only sessions on the studio's machine may write
 model_runs = "provider"         # local (this machine) / provider (a provider's servers)
 model_by = "OpenCode Zen"       # who runs it, in words
+model = "opencode/big-pickle"   # the model chosen in the chat (written by the chat)
 ```
 
-- **`own_tools` and `recipe`.** In its own volume, `own_tools = "locked"` or `"sandboxed"`
+- **`own_tools` and `recipe`.** In its own folder, `own_tools = "locked"` or `"sandboxed"`
   with a `recipe` turns the harness's own tools off; without a recipe it is your
-  declaration. In any other volume the folder decides, and the agent counts as open.
+  declaration. In a volume the folder decides, and the agent counts as open.
+- **`volume`** left out: the agent's own folder, `~/.haywire/db/haybale_agents/volumes/<name>`.
+  A profile that names `haybale-agents:volume:<name>`, as earlier versions did for that
+  folder, also starts there.
 - **`env`** cannot name a variable the profile's recipe sets itself.
-- An older haybale-agents does not know `recipe` and refuses the whole file, rather than
-  start an agent unlocked.
+- An older haybale-agents does not know `recipe` or `model` and refuses the whole file,
+  rather than start an agent unlocked.
 
 The same file holds the LLM endpoints that nodes use, `[endpoints.<name>]`.
 
