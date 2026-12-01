@@ -107,6 +107,7 @@ def test_the_bridge_is_the_only_mcp_server_and_no_fs_or_terminal_is_offered(
             "FARMHAND_PRINCIPAL": "chat-test",
             "SCRIPTED_SECRET": "s3cret",
             "LEAKED": None,
+            "SCRIPTED_LOCK": None,  # the profile names no recipe
         }
 
     asyncio.run(run(), loop_factory=loop_factory)

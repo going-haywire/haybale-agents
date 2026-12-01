@@ -13,7 +13,14 @@ from nicegui.testing.user_simulation import user_simulation
 from chat_support import FakeRoster, process_gone, scripted_profile, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, stop_all
 from harness_support import Bin, fake_bin
-from haybale_agents.chat.profiles import LOCAL_MODEL, LOCKED, PROJECT_VOLUME, PROVIDER_MODEL, load_profiles
+from haybale_agents.chat.profiles import (
+    LOCAL_MODEL,
+    LOCKED,
+    OPEN,
+    PROJECT_VOLUME,
+    PROVIDER_MODEL,
+    load_profiles,
+)
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
 from haybale_agents.editors.agents_editor import AgentsEditor
@@ -119,8 +126,8 @@ async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: F
     user.find(marker="agent-dialog-env").type("GOOSE_PROVIDER, OLLAMA_HOST")
     user.find(marker="agent-dialog-volume").click()
     user.find(f"Project ({PROJECT_VOLUME})").click()
-    user.find(marker="agent-dialog-own-tools").click()
-    user.find("Locked: the harness's own tools are turned off").click()
+    await user.should_see("Haywire adds no lock there", marker="agent-dialog-rights")
+    await user.should_not_see(marker="agent-dialog-lock")  # in another volume the folder decides
     user.find(marker="agent-dialog-save").click()
     await user.should_see(marker="agent-row-goose")
     goose = next(p for p in load_profiles(state.profiles_path) if p.name == "goose")
@@ -129,8 +136,31 @@ async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: F
     assert goose.principal == "chat-edit"
     assert goose.env == ("GOOSE_PROVIDER", "OLLAMA_HOST")
     assert goose.volume == PROJECT_VOLUME
-    assert goose.own_tools == LOCKED
+    assert goose.own_tools == OPEN and goose.recipe is None
     assert goose.local_only is True
+    await user.should_see("own tools as its starting folder sets them up")
+
+
+@pytest.mark.anyio
+async def test_the_dialog_locks_an_agent_in_its_own_volume_with_a_recipe(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    user.find(marker="agent-add").click()
+    user.find(marker="agent-dialog-name").type("oc")
+    user.find(marker="agent-dialog-command").type("opencode acp")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-view (view)").click()
+    await user.should_see("tools stay on", marker="agent-dialog-rights")  # no recipe: open by default
+    user.find(marker="agent-dialog-recipe").click()
+    user.find("OpenCode").click()
+    await user.should_see("Haywire's recipe turns off every built-in tool", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(marker="agent-row-oc")
+    oc = next(p for p in load_profiles(state.profiles_path) if p.name == "oc")
+    assert oc.recipe == "opencode" and oc.own_tools == LOCKED and oc.uses_own_volume
+    await user.should_see("own tools locked by Haywire's OpenCode recipe")
+    await user.should_see(marker="agent-tier-oc", content="view")
 
 
 @pytest.mark.anyio

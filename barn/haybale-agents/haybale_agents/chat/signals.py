@@ -47,3 +47,11 @@ class ShowChat(Signal):
     """Bring chat ``chat_id`` to the front of this session's chat editor."""
 
     chat_id: str = ""
+
+
+@dataclass(frozen=True)
+class ShowGuide(Signal):
+    """Turn this session's Guide editor to ``page`` (a slug), at heading ``anchor`` if given."""
+
+    page: str = ""
+    anchor: str = ""

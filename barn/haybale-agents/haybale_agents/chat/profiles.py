@@ -12,11 +12,16 @@ studio runs). The file can also be written by hand; the editor keeps its comment
     env = ["OPENCODE_CONFIG"]     # names of variables passed through from the studio
     volume = "haywire-core:volume:project"  # left out: the agent's own volume
     own_tools = "locked"          # open (default) / locked / sandboxed
+    recipe = "opencode"           # Haywire's lock for this harness (chat.recipes)
     local_only = true             # only sessions on the studio's machine may write (default)
     model_runs = "provider"       # local (this machine) / provider (a provider's servers)
     model_by = "OpenCode Zen"     # who runs it, in words
 
 Without ``volume`` the agent starts in its own volume, ``haybale-agents:volume:<name>``.
+There, ``own_tools = "locked"`` (or ``"sandboxed"``) with a ``recipe`` turns the
+harness's own tools off (``chat.recipes``); without a recipe it is the admin's
+declaration. In any other volume the folder decides what the harness may do, and the
+agent counts as having its own tools open.
 ``model_runs`` and ``model_by`` are the admin's declaration of where the agent's model
 runs (*Find agents* fills them in); left out, the profile does not say.
 
@@ -72,6 +77,7 @@ _KEYS = {
     "local_only",
     "model_runs",
     "model_by",
+    "recipe",
 }
 
 WRITE_LOCK = threading.Lock()
@@ -105,6 +111,8 @@ class AgentProfile:
     """``local`` or ``provider``: where the admin says the model runs; ``None`` when not said."""
     model_by: str = ""
     """Who runs the model, in words (``Ollama (localhost:11434)``, ``Anthropic``)."""
+    recipe: str | None = None
+    """The harness id of Haywire's recipe that locks its own tools (``chat.recipes``); ``None``: none."""
 
     @property
     def volume(self) -> str:
@@ -118,8 +126,12 @@ class AgentProfile:
 
     @property
     def tools_open(self) -> bool:
-        """Return whether the harness keeps its own tools (it then counts as at least ``edit``)."""
-        return self.own_tools == OPEN
+        """Return whether the harness counts as keeping its own tools (then at least ``edit``).
+
+        Outside its own volume the starting folder decides what the harness may do, which
+        Haywire cannot see, so it counts as open whatever ``own_tools`` says.
+        """
+        return self.own_tools == OPEN or not self.uses_own_volume
 
 
 def volume_key(name: str) -> str:
@@ -334,6 +346,8 @@ def _table(profile: AgentProfile) -> dict[str, Any]:
         table["model_runs"] = profile.model_runs
     if profile.model_by:
         table["model_by"] = profile.model_by
+    if profile.recipe is not None:
+        table["recipe"] = profile.recipe
     return table
 
 
@@ -377,6 +391,18 @@ def _profile(name: str, table: object) -> AgentProfile:
     model_by = table.get("model_by", "")
     if not isinstance(model_by, str) or len(model_by) > MODEL_BY_MAX or "\n" in model_by:
         raise ProfileError(f"{where}: 'model_by' must be one line of at most {MODEL_BY_MAX} characters")
+    recipe = table.get("recipe")
+    if recipe is not None:
+        from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
+
+        if not isinstance(recipe, str) or recipe not in RECIPES:
+            raise ProfileError(f"{where}: 'recipe' must be one of {', '.join(RECIPES)}")
+        reserved = sorted(set(env) & set(RECIPES[recipe].env_names))
+        if reserved:
+            raise ProfileError(
+                f"{where}: the {RECIPES[recipe].label} recipe sets {', '.join(reserved)} itself; "
+                "the profile cannot pass it through"
+            )
     return AgentProfile(
         name=name,
         label=label.strip(),
@@ -388,4 +414,5 @@ def _profile(name: str, table: object) -> AgentProfile:
         local_only=local_only,
         model_runs=model_runs,
         model_by=model_by.strip(),
+        recipe=recipe,
     )

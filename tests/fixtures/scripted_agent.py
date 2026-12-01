@@ -116,7 +116,9 @@ class ScriptedAgent(Agent):
             ),
         )
 
-    def _open(self, session_id: str, cwd: str, mcp_servers: list[Any] | None) -> list[str]:
+    def _open(
+        self, session_id: str, cwd: str, mcp_servers: list[Any] | None, meta: object = None
+    ) -> list[str]:
         stored = _read_store().get(session_id)
         if stored is None:
             raise RequestError.invalid_params({"sessionId": f"no session {session_id}"})
@@ -127,6 +129,7 @@ class ScriptedAgent(Agent):
                 for server in mcp_servers or []
             ],
             "prompts": list(stored["prompts"]),
+            "meta": meta,
         }
         self.cancelled[session_id] = asyncio.Event()
         return list(stored["prompts"])
@@ -134,13 +137,13 @@ class ScriptedAgent(Agent):
     async def resume_session(
         self, session_id: str, cwd: str, mcp_servers: list[Any] | None = None, **kwargs: Any
     ) -> ResumeSessionResponse:
-        self._open(session_id, cwd, mcp_servers)
+        self._open(session_id, cwd, mcp_servers, kwargs.get("scripted"))
         return ResumeSessionResponse()
 
     async def load_session(
         self, cwd: str, session_id: str, mcp_servers: list[Any] | None = None, **kwargs: Any
     ) -> LoadSessionResponse:
-        prompts = self._open(session_id, cwd, mcp_servers)
+        prompts = self._open(session_id, cwd, mcp_servers, kwargs.get("scripted"))
         chunks: list[Any] = []
         for text in prompts:
             chunks.append(UserMessageChunk(content=TextContentBlock(type="text", text=text)))
@@ -169,6 +172,7 @@ class ScriptedAgent(Agent):
                 server.model_dump(mode="json", by_alias=True, exclude_none=True)
                 for server in mcp_servers or []
             ],
+            "meta": kwargs.get("scripted"),
         }
         self.cancelled[session_id] = asyncio.Event()
         self.sessions[session_id]["prompts"] = []
@@ -197,7 +201,8 @@ class ScriptedAgent(Agent):
         self._store(session_id)
         if text == "/report":
             env = {
-                name: os.environ.get(name) for name in ("FARMHAND_PRINCIPAL", "SCRIPTED_SECRET", "LEAKED")
+                name: os.environ.get(name)
+                for name in ("FARMHAND_PRINCIPAL", "SCRIPTED_SECRET", "LEAKED", "SCRIPTED_LOCK")
             }
             report = {key: value for key, value in self.sessions[session_id].items() if key != "prompts"}
             report.update({"capabilities": self.capabilities, "env": env})

@@ -129,7 +129,8 @@ def test_a_profile_can_start_in_another_volume(tmp_path: Path) -> None:
     )
     (profile,) = load_profiles(path)
     assert profile.volume == PROJECT_VOLUME and not profile.uses_own_volume
-    assert profile.own_tools == LOCKED and not profile.tools_open
+    # There the folder decides what the harness may do, so it counts as open whatever it declares.
+    assert profile.own_tools == LOCKED and profile.tools_open
     assert profile.local_only is False
 
 

@@ -31,7 +31,7 @@ linked_libraries = ["haybale_core"]
 
 # ── absolute URLs, used verbatim ─────────────────────────────────────────────
 # homepage_url = "https://example.com"
-# documentation_url = "https://example.com/docs/"
+documentation_url = "https://github.com/going-haywire/haybale-agents/tree/master/barn/haybale-agents/haybale_agents/guide"
 # issues_url = "https://example.com/issues"
 
 # Repeatable; url is optional. Written by the studio's library overview edit modal.

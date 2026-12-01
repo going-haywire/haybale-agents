@@ -3,8 +3,10 @@
 The studio is the ACP *client*. It starts the profile's harness in the profile's
 volume, hands it the Farmhand bridge as its only MCP server, and advertises no file
 or terminal capability, so whatever the agent does in the studio goes through the
-bridge, capped by the profile's agent principal. Permission requests become cards
-in the transcript and wait for a person; nothing answers them automatically.
+bridge, capped by the profile's agent principal. A profile locked by a recipe
+(``chat.recipes``) also gets the recipe's variables and session options, which turn
+the harness's own tools off. Permission requests become cards in the transcript and
+wait for a person; nothing answers them automatically.
 
 A chat holds one conversation (``chat.history``) at a time. Started on a stored one,
 it picks up the agent's session: ``session/resume`` when the agent offers it, else
@@ -50,6 +52,7 @@ from acp.schema import (
 from haybale_agents.chat.access import principal_problem, read_principals
 from haybale_agents.chat.history import Conversation, now
 from haybale_agents.chat.profiles import AgentProfile, volume_key
+from haybale_agents.chat.recipes import BRIDGE_SERVER_NAME, recipe_for, start_notice
 from haybale_agents.chat.transcript import (
     AGENT,
     ANSWERED,
@@ -75,7 +78,6 @@ READY = "ready"
 RUNNING = "running"
 FAILED = "failed"
 
-BRIDGE_SERVER_NAME = "farmhand"
 PRINCIPAL_VARIABLE = "FARMHAND_PRINCIPAL"
 AUTH_REQUIRED = -32000
 """ACP's error code for an agent that wants its user to sign in first."""
@@ -510,7 +512,8 @@ class Chat:
         if session_id is None:
             try:
                 session = await asyncio.wait_for(
-                    conn.new_session(cwd=str(cwd), mcp_servers=[bridge]), self._start_timeout
+                    conn.new_session(cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()),
+                    self._start_timeout,
                 )
             except RequestError as exc:
                 if exc.code == AUTH_REQUIRED:
@@ -536,6 +539,10 @@ class Chat:
             )
         elif self.picked_up:
             self._notice("The agent picked up the conversation where it left off.")
+        notice, tone = start_notice(
+            self.profile, info.name if info is not None else None, info.version if info is not None else None
+        )
+        self._notice(notice, tone)
         self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
         self._checkpoint()
 
@@ -559,14 +566,18 @@ class Chat:
         try:
             if sessions is not None and sessions.resume is not None:
                 await asyncio.wait_for(
-                    conn.resume_session(session_id=session_id, cwd=str(cwd), mcp_servers=[bridge]),
+                    conn.resume_session(
+                        session_id=session_id, cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()
+                    ),
                     self._start_timeout,
                 )
                 return session_id, None
             if caps is not None and caps.load_session:
                 self._drop_replay = True
                 await asyncio.wait_for(
-                    conn.load_session(session_id=session_id, cwd=str(cwd), mcp_servers=[bridge]),
+                    conn.load_session(
+                        session_id=session_id, cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()
+                    ),
                     self._start_timeout,
                 )
                 return session_id, None
@@ -666,8 +677,23 @@ class Chat:
                 missing.append(name)
             else:
                 env[name] = value
+        recipe = recipe_for(self.profile)
+        if recipe is not None:
+            try:
+                env.update(recipe.environment(self.profile))
+            except OSError as exc:
+                raise _StartError(f"Haywire's {recipe.label} recipe could not be prepared: {exc}") from exc
         env[PRINCIPAL_VARIABLE] = self.profile.principal
         return env, missing
+
+    def _session_meta(self) -> dict[str, Any]:
+        """Return the ``_meta`` of every request that opens a session: the recipe's, if any.
+
+        Repeated on ``session/resume`` and ``session/load``: an agent may read it only
+        from the request that opens the session it serves.
+        """
+        recipe = recipe_for(self.profile)
+        return dict(recipe.meta) if recipe is not None else {}
 
     async def _fail(self, message: str) -> None:
         if self.status == STOPPED:

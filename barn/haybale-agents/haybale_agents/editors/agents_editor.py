@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shlex
 from typing import TYPE_CHECKING
 
@@ -33,18 +34,20 @@ from haybale_agents.chat.profiles import (
     LOCKED,
     OPEN,
     PROVIDER_MODEL,
-    SANDBOXED,
     AgentProfile,
     ProfileError,
 )
+from haybale_agents.chat.recipes import RECIPES, folder_settings_in, own_tools_text
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
+from haybale_agents.editors.guide_editor import open_guide
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haybale_agents.states.llm_state import LlmState
+from haywire.api import VolumeError, volume_location
 from haywire.api.workbench import (
     AccessTier,
     BaseEditor,
@@ -65,11 +68,11 @@ logger = logging.getLogger(__name__)
 
 ICON = "smart_toy"
 
-OWN_TOOLS_LABELS = {
-    OPEN: "Open: the harness keeps its shell, file and web tools (counts as at least edit)",
-    LOCKED: "Locked: the harness's own tools are turned off",
-    SANDBOXED: "Sandboxed: the harness runs its tools in its own sandbox",
-}
+NO_RECIPE = ""
+RECIPE_LABELS = {NO_RECIPE: "None", **{key: recipe.label for key, recipe in RECIPES.items()}}
+
+INSTALL_PAGE = "install-and-sign-in"
+"""The guide's page on installing a harness; a harness's own section is its label's heading id."""
 
 NO_PRINCIPAL_HINT = "No agent principal yet: create one in Accounts (account menu), kind agent."
 
@@ -160,6 +163,9 @@ class AgentsEditor(BaseEditor):
                         )
                     return
                 with hui.slot_header("Agents", icon=ICON):
+                    hui.icon_action(
+                        "menu_book", tooltip="The guide: setting agents up", on_click=lambda: self._guide()
+                    ).mark("agent-guide")
                     hui.icon_action("travel_explore", tooltip="Find agents", on_click=self._open_find).mark(
                         "agent-find"
                     )
@@ -180,10 +186,15 @@ class AgentsEditor(BaseEditor):
                                 "No agent profile",
                                 icon=ICON,
                                 hint=(
-                                    "Find the agents on this machine with the search button, or add one "
+                                    "Start with the guide: it walks you through setting an agent up. Then "
+                                    "find the agents on this machine with the search button, or add one "
                                     f"with the + button; it is stored in {state.profiles_path}."
                                 ),
                             ).mark("agents-none")
+                            with ui.row().classes("w-full justify-center"):
+                                ui.button(
+                                    "Open the guide", icon="menu_book", on_click=lambda: self._guide()
+                                ).props("flat dense no-caps").mark("agents-none-guide")
                         for profile in profiles:
                             self._draw_row(state, profile, principals)
                         self._conversations.draw_leftovers(state, profiles)
@@ -227,7 +238,7 @@ class AgentsEditor(BaseEditor):
                     hui.icon.edit, tooltip="Edit", on_click=lambda p=profile: self._open_edit(p)
                 ).mark(f"agent-edit-{profile.name}")
             hui.hint(f"{' '.join(profile.command)} · as {profile.principal}").classes("truncate w-full")
-            details = [f"in {profile.volume}", f"own tools {profile.own_tools}"]
+            details = [f"in {profile.volume}", own_tools_text(profile)]
             if profile.local_only:
                 details.append("local only")
             hui.hint(" · ".join(details)).classes("truncate w-full")
@@ -236,6 +247,9 @@ class AgentsEditor(BaseEditor):
             )
             if problem is not None:
                 _warning(problem).mark(f"agent-problem-{profile.name}")
+                self._guide_link(
+                    "How to create its principal", "add-the-agent", "create-its-principal"
+                ).mark(f"agent-problem-guide-{profile.name}")
             self._conversations.draw_line(state, profile)
 
     # ------------------------------------------------------------------
@@ -296,12 +310,36 @@ class AgentsEditor(BaseEditor):
                 options=volume_choices(current_volume), value=current_volume or OWN, label="Starts in"
             ).classes("w-full")
             volume.mark("agent-dialog-volume")
-            own_tools = hui.select_field(
-                options=OWN_TOOLS_LABELS,
-                value=profile.own_tools if profile else OPEN,
-                label="The harness's own tools",
+            recipe_options = dict(RECIPE_LABELS)
+            current_recipe = profile.recipe if profile and profile.recipe else NO_RECIPE
+            if current_recipe not in recipe_options:
+                recipe_options[current_recipe] = current_recipe
+            recipe = hui.select_field(
+                options=recipe_options, value=current_recipe, label="Haywire's recipe for this harness"
             ).classes("w-full")
-            own_tools.mark("agent-dialog-own-tools")
+            recipe.mark("agent-dialog-recipe")
+            lock = ui.switch(
+                "Lock its own tools (shell, files, web)",
+                value=profile.own_tools != OPEN if profile else bool(current_recipe),
+            ).mark("agent-dialog-lock")
+            rights = hui.hint("").classes("w-full whitespace-pre-line").mark("agent-dialog-rights")
+
+            def show_rights() -> None:
+                own = (volume.value or OWN) == OWN
+                lock.set_visibility(own)
+                rights.set_text(
+                    rights_text(str(recipe.value or NO_RECIPE), volume.value or OWN, bool(lock.value))
+                )
+
+            def pick_recipe() -> None:
+                if recipe.value:
+                    lock.value = True  # a recipe is there to lock; its switch change shows the rights
+                show_rights()
+
+            volume.on_value_change(lambda _e=None: show_rights())
+            recipe.on_value_change(lambda _e=None: pick_recipe())
+            lock.on_value_change(lambda _e=None: show_rights())
+            show_rights()
             local_only = ui.switch(
                 "Write from this machine only", value=profile.local_only if profile else True
             ).mark("agent-dialog-local-only")
@@ -341,10 +379,13 @@ class AgentsEditor(BaseEditor):
                         v for v in (s.strip() for s in (env.value or "").replace(" ", ",").split(",")) if v
                     ),
                     volume_key=volume.value or None,
-                    own_tools=own_tools.value,
+                    own_tools=_own_tools(
+                        profile, str(recipe.value or NO_RECIPE), volume.value or OWN, lock.value
+                    ),
                     local_only=bool(local_only.value),
                     model_runs=model_runs.value or None,
                     model_by=(model_by.value or "").strip(),
+                    recipe=str(recipe.value) or None,
                 )
                 self._save(dialog, error, written, new=new)
 
@@ -448,6 +489,9 @@ class AgentsEditor(BaseEditor):
                 ).classes(remove="w-full").classes("shrink-0 w-auto").mark(f"find-use-{harness.id}")
         if finding.state == MISSING:
             hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
+            self._guide_link(
+                f"How to install {harness.label}", INSTALL_PAGE, heading_id(harness.label)
+            ).mark(f"find-guide-{harness.id}")
             return
         details = [finding.version or harness.executable]
         if finding.state == FOUND:
@@ -461,6 +505,9 @@ class AgentsEditor(BaseEditor):
             )
         if not finding.ready and finding.why_not_ready:
             _warning(finding.why_not_ready).mark(f"find-problem-{harness.id}")
+            self._guide_link(
+                f"How to install {harness.label}", INSTALL_PAGE, heading_id(harness.label)
+            ).mark(f"find-guide-{harness.id}")
         if harness.note:
             hui.hint(harness.note).classes("w-full").mark(f"find-note-{harness.id}")
         hui.hint(f"ran: {' · '.join(finding.ran)}" if finding.ran else "ran nothing").classes("w-full")
@@ -481,6 +528,19 @@ class AgentsEditor(BaseEditor):
 
     def _principal(self) -> str | None:
         return self._context.principal if self._context is not None else None
+
+    def _guide(self, page: str = "", anchor: str = "") -> None:
+        """Open the agents guide beside this editor, at ``page`` and heading ``anchor``."""
+        if self._context is not None:
+            open_guide(self._context, page, anchor)
+
+    def _guide_link(self, text: str, page: str, anchor: str = "") -> ui.element:
+        """A small link under a warning to the guide's page that fixes it."""
+        return (
+            ui.button(text, icon="menu_book", on_click=lambda: self._guide(page, anchor))
+            .props("flat dense no-caps size=sm")
+            .classes("self-start")
+        )
 
     def _save(self, dialog: ui.dialog, error: ui.label, profile: AgentProfile, *, new: bool) -> None:
         if self._context is None or not self._context.can_admin():
@@ -594,6 +654,55 @@ def _status_key(state: ChatState, name: str) -> str:
     if chat is None:
         return ""
     return f"{chat.status}:{chat.conversation.id if chat.conversation is not None else ''}"
+
+
+def rights_text(recipe_id: str, volume: str, locked: bool) -> str:
+    """Return what the dialog's choices give the harness's own tools, in words."""
+    recipe = RECIPES.get(recipe_id)
+    if volume != OWN:
+        harness = recipe.label if recipe is not None else "the harness"
+        try:
+            location = volume_location(volume)
+        except (VolumeError, ValueError):
+            location = None
+        found = folder_settings_in(recipe_id, location) if location is not None else []
+        if recipe is None:
+            where = "That folder decides what the harness may do there, merged with your global settings."
+        elif found:
+            where = f"That folder has settings for {harness}: {', '.join(found)}. They decide what it may do there."
+        else:
+            where = f"That folder has no settings for {harness}: it runs with your global settings."
+        return f"{where}\nHaywire adds no lock there; the agent counts as at least edit."
+    if not locked:
+        return "Its shell, file and web tools stay on; the agent counts as at least edit."
+    if recipe is None:
+        return (
+            "Haywire has no recipe for this harness: locked is your declaration, and nothing enforces it. "
+            "Lock it in the harness's own settings first."
+        )
+    passes = f"sets {', '.join(recipe.env_names)}" if recipe.env_names else "adds options to its session"
+    return f"Haywire's recipe turns off {recipe.turns_off}. It {passes}; {recipe.checked_text}."
+
+
+def heading_id(text: str) -> str:
+    """Return the id the guide's Markdown gives a heading (markdown2's ``header-ids``)."""
+    return re.sub(r"[-\s]+", "-", re.sub(r"[^\w\s-]", "", text).strip().lower())
+
+
+def _own_tools(profile: AgentProfile | None, recipe_id: str, volume: str, locked: object) -> str:
+    """Return the ``own_tools`` the dialog's choices store.
+
+    Outside its own volume the folder decides, stored as ``open``. Locked with a recipe
+    stores the recipe's level; without one, a declaration already in the file is kept.
+    """
+    if volume != OWN or not locked:
+        return OPEN
+    recipe = RECIPES.get(recipe_id)
+    if recipe is not None:
+        return recipe.level
+    if profile is not None and profile.own_tools != OPEN:
+        return profile.own_tools
+    return LOCKED
 
 
 def _show(error: ui.label, message: str) -> None:

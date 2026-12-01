@@ -11,8 +11,10 @@
 ## state
 - `haybale-agents:state:ChatState` — Chat — The chats with agents: each agent process, its session and its transcript
 - `haybale-agents:state:ChatView` — Chat view — The chat this session's chat editor shows
+- `haybale-agents:state:GuideView` — Guide view — The page of the agents guide this session's Guide editor shows
 - `haybale-agents:state:LlmState` — LLM endpoints — The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
 
 ## editor
 - `haybale-agents:editor:AgentsEditor` — Agents — The agents this studio can start, and as whom
 - `haybale-agents:editor:ChatEditor` — Chat — Chat with the agents an admin started; they reach the studio through the Farmhand bridge.
+- `haybale-agents:editor:GuideEditor` — Agents guide — How to set this machine up for agents in the studio, step by step.
