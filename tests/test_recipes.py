@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -25,7 +26,9 @@ from haybale_agents.chat.profiles import (
 )
 from haybale_agents.chat.recipes import (
     BRIDGE_SERVER_NAME,
+    GOOSE_OFF,
     RECIPES,
+    SESSION_TITLE,
     Recipe,
     folder_settings_in,
     goose_config,
@@ -116,6 +119,7 @@ def test_codex_turns_its_shell_and_web_search_off_in_a_read_only_sandbox() -> No
     assert config["sandbox_mode"] == "read-only"
     assert env["INITIAL_AGENT_MODE"] == "read-only"
     assert recipe.level == SANDBOXED
+    assert recipe.names_session  # untitled, Codex names it with the user's own settings, shell included
 
 
 def test_goose_gets_a_config_of_its_own_in_haywires_storage(chat_home: Path) -> None:
@@ -135,7 +139,9 @@ def test_goose_gets_a_config_of_its_own_in_haywires_storage(chat_home: Path) -> 
     assert 'GOOSE_PROVIDER: "ollama"' in written
     assert 'GOOSE_MODEL: "qwen3:8b"' in written
     assert "sk-secret" not in written
-    assert "developer:\n    enabled: false" in written
+    for name, kind in GOOSE_OFF.items():
+        assert f"  {name}:\n    enabled: false\n    type: {kind}\n" in written
+    assert {"developer", "extensionmanager", "summon", "analyze"} <= set(GOOSE_OFF)
     assert "enabled: true" not in written
     assert user.read_text(encoding="utf-8").startswith("GOOSE_PROVIDER")  # the user's file is unchanged
 
@@ -291,6 +297,39 @@ def test_the_recipe_reaches_the_agent_through_its_environment_and_session(
             assert report["env"]["SCRIPTED_LOCK"] is None
             assert report["meta"] is None
             assert any("are open" in n.text for n in _notices(chat))
+        chat.stop()
+        await chat.wait_idle()
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
+@pytest.mark.parametrize("takes_title", [True, False], ids=["titled", "refused"])
+def test_a_recipe_that_names_the_session_titles_it_and_the_conversation_keeps_its_name(
+    loop_factory: Any,
+    chat_home: Path,
+    chat_project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    takes_title: bool,
+) -> None:
+    monkeypatch.setitem(RECIPES, "scripted", dataclasses.replace(SCRIPTED, names_session=True))
+    if not takes_title:
+        monkeypatch.setenv("SCRIPTED_AGENT_NO_TITLE", "1")
+
+    async def run() -> None:
+        chat, _ = make_chat(
+            chat_project, recipe="scripted", own_tools=LOCKED, env=("SCRIPTED_AGENT_NO_TITLE",)
+        )
+        chat.start(by="ada")
+        await until(lambda: chat.status in (READY, FAILED))
+        assert chat.status == READY, [n.text for n in _notices(chat)]
+        report = await _report(chat)
+        warned = any("could not be given a title" in n.text for n in _notices(chat))
+        if takes_title:
+            assert report["title"] == SESSION_TITLE and not warned
+        else:
+            assert "title" not in report and warned
+        assert chat.conversation is not None and chat.conversation.agent_title is None
+        assert chat.conversation.name == "/report"
         chat.stop()
         await chat.wait_idle()
 

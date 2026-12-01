@@ -11,7 +11,12 @@ Read this before you rely on an agent.
   anything in the studio you can, whatever its principal. The same holds for anyone who may
   edit a Python node. Only the harness's own lock or sandbox confines it.
 - **A recipe is only as good as the harness.** Haywire checks each recipe against the
-  versions it names; a newer harness may honour it differently.
+  versions it names; a newer harness may honour it differently, or add a side path the
+  recipe does not know of. Codex's conversation titles were one.
+- **A locked agent keeps a little.** Claude Code keeps only the studio's tools. OpenCode
+  keeps Code Mode, JavaScript that calls only the studio's tools. Codex keeps file edits
+  that ask you first and run in a read-only sandbox, viewing image files, and subagents
+  locked the same way. goose keeps loading skills, which reads the skills' own files.
 - **A starting folder is where the agent starts, not a fence.** In a project folder, the
   project's settings for the harness decide what it may do
   ([Where it starts](50-where-it-starts.md)).

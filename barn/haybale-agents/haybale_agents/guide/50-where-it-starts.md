@@ -22,8 +22,8 @@ agent's process.
 |---|---|---|
 | OpenCode | every built-in tool: shell, files, web, subagents | the permission rules in `OPENCODE_CONFIG_CONTENT`: deny everything, allow the studio's tools and Code Mode, whose web access stays denied |
 | Claude Code | every built-in tool: shell, files, web, subagents | the session's options: no built-in tools, and those tools named as disallowed |
-| Codex | its shell and web search; file edits run in a read-only sandbox and ask you first (*sandboxed*) | `CODEX_CONFIG` and the adapter's read-only mode |
-| goose | its developer and computer-control extensions (shell, files) | a goose configuration of its own in Haywire's storage (`GOOSE_PATH_ROOT`), with your provider and model copied in |
+| Codex | its shell and web search; file edits run in a read-only sandbox and ask you first (*sandboxed*) | `CODEX_CONFIG`, the adapter's read-only mode, and a title for each conversation: Codex names an untitled one in a side thread that runs with your own Codex settings, shell included |
+| goose | every extension of its own: shell, files, code analysis, subagents, and the extension manager that could switch them back on | a goose configuration of its own in Haywire's storage (`GOOSE_PATH_ROOT`), with your provider and model copied in |
 
 Harnesses change their settings between releases, so each recipe names the versions it was
 checked with. When the agent reports another version, the chat says the recipe is applied

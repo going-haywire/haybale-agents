@@ -4,7 +4,7 @@
 # https://www.apache.org/licenses/LICENSE-2.0
 # Changed: scripted answers for the tests (tool calls, permissions, a slow turn, an
 # exit, stderr output, a child process, a title, a recall), a report of what the
-# client sent, and sessions stored on disk to resume or load.
+# client sent, sessions stored on disk to resume or load, and session/set_title.
 """A scripted ACP agent for the tests: no network, no model.
 
 It echoes a prompt back in two chunks, unless the prompt is one of these:
@@ -23,6 +23,9 @@ It echoes a prompt back in two chunks, unless the prompt is one of these:
 
 With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 *authentication required*.
+
+``session/set_title`` (unstable ACP) keeps the title for ``/report`` and echoes it as
+``session_info_update``, as codex-acp does; with ``SCRIPTED_AGENT_NO_TITLE=1`` it refuses.
 
 ``SCRIPTED_AGENT_STORE`` names a JSON file the sessions are kept in, so another
 process of the agent finds them. ``SCRIPTED_AGENT_SESSIONS`` says what it offers to
@@ -60,6 +63,7 @@ from acp.schema import (
     SessionCapabilities,
     SessionInfoUpdate,
     SessionResumeCapabilities,
+    SetSessionTitleResponse,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
@@ -179,6 +183,13 @@ class ScriptedAgent(Agent):
         self._store(session_id)
         return NewSessionResponse(session_id=session_id)
 
+    async def set_session_title(self, session_id: str, title: str, **kwargs: Any) -> SetSessionTitleResponse:
+        if os.environ.get("SCRIPTED_AGENT_NO_TITLE") == "1":
+            raise RequestError.method_not_found("session/set_title")
+        self.sessions[session_id]["title"] = title
+        await self._conn.session_update(session_id=session_id, update=SessionInfoUpdate(title=title))
+        return SetSessionTitleResponse(title=title)
+
     def _store(self, session_id: str) -> None:
         sessions = _read_store()
         sessions[session_id] = {"prompts": self.sessions[session_id]["prompts"]}
@@ -275,7 +286,7 @@ class ScriptedAgent(Agent):
 
 
 async def main() -> None:
-    await run_agent(ScriptedAgent())
+    await run_agent(ScriptedAgent(), use_unstable_protocol=True)
 
 
 if __name__ == "__main__":

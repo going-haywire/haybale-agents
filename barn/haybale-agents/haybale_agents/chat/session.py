@@ -52,7 +52,7 @@ from acp.schema import (
 from haybale_agents.chat.access import principal_problem, read_principals
 from haybale_agents.chat.history import Conversation, now
 from haybale_agents.chat.profiles import AgentProfile, volume_key
-from haybale_agents.chat.recipes import BRIDGE_SERVER_NAME, recipe_for, start_notice
+from haybale_agents.chat.recipes import BRIDGE_SERVER_NAME, SESSION_TITLE, recipe_for, start_notice
 from haybale_agents.chat.transcript import (
     AGENT,
     ANSWERED,
@@ -486,7 +486,14 @@ class Chat:
         self.cwd = cwd
         _LIVE_GROUPS.add(proc.pid)
         self._spawn(self._watch_exit(proc))
-        conn = connect_to_agent(cast(Client, _ChatClient(self)), proc.stdin, proc.stdout)
+        recipe = recipe_for(self.profile)
+        names_session = recipe is not None and recipe.names_session
+        conn = connect_to_agent(
+            cast(Client, _ChatClient(self)),
+            proc.stdin,
+            proc.stdout,
+            use_unstable_protocol=names_session,  # session/set_title is not stable ACP yet
+        )
         self._conn = conn
         init = await asyncio.wait_for(
             conn.initialize(
@@ -524,6 +531,7 @@ class Chat:
                     ) from exc
                 raise _StartError(f"The agent refused to open a session: {exc}") from exc
             session_id = session.session_id
+        untitled = names_session and not await self._name_session(conn, session_id)
         self.session_id = session_id
         self.picked_up = why_not is None and self._has_history()
         conversation = self.conversation
@@ -543,8 +551,29 @@ class Chat:
             self.profile, info.name if info is not None else None, info.version if info is not None else None
         )
         self._notice(notice, tone)
+        if untitled:
+            self._notice(
+                f"{self.profile.label} could not be given a title, so it may name the conversation "
+                "itself, with your own settings for it rather than the recipe's.",
+                "warning",
+            )
         self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
         self._checkpoint()
+
+    async def _name_session(self, conn: Any, session_id: str) -> bool:
+        """Give the session its title; return whether the agent took it.
+
+        Codex names an untitled session in a side thread that runs with the user's own
+        Codex settings, not the recipe's: with a title it starts none.
+        """
+        try:
+            await asyncio.wait_for(
+                conn.set_session_title(session_id=session_id, title=SESSION_TITLE), self._start_timeout
+            )
+        except (RequestError, TimeoutError) as exc:
+            logger.info("chat %s: the agent took no title: %s", self.id, exc)
+            return False
+        return True
 
     async def _pick_up(
         self, conn: Any, init: Any, identity: str | None, cwd: Path, bridge: McpServerStdio
@@ -744,6 +773,8 @@ class Chat:
         if kind == "session_info_update":
             title = getattr(update, "title", None)
             conversation = self.conversation
+            if title == SESSION_TITLE:
+                return  # the echo of the title a recipe gave it: the conversation keeps its name
             if conversation is not None and isinstance(title, str) and title.strip():
                 conversation.agent_title = title.strip()[:120]
                 self._changed()

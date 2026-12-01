@@ -11,7 +11,9 @@ as at least ``edit`` (``AgentProfile.tools_open``).
 A recipe changes no file of the user's and writes nothing into the agent's volume, where
 the agent could edit it. It reaches the harness through the agent process's environment
 and the ``_meta`` of ``session/new`` (repeated on ``session/resume`` and
-``session/load``); goose's through a config folder in Haywire's own storage.
+``session/load``); goose's through a config folder in Haywire's own storage. Codex's also
+names the session (``session/set_title``) once it is open: untitled, Codex names it in a
+side thread that runs with the user's own Codex settings, shell included.
 
 Each recipe names the agent versions it was checked with, ``major.minor`` of the version
 the agent reports in ``initialize``. With any other version the chat says the recipe is
@@ -32,6 +34,9 @@ from haywire.api import library_storage_dir
 
 BRIDGE_SERVER_NAME = "farmhand"
 """The name the chat gives the Farmhand bridge; recipes allow its tools by it."""
+
+SESSION_TITLE = "Haywire conversation"
+"""The title a recipe that names the session gives it; the chat ignores its echo."""
 
 Prepare = Callable[[AgentProfile, Path], dict[str, str]]
 """Return the variables a recipe sets for ``profile``; may write into the folder it gets."""
@@ -59,6 +64,8 @@ class Recipe:
     """``major.minor`` versions of the agent it was checked with, live."""
     folder_settings: tuple[str, ...] = ()
     """Where in a starting folder the harness reads its settings, relative paths."""
+    names_session: bool = False
+    """Send ``session/set_title`` once a session is open, so the harness names none itself."""
 
     def environment(self, profile: AgentProfile) -> dict[str, str]:
         """Return the variables to set in the agent's environment."""
@@ -149,8 +156,25 @@ def _codex(profile: AgentProfile, folder: Path) -> dict[str, str]:
 GOOSE_KEPT = ("GOOSE_PROVIDER", "GOOSE_MODEL", "OLLAMA_HOST", "OPENAI_HOST", "OPENAI_BASE_PATH")
 """Keys of the user's goose config the locked agent keeps: which model, never a secret."""
 
-GOOSE_OFF = ("developer", "computercontroller")
-"""goose's built-in extensions that reach the machine: its shell and files, its computer control."""
+GOOSE_OFF = {
+    "developer": "platform",  # its shell, files and images
+    "analyze": "platform",  # reads code anywhere on the machine
+    "extensionmanager": "platform",  # would switch the others back on
+    "summon": "platform",  # subagents (delegate), and loading recipes
+    "apps": "platform",
+    "code_execution": "platform",
+    "scheduler": "platform",
+    "chatrecall": "platform",
+    "summarize": "platform",
+    "todo": "platform",
+    "tom": "platform",
+    "computercontroller": "builtin",
+    "memory": "builtin",
+    "autovisualiser": "builtin",
+    "tutorial": "builtin",
+}
+"""goose's extensions, by name and type, all switched off: only the studio's tools stay,
+and ``load_skill``, which reads the skills' own files."""
 
 _YAML_SCALAR = re.compile(r"^[A-Za-z0-9_.:/@+-]+$")
 
@@ -164,12 +188,13 @@ def goose_config(user_config: str | None, profile: AgentProfile) -> str:
         if value and _YAML_SCALAR.match(value):
             lines.append(f"{key}: {json.dumps(value)}")
     lines.append("extensions:")
-    for name in GOOSE_OFF:
+    for name, kind in GOOSE_OFF.items():
         lines += [
             f"  {name}:",
             "    enabled: false",
-            "    type: builtin",
+            f"    type: {kind}",
             f"    name: {name}",
+            '    description: ""',
             "    bundled: true",
             "    timeout: 300",
         ]
@@ -208,6 +233,8 @@ RECIPES: dict[str, Recipe] = {
             LOCKED,
             "every built-in tool (shell, files, web, subagents); only the studio's tools stay",
             meta={"claudeCode": {"options": {"tools": [], "disallowedTools": list(CLAUDE_TOOLS)}}},
+            agent="@agentclientprotocol/claude-agent-acp",
+            checked=("0.113",),
             folder_settings=(".claude/settings.json", ".claude/settings.local.json"),
         ),
         Recipe(
@@ -217,15 +244,20 @@ RECIPES: dict[str, Recipe] = {
             "its shell and web search; file edits run in a read-only sandbox and ask first",
             env_names=("CODEX_CONFIG", "INITIAL_AGENT_MODE"),
             prepare=_codex,
+            agent="@agentclientprotocol/codex-acp",
+            checked=("2.12",),
             folder_settings=(".codex",),
+            names_session=True,
         ),
         Recipe(
             "goose",
             "goose",
             LOCKED,
-            "its developer and computer-control extensions (shell, files); it keeps your model",
+            "every extension of its own (shell, files, subagents, the extension manager); it keeps your model",
             env_names=("GOOSE_PATH_ROOT",),
             prepare=_goose,
+            agent="goose",
+            checked=("1.61",),
         ),
     )
 }
