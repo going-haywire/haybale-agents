@@ -69,7 +69,7 @@ def process_gone(pid: int) -> bool:
     if Path("/proc/self/stat").exists():
         try:
             return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].startswith("Z")
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # reaped before, or while, it was read
             return True
     try:
         os.kill(pid, 0)
