@@ -16,5 +16,6 @@ fails.
 | *The recipe is applied but not checked with …* | The harness's version is newer than the recipe | Ask the agent what tools it has; [Where it starts](50-where-it-starts.md) |
 | *declared locked, but Haywire has no recipe* | The harness has no recipe | Lock it in its own settings, or turn *Lock its own tools* off |
 | The agent says it cannot read or write a file | Its own tools are locked | [A locked agent cannot read or write files](50-where-it-starts.md#its-own-folder) |
+| The agent says it has none of the studio's tools | The studio was restarted during the conversation, and the harness read the studio's tools only once | Claude Code: send `/mcp reconnect farmhand`. Others: stop the agent and start it again |
 | The agent ignores the studio's tools, or answers nonsense | The model is too small, or its context cannot hold the tools | Try a larger model |
 | *Free usage limit reached* (OpenCode) | OpenCode's free hosted models have a limit | Sign in to a provider (`opencode auth login`) |

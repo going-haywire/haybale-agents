@@ -13,6 +13,11 @@ it picks up the agent's session: ``session/resume`` when the agent offers it, el
 ``session/load`` (its replay is dropped: the transcript is already shown), else a
 fresh session, which the transcript marks.
 
+An agent that offers a model choice (an ACP session config option of category
+``model``) gets the profile's model once its session is open, and an admin can choose
+another (:meth:`Chat.choose_model`). The agent's other options, its modes above all,
+are never offered: a mode such as Codex's *full access* would undo a recipe.
+
 Every method that changes the chat runs on the event loop that started it (the
 studio's). Only :meth:`Chat.kill` may be called from any thread.
 """
@@ -30,6 +35,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any, cast
@@ -93,6 +99,54 @@ _LOG_TAIL_LINES = 20
 _LOG_TAIL_CHARS = 4000
 _KILL_GRACE_S = 2.0
 _BRIDGE_CHECK_S = 60.0
+
+RELIST_BRIDGE = {
+    "@agentclientprotocol/claude-agent-acp": f"/mcp reconnect {BRIDGE_SERVER_NAME}",
+}
+"""Agents that read the bridge's tools once, as the session opens, by the name they give
+in ``initialize``; and the prompt that makes them connect again.
+
+The bridge may answer that first read before it has reached the studio, with its own two
+tools only (going-haywire/haywire#328). It then announces the studio's tools with
+``list_changed``, which these agents ignore for the servers of a new session, but follow
+after a reconnect. The chat sends the prompt once a session is open and shows nothing of
+it; the adapter handles it itself, without the model."""
+
+MODEL_CATEGORY = "model"
+
+
+@dataclass(frozen=True)
+class ModelChoice:
+    """The models an agent offers for its session, and the one it uses."""
+
+    config_id: str
+    """The id of the agent's config option."""
+    current: str
+    choices: tuple[tuple[str, str], ...]
+    """``(value, label)`` pairs, as the agent offers them."""
+
+    def label(self, value: str) -> str:
+        """Return the label of ``value``, or ``value`` itself when the agent offers no such model."""
+        return next((name for v, name in self.choices if v == value), value)
+
+    def offers(self, value: str) -> bool:
+        """Return whether ``value`` is one of the choices."""
+        return any(v == value for v, _ in self.choices)
+
+
+def model_choice(options: Any) -> ModelChoice | None:
+    """Return the model choice among an agent's session config options, or ``None``."""
+    for option in options or ():
+        if getattr(option, "type", None) != "select" or getattr(option, "category", None) != MODEL_CATEGORY:
+            continue
+        choices: list[tuple[str, str]] = []
+        for item in option.options or ():
+            if hasattr(item, "group"):
+                choices += [(o.value, f"{item.name} · {o.name}") for o in item.options]
+            else:
+                choices.append((item.value, item.name))
+        return ModelChoice(config_id=option.id, current=option.current_value, choices=tuple(choices))
+    return None
 
 
 class ChatBusy(RuntimeError):
@@ -269,6 +323,8 @@ class Chat:
         """The folder the agent started in."""
         self.started_by: str | None = None
         self.session_id: str | None = None
+        self.model: ModelChoice | None = None
+        """The models the agent offers for its session; ``None`` when it offers no choice."""
         self._notify_cb = notify
         self._log_dir = log_dir
         self._start_timeout = start_timeout
@@ -283,6 +339,8 @@ class Chat:
         self._checkpoint_cb = checkpoint
         self._drop_replay = False
         """After ``session/load``: drop the agent's replay until the next prompt."""
+        self._quiet = False
+        """While the chat's own prompt runs (:data:`RELIST_BRIDGE`): show none of its updates."""
         if conversation is not None:
             self._use(conversation)
 
@@ -402,6 +460,21 @@ class Chat:
             future.set_result(option_id)
         self._changed()
 
+    def choose_model(self, value: str, *, by: str | None = None) -> None:
+        """Ask the agent to use model ``value`` (``session/set_config_option``) from its next turn.
+
+        Raises:
+            ChatBusy: If no session is open.
+            KeyError: If the agent offers no such model.
+        """
+        model = self.model
+        if self.status not in (READY, RUNNING) or self._conn is None or self.session_id is None:
+            raise ChatBusy("The agent is not started.")
+        if model is None or not model.offers(value):
+            raise KeyError(value)
+        if value != model.current:
+            self._spawn(self._run_choose_model(value, by))
+
     def stop(self) -> None:
         """Stop the agent: close its input, then terminate its process group if it lingers."""
         if self._proc is None and not self.alive:
@@ -439,6 +512,7 @@ class Chat:
         self.agent_name = None
         self.session_id = None
         self.picked_up = None
+        self.model = None
         by_text = f" (by {by})" if by else ""
         self._notice(f"Starting {self.profile.label}{by_text}…")
         try:
@@ -531,7 +605,11 @@ class Chat:
                     ) from exc
                 raise _StartError(f"The agent refused to open a session: {exc}") from exc
             session_id = session.session_id
+            self.model = model_choice(session.config_options)
         untitled = names_session and not await self._name_session(conn, session_id)
+        relist = RELIST_BRIDGE.get(identity or "")
+        unlisted = relist is not None and not await self._relist_bridge(conn, session_id, relist)
+        model_notice = await self._ask_for_model(conn, session_id)
         self.session_id = session_id
         self.picked_up = why_not is None and self._has_history()
         conversation = self.conversation
@@ -557,7 +635,70 @@ class Chat:
                 "itself, with your own settings for it rather than the recipe's.",
                 "warning",
             )
+        if unlisted:
+            self._notice(
+                f"{self.profile.label} may not see the studio's tools: reconnecting it to the Farmhand "
+                f"bridge failed. Send {relist} to try again.",
+                "warning",
+            )
+        if model_notice is not None:
+            self._notice(*model_notice)
         self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
+        self._checkpoint()
+
+    async def _relist_bridge(self, conn: Any, session_id: str, command: str) -> bool:
+        """Send ``command`` and show nothing of it; return whether the agent took it.
+
+        See :data:`RELIST_BRIDGE`.
+        """
+        self._quiet = True
+        try:
+            await asyncio.wait_for(
+                conn.prompt(session_id=session_id, prompt=[TextContentBlock(type="text", text=command)]),
+                self._start_timeout,
+            )
+        except (RequestError, TimeoutError) as exc:
+            logger.info("chat %s: the agent did not reconnect the bridge: %s", self.id, exc)
+            return False
+        finally:
+            self._quiet = False
+        return True
+
+    async def _ask_for_model(self, conn: Any, session_id: str) -> tuple[str, str] | None:
+        """Ask the agent for the profile's model; return a notice about it, if any."""
+        wanted, model = self.profile.model, self.model
+        if wanted is None or model is None or wanted == model.current:
+            return None
+        if not model.offers(wanted):
+            return (
+                f"{self.profile.label} no longer offers the model {wanted}; it uses "
+                f"{model.label(model.current)}.",
+                "warning",
+            )
+        try:
+            response = await asyncio.wait_for(
+                conn.set_config_option(config_id=model.config_id, session_id=session_id, value=wanted),
+                self._start_timeout,
+            )
+        except (RequestError, TimeoutError) as exc:
+            return (f"{self.profile.label} did not switch to the model {wanted}: {exc}", "warning")
+        self.model = model_choice(response.config_options) or replace(model, current=wanted)
+        return None
+
+    async def _run_choose_model(self, value: str, by: str | None) -> None:
+        model, conn, session_id = self.model, self._conn, self.session_id
+        if model is None or conn is None or session_id is None:
+            return
+        try:
+            response = await conn.set_config_option(
+                config_id=model.config_id, session_id=session_id, value=value
+            )
+        except (RequestError, ConnectionError, OSError) as exc:
+            self._notice(f"The agent did not switch to the model {model.label(value)}: {exc}", "warning")
+            return
+        self.model = model_choice(response.config_options) or replace(model, current=value)
+        by_text = f" (by {by})" if by else ""
+        self._notice(f"The model is now {self.model.label(self.model.current)}{by_text}.")
         self._checkpoint()
 
     async def _name_session(self, conn: Any, session_id: str) -> bool:
@@ -594,21 +735,23 @@ class Chat:
         sessions = caps.session_capabilities if caps is not None else None
         try:
             if sessions is not None and sessions.resume is not None:
-                await asyncio.wait_for(
+                resumed = await asyncio.wait_for(
                     conn.resume_session(
                         session_id=session_id, cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()
                     ),
                     self._start_timeout,
                 )
+                self.model = model_choice(getattr(resumed, "config_options", None))
                 return session_id, None
             if caps is not None and caps.load_session:
                 self._drop_replay = True
-                await asyncio.wait_for(
+                loaded = await asyncio.wait_for(
                     conn.load_session(
                         session_id=session_id, cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()
                     ),
                     self._start_timeout,
                 )
+                self.model = model_choice(getattr(loaded, "config_options", None))
                 return session_id, None
         except RequestError as exc:
             self._drop_replay = False
@@ -770,6 +913,12 @@ class Chat:
 
     def _apply_update(self, update: Any) -> None:
         kind = getattr(update, "session_update", None)
+        if kind == "config_option_update":
+            self.model = model_choice(update.config_options)
+            self._changed()
+            return
+        if self._quiet:
+            return  # the chat's own prompt: nothing of it is shown
         if kind == "session_info_update":
             title = getattr(update, "title", None)
             conversation = self.conversation

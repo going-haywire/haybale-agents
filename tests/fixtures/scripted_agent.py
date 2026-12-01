@@ -4,7 +4,8 @@
 # https://www.apache.org/licenses/LICENSE-2.0
 # Changed: scripted answers for the tests (tool calls, permissions, a slow turn, an
 # exit, stderr output, a child process, a title, a recall), a report of what the
-# client sent, sessions stored on disk to resume or load, and session/set_title.
+# client sent, sessions stored on disk to resume or load, session/set_title, model
+# options and a reconnect command.
 """A scripted ACP agent for the tests: no network, no model.
 
 It echoes a prompt back in two chunks, unless the prompt is one of these:
@@ -26,6 +27,13 @@ With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 
 ``session/set_title`` (unstable ACP) keeps the title for ``/report`` and echoes it as
 ``session_info_update``, as codex-acp does; with ``SCRIPTED_AGENT_NO_TITLE=1`` it refuses.
+
+With ``SCRIPTED_AGENT_MODELS`` (comma separated, the first is current) every session
+offers those models as a config option of category ``model``, beside a ``mode`` option;
+``session/set_config_option`` switches it, keeps the choice for ``/report`` and, for
+``/model-update``, announces another one itself (``config_option_update``).
+``/mcp reconnect farmhand`` answers ``Reconnected`` and is counted, not stored, as
+claude-agent-acp handles it itself.
 
 ``SCRIPTED_AGENT_STORE`` names a JSON file the sessions are kept in, so another
 process of the agent finds them. ``SCRIPTED_AGENT_SESSIONS`` says what it offers to
@@ -60,7 +68,11 @@ from acp.schema import (
     ClientCapabilities,
     Implementation,
     PermissionOption,
+    ConfigOptionUpdate,
     SessionCapabilities,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
+    SetSessionConfigOptionResponse,
     SessionInfoUpdate,
     SessionResumeCapabilities,
     SetSessionTitleResponse,
@@ -73,6 +85,28 @@ from acp.schema import (
 
 OFFERS = os.environ.get("SCRIPTED_AGENT_SESSIONS", "")
 STORE = os.environ.get("SCRIPTED_AGENT_STORE")
+MODELS = [m for m in os.environ.get("SCRIPTED_AGENT_MODELS", "").split(",") if m]
+
+
+def _options(model: str | None) -> list[Any] | None:
+    if not MODELS:
+        return None
+    return [
+        SessionConfigOptionSelect(
+            id="mode",
+            name="Mode",
+            category="mode",
+            current_value="careful",
+            options=[SessionConfigSelectOption(value=v, name=v.title()) for v in ("careful", "full-access")],
+        ),
+        SessionConfigOptionSelect(
+            id="model",
+            name="Model",
+            category="model",
+            current_value=model or MODELS[0],
+            options=[SessionConfigSelectOption(value=v, name=f"Model {v}") for v in MODELS],
+        ),
+    ]
 
 
 def _read_store() -> dict[str, Any]:
@@ -142,7 +176,7 @@ class ScriptedAgent(Agent):
         self, session_id: str, cwd: str, mcp_servers: list[Any] | None = None, **kwargs: Any
     ) -> ResumeSessionResponse:
         self._open(session_id, cwd, mcp_servers, kwargs.get("scripted"))
-        return ResumeSessionResponse()
+        return ResumeSessionResponse(config_options=_options(None))
 
     async def load_session(
         self, cwd: str, session_id: str, mcp_servers: list[Any] | None = None, **kwargs: Any
@@ -162,7 +196,7 @@ class ScriptedAgent(Agent):
                 await self._conn.session_update(session_id=session_id, update=late)
 
             self.late = asyncio.get_running_loop().create_task(send_late())
-        return LoadSessionResponse()
+        return LoadSessionResponse(config_options=_options(None))
 
     async def new_session(
         self, cwd: str, mcp_servers: list[Any] | None = None, **kwargs: Any
@@ -181,7 +215,7 @@ class ScriptedAgent(Agent):
         self.cancelled[session_id] = asyncio.Event()
         self.sessions[session_id]["prompts"] = []
         self._store(session_id)
-        return NewSessionResponse(session_id=session_id)
+        return NewSessionResponse(session_id=session_id, config_options=_options(None))
 
     async def set_session_title(self, session_id: str, title: str, **kwargs: Any) -> SetSessionTitleResponse:
         if os.environ.get("SCRIPTED_AGENT_NO_TITLE") == "1":
@@ -189,6 +223,14 @@ class ScriptedAgent(Agent):
         self.sessions[session_id]["title"] = title
         await self._conn.session_update(session_id=session_id, update=SessionInfoUpdate(title=title))
         return SetSessionTitleResponse(title=title)
+
+    async def set_config_option(
+        self, config_id: str, session_id: str, value: str | bool, **kwargs: Any
+    ) -> SetSessionConfigOptionResponse:
+        if config_id != "model" or value not in MODELS:
+            raise RequestError.invalid_params({"configId": config_id, "value": value})
+        self.sessions[session_id]["model"] = value
+        return SetSessionConfigOptionResponse(config_options=_options(str(value)))
 
     def _store(self, session_id: str) -> None:
         sessions = _read_store()
@@ -205,6 +247,11 @@ class ScriptedAgent(Agent):
 
     async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> PromptResponse:
         text = "".join(getattr(block, "text", "") for block in prompt).strip()
+        if text == "/mcp reconnect farmhand":
+            session = self.sessions[session_id]
+            session["reconnected"] = session.get("reconnected", 0) + 1
+            await self._say(session_id, "Reconnected farmhand")
+            return PromptResponse(stop_reason="end_turn")
         cancelled = self.cancelled[session_id]
         cancelled.clear()
         earlier = list(self.sessions[session_id]["prompts"])
@@ -273,6 +320,11 @@ class ScriptedAgent(Agent):
                 session_id=session_id, update=SessionInfoUpdate(title="Scripted title")
             )
             await self._say(session_id, "titled")
+        elif text == "/model-update":
+            await self._conn.session_update(
+                session_id=session_id, update=ConfigOptionUpdate(config_options=_options(MODELS[-1]) or [])
+            )
+            await self._say(session_id, "updated")
         elif text == "/recall":
             await self._say(session_id, "recall: " + " | ".join(earlier))
         elif text == "/spawn":

@@ -16,6 +16,7 @@ studio runs). The file can also be written by hand; the editor keeps its comment
     local_only = true             # only sessions on the studio's machine may write (default)
     model_runs = "provider"       # local (this machine) / provider (a provider's servers)
     model_by = "OpenCode Zen"     # who runs it, in words
+    model = "opencode/big-pickle" # the model the chat chose last, as the agent names it
 
 Without ``volume`` the agent starts in its own volume, ``haybale-agents:volume:<name>``.
 There, ``own_tools = "locked"`` (or ``"sandboxed"``) with a ``recipe`` turns the
@@ -23,7 +24,9 @@ harness's own tools off (``chat.recipes``); without a recipe it is the admin's
 declaration. In any other volume the folder decides what the harness may do, and the
 agent counts as having its own tools open.
 ``model_runs`` and ``model_by`` are the admin's declaration of where the agent's model
-runs (*Find agents* fills them in); left out, the profile does not say.
+runs (*Find agents* fills them in); left out, the profile does not say. ``model`` is the
+model an admin last chose in the chat, by the agent's own value for it; the chat asks
+the agent for it each time a session opens. Left out, the agent uses its own default.
 
 The same file holds the LLM endpoints, ``[endpoints.<name>]`` (``llm.endpoints``). Agents
 and endpoints share one name space, and no agent may pass an endpoint's key variable
@@ -63,6 +66,7 @@ MODEL_RUNS = (LOCAL_MODEL, PROVIDER_MODEL)
 """Where the agent's model runs: this machine, or a provider's servers."""
 
 MODEL_BY_MAX = 120
+MODEL_MAX = 200
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -78,6 +82,7 @@ _KEYS = {
     "model_runs",
     "model_by",
     "recipe",
+    "model",
 }
 
 WRITE_LOCK = threading.Lock()
@@ -113,6 +118,8 @@ class AgentProfile:
     """Who runs the model, in words (``Ollama (localhost:11434)``, ``Anthropic``)."""
     recipe: str | None = None
     """The harness id of Haywire's recipe that locks its own tools (``chat.recipes``); ``None``: none."""
+    model: str | None = None
+    """The model the chat asks the agent for, by the agent's value for it; ``None``: its default."""
 
     @property
     def volume(self) -> str:
@@ -348,6 +355,8 @@ def _table(profile: AgentProfile) -> dict[str, Any]:
         table["model_by"] = profile.model_by
     if profile.recipe is not None:
         table["recipe"] = profile.recipe
+    if profile.model is not None:
+        table["model"] = profile.model
     return table
 
 
@@ -403,6 +412,11 @@ def _profile(name: str, table: object) -> AgentProfile:
                 f"{where}: the {RECIPES[recipe].label} recipe sets {', '.join(reserved)} itself; "
                 "the profile cannot pass it through"
             )
+    model = table.get("model")
+    if model is not None and (
+        not isinstance(model, str) or not model.strip() or len(model) > MODEL_MAX or "\n" in model
+    ):
+        raise ProfileError(f"{where}: 'model' must be one line of at most {MODEL_MAX} characters")
     return AgentProfile(
         name=name,
         label=label.strip(),
@@ -415,4 +429,5 @@ def _profile(name: str, table: object) -> AgentProfile:
         model_runs=model_runs,
         model_by=model_by.strip(),
         recipe=recipe,
+        model=model.strip() if model is not None else None,
     )

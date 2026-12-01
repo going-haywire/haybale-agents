@@ -6,6 +6,7 @@ import asyncio
 import atexit
 import itertools
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -274,6 +275,23 @@ class ChatState(AppState):
             chat.stop()
         chat.mute()
         self._notify(chat_id)
+
+    def choose_model(self, chat_id: str, value: str, *, by: str | None = None) -> None:
+        """Switch chat ``chat_id``'s agent to model ``value`` and remember it in its profile.
+
+        The profile's ``model`` is asked for again each time the agent opens a session.
+
+        Raises:
+            ChatBusy: If the agent has no session open.
+            KeyError: If there is no such chat, or its agent offers no such model.
+            ProfileError: If the profiles file cannot be written; the agent switched anyway.
+        """
+        chat = self.chats[chat_id]
+        chat.choose_model(value, by=by)
+        profile = self.profile(chat.profile.name)
+        if profile is not None and profile.model != value:
+            self.save_profile(replace(profile, model=value))
+        chat.profile = replace(chat.profile, model=value)
 
     def rename(self, conversation_id: str, title: str | None) -> None:
         """Give conversation ``conversation_id`` an admin's name; ``None`` or empty: the automatic one.

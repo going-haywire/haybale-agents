@@ -368,7 +368,7 @@ class ChatEditor(BaseEditor):
                     text = self._render(entry, holder)
                 self._views[entry.id] = (entry.rev, holder, text)
                 added = True
-        footer = (chat.status, chat.cancelling)
+        footer = (chat.status, chat.cancelling, chat.model)
         if footer != self._footer_shown:
             self._draw_footer(chat)
             self._footer_shown = footer
@@ -485,6 +485,16 @@ class ChatEditor(BaseEditor):
                         ui.button("Start again", on_click=self._restart).props("flat dense no-caps").mark(
                             "chat-restart"
                         )
+                    model = chat.model
+                    if model is not None and chat.status in (READY, RUNNING):
+                        hui.select_field(
+                            options=dict(model.choices),
+                            value=model.current,
+                            label="Model",
+                            on_change=lambda e: self._choose_model(str(e.value)),
+                        ).mark("chat-model").tooltip(
+                            "The agent's model, from its next turn on; remembered for this agent"
+                        )
                 ui.element("div").classes("flex-1")
                 if not self._can_write:
                     return
@@ -580,6 +590,19 @@ class ChatEditor(BaseEditor):
     def _stop(self) -> None:
         if self._chat is not None and self._is_admin():
             self._chat.stop()
+
+    def _choose_model(self, value: str) -> None:
+        chat = self._chat
+        if chat is None or self._context is None or not self._is_admin():
+            return
+        if chat.model is not None and value == chat.model.current:
+            return
+        try:
+            self._state(self._context).choose_model(chat.id, value, by=self._principal())
+        except (ChatBusy, KeyError) as exc:
+            ui.notify(f"The model was not changed: {exc}", type="warning")
+        except ProfileError as exc:
+            ui.notify(f"The agent switched, but its profile could not remember it: {exc}", type="warning")
 
     def _restart(self) -> None:
         if self._chat is None or self._context is None or not self._is_admin():

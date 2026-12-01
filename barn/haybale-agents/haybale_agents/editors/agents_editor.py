@@ -239,6 +239,8 @@ class AgentsEditor(BaseEditor):
                 ).mark(f"agent-edit-{profile.name}")
             hui.hint(f"{' '.join(profile.command)} · as {profile.principal}").classes("truncate w-full")
             details = [f"in {profile.volume}", own_tools_text(profile)]
+            if profile.model:
+                details.append(f"model {profile.model}")
             if profile.local_only:
                 details.append("local only")
             hui.hint(" · ".join(details)).classes("truncate w-full")

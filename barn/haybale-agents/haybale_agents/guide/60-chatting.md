@@ -3,6 +3,14 @@
 The chat shows the agent's answer as it streams, its thinking, and every tool call with its
 input and result. **Cancel** stops the running turn.
 
+## The model
+
+When the harness offers a choice of models, an admin picks one in the **Model** menu at the
+bottom of the chat. It applies from the agent's next turn and is remembered for that agent:
+the chat asks for it again each time the agent starts. Without a choice, the harness uses
+its own default, from your settings for it. The chat offers only the model, never the
+harness's other modes: a mode such as *full access* could undo the lock on its own tools.
+
 ## Permission cards
 
 When the agent asks before acting, the chat shows a card with the agent's own options
