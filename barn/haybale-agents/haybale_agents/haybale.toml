@@ -10,9 +10,9 @@ name = "haybale-agents"  # pip distribution name; also prefixes every
 version = "0.0.3"  # PEP 440, no "v" — canon here; pyproject.toml carries the synced copy
 
 # ── display ───────────────────────────────────────────────────────────────
-label = "Haybale Agents"  # human display name
-description = "Local library for haybale-agents project"  # one line
-tags = ["experimental", "project-local"]  # filter tags in the library browser
+label = "Agents"  # human display name
+description = "Chat with AI agents that work in the studio, and LLM nodes for your graphs"  # one line
+tags = ["agents", "ai", "llm", "chat", "acp", "experimental"]  # filter tags in the library browser
 
 # ── behaviour ─────────────────────────────────────────────────────────────
 # os = ["macos", "linux"]  # macos/linux/windows; empty/absent = every platform
@@ -27,12 +27,12 @@ linked_libraries = ["haybale_core"]
 # tests_path = "tests/"
 
 # One supplementary human-readable page: a bare filename in this directory.
-# notes = "NOTES.md"
+notes = "NOTES.md"
 
 # ── absolute URLs, used verbatim ─────────────────────────────────────────────
 # homepage_url = "https://example.com"
 documentation_url = "https://github.com/going-haywire/haybale-agents/tree/master/barn/haybale-agents/haybale_agents/guide"
-# issues_url = "https://example.com/issues"
+issues_url = "https://github.com/going-haywire/haybale-agents/issues"
 
 # Repeatable; url is optional. Written by the studio's library overview edit modal.
 # [[authors]]

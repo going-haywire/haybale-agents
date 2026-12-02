@@ -1,18 +1,16 @@
-"""
-Local haybale library for the haybale-agents project.
+"""Agents: chat in the studio with AI agents, and LLM nodes for graphs.
 
-Add your custom components in the corresponding folders:
-- nodes/      — node definitions
-- macros/     — macro documents (.hwm)
-- types/      — custom data types
-- widgets/    — UI widgets for data types
-- skins/      — custom node skins
-- adapters/   — type-to-type conversion adapters
-- settings/   — library settings definitions
-- states/     — library app and session states
-- themes/     — workbench and node themes
-- panels/     — custom UI panels
-- editors/    — custom UI editors
+The studio starts an agent harness already on this machine (OpenCode, Claude Code, Codex,
+goose and other ACP agents), talks to it over the Agent Client Protocol and shows the chat;
+the agent reaches the studio through the Farmhand bridge as its own principal.
+
+- chat/     — agent profiles, harnesses, recipes, sessions and stored conversations
+- editors/  — the Agents, Chat and Agents guide editors
+- states/   — the chats, each session's view of them, the LLM endpoints
+- llm/      — the OpenAI-compatible client the LLM nodes call
+- nodes/    — Ask LLM, Stream LLM, LLM Chunk Event
+- types/    — the chunk callback Stream LLM sends
+- guide/    — the Agents guide, as Markdown pages
 """
 
 from pathlib import Path
@@ -36,7 +34,7 @@ from haywire.api.workbench import EditorRegistry, StateRegistry, PanelRegistry
     file_watcher=True,
 )
 class Library(BaseLibrary):
-    """Local project library — add your components in the subfolders."""
+    """The Agents library: its editors, states, nodes and types, registered by folder."""
 
     def register_components(self):
         """Register all components with the global registries."""

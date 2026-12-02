@@ -1,6 +1,6 @@
-# Haybale Agents
+# Agents
 
-Local library for haybale-agents project
+Chat with AI agents that work in the studio, and LLM nodes for your graphs
 
 ## Nodes
 ### Agents

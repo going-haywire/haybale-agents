@@ -1,6 +1,14 @@
-# Haybale Agents
+# Agents for Haywire
 
-A haywire project.
+A [Haywire](https://github.com/going-haywire/haywire) library (`haybale-agents`). Chat in the
+studio with AI agents that work in it with you: OpenCode, Claude Code, Codex, goose and other
+agents that speak the [Agent Client Protocol](https://agentclientprotocol.com). Each reaches
+the studio through the Farmhand bridge, as a principal of its own. The library also has LLM
+nodes that call an OpenAI-compatible endpoint from a graph.
+
+What it adds, what an agent may do and how to start:
+[the library's README](barn/haybale-agents/README.md) and its
+[guide](barn/haybale-agents/haybale_agents/guide/10-what-you-get.md).
 
 ## Subscribe
 
