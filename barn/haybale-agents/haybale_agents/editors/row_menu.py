@@ -30,23 +30,6 @@ def row_menu(mark: str) -> Iterator[ui.menu]:
             yield menu
 
 
-def on_open(menu: ui.menu, draw: Callable[[], None]) -> None:
-    """Draw part of ``menu`` with ``draw`` now, and again each time it opens.
-
-    For an item that depends on something no signal reports, such as the volumes
-    the user changes in the Volumes editor.
-    """
-    slot = ui.column().classes("w-full gap-0")
-
-    def redraw() -> None:
-        slot.clear()
-        with slot, hui.open_flyout_group(dismiss=_closer(menu)):
-            draw()
-
-    redraw()
-    menu.on_value_change(lambda e: redraw() if e.value else None)
-
-
 def _closer(menu: ui.menu) -> Callable[[], None]:
     def close() -> None:
         # A command may redraw the row, which deletes the menu first.

@@ -14,12 +14,11 @@ The studio's own tools are the same everywhere: the bridge, capped by the princi
 
 Each agent has a folder of its own, `~/.haywire/db/haybale_agents/volumes/<name>`, made when
 it starts (again, if someone removed it). It is a plain folder, not a volume: the Volumes
-editor does not show it. To see or move it there, or to point something else at it, choose
-**Make its folder a volume** in the agent's menu (⋮ on its row). That makes a volume of
-yours, `user:volume:agent-<name>`: you rename, move or delete it in the Volumes editor like
-any other, and deleting the agent leaves it alone. (A Volumes editor that is open already
-shows it after a reload of the page.) The agent keeps starting in its own
-folder; to start it in the volume instead, choose the volume in *Starts in*.
+editor does not show it. To see it there, or to point something else at it, add a volume in
+the Volumes editor with the folder as its location. That volume is yours: you rename, move
+or delete it like any other, and deleting the agent leaves it alone. The agent keeps
+starting in its own folder; to start it in the volume instead, choose the volume in
+*Starts in*.
 
 With *Lock its own tools* on, Haywire starts the harness with its recipe. A recipe changes
 none of your files and writes nothing into the agent's folder, where the agent could change

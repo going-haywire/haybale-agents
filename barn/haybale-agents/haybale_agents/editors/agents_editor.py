@@ -40,12 +40,12 @@ from haybale_agents.chat.profiles import (
 )
 from haybale_agents.chat.recipes import RECIPES, folder_settings_in, own_tools_text, tools_text
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
-from haybale_agents.chat.volumes import OWN, folder_volume, make_folder_volume, volume_choices
+from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
 from haybale_agents.editors.guide_editor import open_guide
-from haybale_agents.editors.row_menu import on_open, row_menu
+from haybale_agents.editors.row_menu import row_menu
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haybale_agents.states.llm_state import LlmState
@@ -260,9 +260,9 @@ class AgentsEditor(BaseEditor):
             self._conversations.draw_line(state, profile)
 
     def _row_menu(self, profile: AgentProfile, chat: Chat | None) -> None:
-        """The row's menu: its chat, edit, and a volume for its own folder."""
+        """The row's menu: its chat and edit."""
         name = profile.name
-        with row_menu(f"agent-menu-{name}") as menu:
+        with row_menu(f"agent-menu-{name}"):
             if chat is not None:
                 hui.menu_row("Open its chat", icon="forum", on_click=lambda n=name: self._show(n)).mark(
                     f"agent-chat-{name}"
@@ -270,28 +270,6 @@ class AgentsEditor(BaseEditor):
             hui.menu_row("Edit", icon=hui.icon.edit, on_click=lambda p=profile: self._open_edit(p)).mark(
                 f"agent-edit-{name}"
             )
-            if profile.uses_own_folder:
-                # Asked each time the menu opens: the user changes volumes in the Volumes editor.
-                on_open(menu, lambda p=profile: self._volume_item(p))
-
-    def _volume_item(self, profile: AgentProfile) -> None:
-        """The menu's item for the agent's own folder: make it a volume, or the volume it is."""
-        name = profile.name
-        volume = folder_volume(profile)
-        if volume is None:
-            hui.menu_row(
-                "Make its folder a volume",
-                icon="create_new_folder",
-                tooltip=f"A volume of yours at {own_folder(name)}, to see or move in the Volumes editor",
-                on_click=lambda p=profile: self._make_volume(p),
-            ).mark(f"agent-make-volume-{name}")
-        else:
-            hui.menu_row(
-                f"Its folder is the volume {volume.label}",
-                icon="folder",
-                enabled=False,
-                tooltip=volume.key,
-            ).mark(f"agent-volume-{name}")
 
     # ------------------------------------------------------------------
     # The dialog
@@ -634,8 +612,8 @@ class AgentsEditor(BaseEditor):
         with client.layout:  # the handler's own slot went with the dialog
             confirm_modal(
                 title=f"Delete the agent {profile.label}?",
-                message=f"Its chat closes for everyone; its own folder stays, and so does a volume made "
-                f"for it.{stored}",
+                message=f"Its chat closes for everyone; its own folder stays, and so does any volume that "
+                f"points at it.{stored}",
                 confirm_label=f"Delete agent and {count} conversation{'s' if count != 1 else ''}"
                 if count
                 else "Delete",
@@ -658,21 +636,6 @@ class AgentsEditor(BaseEditor):
     def _stop(self, name: str) -> None:
         if self._context is not None and self._context.can_admin():
             self._state(self._context).stop(name)
-
-    def _make_volume(self, profile: AgentProfile) -> None:
-        """Make the agent's own folder a user volume; it is the user's from then on."""
-        if self._context is None or not self._context.can_admin():
-            return
-        try:
-            key = make_folder_volume(profile)
-        except (ValueError, OSError) as exc:
-            ui.notify(str(exc), type="warning")
-            return
-        ui.notify(
-            f"Its folder is now the volume {key}. A Volumes editor open already shows it after a reload.",
-            type="positive",
-        )
-        self.wrapper.redraw()
 
     def _show(self, name: str) -> None:
         """Open the Chat editor on chat ``name`` in this session."""

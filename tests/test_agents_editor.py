@@ -21,19 +21,15 @@ from haybale_agents.chat.profiles import (
     PROJECT_VOLUME,
     PROVIDER_MODEL,
     load_profiles,
-    own_folder,
 )
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
-from haybale_agents.chat.volumes import folder_volume, make_folder_volume
 from haybale_agents.chat.access import tier_text
 from haybale_agents.editors.agents_editor import AgentsEditor
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
-from haywire.api import list_volumes
 from haywire.api.workbench import AccessTier, AgentPrincipal, Reveal, SlotName
-from haywire.core.volumes.store import get_volume_store
 from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
@@ -473,26 +469,6 @@ async def test_a_running_agents_row_is_marked_at_its_left_edge(user: User, state
 
 
 @pytest.mark.anyio
-async def test_the_menu_makes_the_agents_folder_a_user_volume_it_never_removes(
-    user: User, state: ChatState, chat_home: Path
-) -> None:
-    await open_editors(user, state, make_context(state, None), AgentsEditor)
-    user.find(marker="agent-menu-viewer").click()
-    user.find(marker="agent-make-volume-viewer").click()
-    folder = own_folder("viewer")
-    volume = next(v for v in list_volumes() if v.key == "user:volume:agent-viewer")
-    assert volume.location == folder and folder.is_dir()
-    await user.should_see(marker="agent-volume-viewer")  # the menu now names it
-    get_volume_store().remove("user:volume:agent-viewer")  # the user deletes it in the Volumes editor
-    _menu(user, "agent-menu-viewer").open()  # no signal says so: the menu asks when it opens
-    await user.should_see(marker="agent-make-volume-viewer")
-    await user.should_not_see(marker="agent-volume-viewer")
-    state.delete_profile("viewer")
-    assert folder.is_dir()  # deleting the agent leaves its folder
-    assert not [v for v in list_volumes() if v.key == "user:volume:agent-viewer"]
-
-
-@pytest.mark.anyio
 async def test_a_menu_closes_after_its_command(user: User, state: ChatState) -> None:
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     menu = _menu(user, "agent-menu-viewer")
@@ -503,17 +479,5 @@ async def test_a_menu_closes_after_its_command(user: User, state: ChatState) -> 
 
 
 def _menu(user: User, mark: str) -> ui.menu:
-    """Return the menu of the ☰ button marked ``mark``."""
+    """Return the menu of the ⋮ button marked ``mark``."""
     return next(e for e in _element(user, mark).descendants() if isinstance(e, ui.menu))
-
-
-def test_a_folder_volume_is_found_by_its_location_and_never_made_twice(chat_home: Path) -> None:
-    profile = scripted_profile(name="viewer")
-    assert folder_volume(profile) is None
-    assert make_folder_volume(profile) == "user:volume:agent-viewer"
-    found = folder_volume(profile)
-    assert found is not None and found.key == "user:volume:agent-viewer"
-    with pytest.raises(ValueError, match="exists already"):
-        make_folder_volume(profile)
-    get_volume_store().update("user:volume:agent-viewer", location=chat_home / "elsewhere")
-    assert folder_volume(profile) is None  # moved away: no longer the agent's folder
