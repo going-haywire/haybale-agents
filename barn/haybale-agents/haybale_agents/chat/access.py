@@ -85,3 +85,16 @@ def is_local_session(context: SessionContext) -> bool:
     it cannot read counts as remote.
     """
     return context.from_loopback is True
+
+
+def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -> str:
+    """Return the tier tag's tooltip: what the tier is and where it comes from."""
+    if principals is None:
+        return (
+            "The tier the agent acts with in the studio. Authentication is off: every agent acts as admin."
+        )
+    own = next((p.tier for p in principals if p.name == profile.principal), None)
+    text = f"The tier the agent acts with in the studio: that of its principal {profile.principal}"
+    if own is not None and own != tier:
+        text += f" ({own.value}), raised to {tier.value} while its own tools are open"
+    return text + "."

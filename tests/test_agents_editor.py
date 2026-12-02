@@ -26,7 +26,8 @@ from haybale_agents.chat.profiles import (
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
 from haybale_agents.chat.volumes import folder_volume, make_folder_volume
-from haybale_agents.editors.agents_editor import AgentsEditor, tier_text
+from haybale_agents.chat.access import tier_text
+from haybale_agents.editors.agents_editor import AgentsEditor
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView

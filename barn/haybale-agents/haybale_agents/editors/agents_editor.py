@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from nicegui import background_tasks, ui
 
-from haybale_agents.chat.access import Principals, agent_tier, principal_problem, read_principals
+from haybale_agents.chat.access import Principals, agent_tier, principal_problem, read_principals, tier_text
 from haybale_agents.chat.harnesses import (
     FAILED,
     FOUND,
@@ -662,7 +662,10 @@ class AgentsEditor(BaseEditor):
         except (ValueError, OSError) as exc:
             ui.notify(str(exc), type="warning")
             return
-        ui.notify(f"Its folder is now the volume {key}: the Volumes editor shows it.", type="positive")
+        ui.notify(
+            f"Its folder is now the volume {key}. A Volumes editor open already shows it after a reload.",
+            type="positive",
+        )
         self.wrapper.redraw()
 
     def _show(self, name: str) -> None:
@@ -728,19 +731,6 @@ def about_text(profile: AgentProfile) -> str:
     if profile.local_only:
         lines.append("takes prompts from this machine only")
     return "\n".join(lines)
-
-
-def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -> str:
-    """Return the tier tag's tooltip: what the tier is and where it comes from."""
-    if principals is None:
-        return (
-            "The tier the agent acts with in the studio. Authentication is off: every agent acts as admin."
-        )
-    own = next((p.tier for p in principals if p.name == profile.principal), None)
-    text = f"The tier the agent acts with in the studio: that of its principal {profile.principal}"
-    if own is not None and own != tier:
-        text += f" ({own.value}), raised to {tier.value} while its own tools are open"
-    return text + "."
 
 
 def rights_text(recipe_id: str, volume: str, locked: bool) -> str:

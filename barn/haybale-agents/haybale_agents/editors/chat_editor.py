@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
-from haybale_agents.chat.access import Principals, may_see, may_write, read_principals
+from haybale_agents.chat.access import Principals, agent_tier, may_see, may_write, read_principals, tier_text
 from haybale_agents.chat.history import TITLE_MAX, Conversation, HistoryError
 from haybale_agents.chat.profiles import ProfileError
 from haybale_agents.chat.session import (
@@ -52,7 +52,6 @@ from haybale_agents.editors.conversation_list import (
     ConversationList,
     confirm_open,
     conversation_markdown,
-    warning,
 )
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
@@ -73,6 +72,8 @@ if TYPE_CHECKING:
     from haywire.api.workbench import EditorWrapper, SessionContext
 
 ICON = "forum"
+
+HEADER_BORDER = "border-bottom: 1px solid var(--hw-border);"
 
 LOCAL_ONLY_TEXT = "Only sessions on the studio's machine can write to this agent."
 
@@ -134,6 +135,8 @@ class ChatEditor(BaseEditor):
         self._scroll: ui.scroll_area | None = None
         self._footer: ui.element | None = None
         self._status: ui.label | None = None
+        self._controls: ui.row | None = None
+        self._controls_shown: bool | None = None
         self._where: ui.label | None = None
         self._prompt: ui.textarea | None = None
         self._views: dict[str, tuple[int, ui.element, ui.markdown | None]] = {}
@@ -193,27 +196,9 @@ class ChatEditor(BaseEditor):
             with ui.column().classes("w-full h-full gap-0 no-wrap"):
                 self._tab_row = ui.element("div").classes("w-full").mark("chat-tabs")
                 self._draw_tabs(chats)
-                with hui.panel_header(chat.profile.label, icon=ICON):
-                    self._status = hui.hint("").classes("ml-auto").mark("chat-status")
-                    if admin:
-                        hui.icon_action(
-                            "history",
-                            tooltip="Start or continue a conversation",
-                            on_click=self._toggle_picker,
-                        ).mark("chat-history")
-                    if chat.conversation is not None:
-                        hui.icon_action(
-                            hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
-                        ).mark("chat-copy")
+                self._draw_header(chat, admin)
                 with ui.column().classes("w-full gap-0 px-3 py-1"):
-                    if chat.conversation is not None:
-                        self._draw_title(chat.conversation, admin)
                     self._where = hui.hint("").mark("chat-where")
-                    if context.principal is None:
-                        warning(
-                            "Authentication is off: the agent can use every studio tool, "
-                            "whatever principal its profile names."
-                        ).mark("chat-auth-off")
                 self._scroll = ui.scroll_area().classes("flex-1 w-full")
                 if picking:
                     with self._scroll:
@@ -239,40 +224,89 @@ class ChatEditor(BaseEditor):
         self._tabs_shown = None
         self._list = self._scroll = self._footer = None
         self._status = self._where = None
+        self._controls = None
+        self._controls_shown = None
         self._prompt = None
         self._views = {}
         self._footer_shown = None
         self._title = None
         self._conversation_shown = None
 
-    def _draw_title(self, conversation: Conversation, admin: bool) -> None:
+    def _draw_header(self, chat: Chat, admin: bool) -> None:
+        """The conversation's name, the agent's tier, its status and the buttons.
+
+        The sub-tab names the agent, so the header names the conversation. The tier
+        tag is the one on the agent's row in the Agents editor.
+        """
+        with (
+            ui.row()
+            .classes("w-full items-center px-2 py-1.5 gap-1 no-wrap flex-shrink-0")
+            .style(HEADER_BORDER)
+            .mark("chat-header")
+        ):
+            ui.icon(ICON, size="16px").classes("hw-text-dim shrink-0")
+            self._draw_title(chat.conversation, admin)
+            tier = agent_tier(chat.profile, self._principals)
+            if tier is not None:
+                with hui.tag(tier.value).classes("shrink-0").mark("chat-tier"):
+                    ui.tooltip(tier_text(chat.profile, tier, self._principals))
+            self._status = hui.hint("").classes("shrink-0").mark("chat-status")
+            self._controls = ui.row().classes("items-center gap-0 no-wrap shrink-0")
+
+    def _draw_title(self, conversation: Conversation | None, admin: bool) -> None:
         """The conversation's name; an admin renames it in place."""
-        with ui.row().classes("w-full items-center gap-1 no-wrap"):
-            if self._renaming and admin:
-                field = (
-                    ui.input(value=conversation.title or conversation.name)
-                    .props(f"dense autofocus maxlength={TITLE_MAX}")
-                    .classes("flex-1 text-sm")
-                    .mark("chat-title-input")
-                )
-                field.on("keydown.enter", lambda: self._rename(conversation, str(field.value or "")))
-                field.on("keydown.esc", self._stop_renaming)
-                hui.icon_action(
-                    "check",
-                    tooltip="Save the name",
-                    on_click=lambda: self._rename(conversation, str(field.value or "")),
-                ).mark("chat-title-save")
-                hui.icon_action(hui.icon.close, tooltip="Keep the name", on_click=self._stop_renaming)
-                return
-            self._title = (
-                ui.label(conversation.name).classes("text-sm font-medium truncate").mark("chat-title")
+        if conversation is None:
+            hui.hint("No conversation open").classes("flex-1 min-w-0 truncate").mark("chat-no-title")
+            return
+        if self._renaming and admin:
+            field = (
+                ui.input(value=conversation.title or conversation.name)
+                .props(f"dense autofocus maxlength={TITLE_MAX}")
+                .classes("flex-1 min-w-0 text-sm")
+                .mark("chat-title-input")
             )
-            if admin:
+            field.on("keydown.enter", lambda: self._rename(conversation, str(field.value or "")))
+            field.on("keydown.esc", self._stop_renaming)
+            hui.icon_action(
+                "check",
+                tooltip="Save the name",
+                on_click=lambda: self._rename(conversation, str(field.value or "")),
+            ).mark("chat-title-save")
+            hui.icon_action(hui.icon.close, tooltip="Keep the name", on_click=self._stop_renaming)
+            return
+        self._title = (
+            ui.label(conversation.name).classes("text-sm font-medium truncate min-w-0").mark("chat-title")
+        )
+        if admin:
+            hui.icon_action(
+                hui.icon.edit,
+                tooltip="Rename the conversation; empty gives back its automatic name",
+                on_click=self._start_renaming,
+            ).mark("chat-rename")
+        ui.element("div").classes("flex-1")
+
+    def _draw_controls(self, chat: Chat) -> None:
+        """Start or stop, the picker, and copy; drawn again when the agent starts or stops."""
+        if self._controls is None:
+            return
+        self._controls.clear()
+        with self._controls:
+            if self._is_admin():
+                if chat.alive:
+                    hui.icon_action("stop", tooltip="Stop the agent", on_click=self._stop).mark("chat-stop")
+                else:
+                    hui.icon_action("play_arrow", tooltip="Start the agent", on_click=self._restart).mark(
+                        "chat-restart"
+                    )
                 hui.icon_action(
-                    hui.icon.edit,
-                    tooltip="Rename the conversation; empty gives back its automatic name",
-                    on_click=self._start_renaming,
-                ).mark("chat-rename")
+                    "history",
+                    tooltip="Start or continue a conversation",
+                    on_click=self._toggle_picker,
+                ).mark("chat-history")
+            if chat.conversation is not None:
+                hui.icon_action(
+                    hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
+                ).mark("chat-copy")
 
     def _draw_picker(self, chat: Chat) -> None:
         """New conversation, or one of the agent's stored ones: the open project's first."""
@@ -342,6 +376,9 @@ class ChatEditor(BaseEditor):
             return
         if self._status is not None:
             self._status.set_text(_STATUS_TEXT.get(chat.status, chat.status))
+        if chat.alive != self._controls_shown:
+            self._draw_controls(chat)
+            self._controls_shown = chat.alive
         if self._title is not None and chat.conversation is not None:
             self._title.set_text(chat.conversation.name)
         if self._list is None:
@@ -477,14 +514,6 @@ class ChatEditor(BaseEditor):
                 hui.hint(LOCAL_ONLY_TEXT).mark("chat-local-only")
             with ui.row().classes("w-full items-center gap-1"):
                 if self._is_admin():
-                    if chat.alive:
-                        ui.button("Stop agent", on_click=self._stop).props("flat dense no-caps").mark(
-                            "chat-stop"
-                        ).tooltip("End the agent's process")
-                    else:
-                        ui.button("Start again", on_click=self._restart).props("flat dense no-caps").mark(
-                            "chat-restart"
-                        )
                     model = chat.model
                     if model is not None and chat.status in (READY, RUNNING):
                         hui.select_field(

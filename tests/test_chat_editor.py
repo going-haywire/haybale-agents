@@ -64,26 +64,79 @@ async def test_with_no_agent_running_it_says_who_starts_one(user: User, state: C
 
 
 @pytest.mark.anyio
-async def test_with_authentication_off_it_warns_that_the_agent_is_unbounded(
+async def test_with_authentication_off_the_header_tags_the_agent_admin_and_says_why(
     user: User, state: ChatState
 ) -> None:
     await started(state, "scripted")
     try:
         await _open(user, state, principal=None)
-        await user.should_see(marker="chat-auth-off")
+        await user.should_see("admin", marker="chat-tier")
+        await user.should_see(content="Authentication is off: every agent acts as admin.")
     finally:
         await stop_all(state)
 
 
 @pytest.mark.anyio
-async def test_with_authentication_on_there_is_no_warning(user: User, state: ChatState) -> None:
-    await started(state, "scripted")
+async def test_with_authentication_on_the_header_tags_the_agent_with_its_principals_tier(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    state.profiles_path.write_text(TWO, encoding="utf-8")
+    await started(state, "viewer")
     try:
-        await _open(user, state, principal="admin")
-        await user.should_see("as chat-test")
-        await user.should_not_see(marker="chat-auth-off")
+        await _open(user, state, principal="ada")
+        await user.should_see("view", marker="chat-tier")
+        await user.should_see(content="that of its principal chat-view.")
+        await user.should_see("as chat-view", marker="chat-where")
     finally:
         await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_the_header_names_the_conversation_and_the_sub_tab_the_agent(
+    user: User, state: ChatState
+) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state)
+        user.find(marker="chat-prompt").type("hello agent")
+        user.find(marker="chat-send").click()
+        await until(lambda: chat.status == READY and "hello agent" in last_text(chat))
+        await user.should_see("hello agent", marker="chat-title")
+        assert "Scripted" in _texts(user, "chat-tab-scripted")
+        assert "Scripted" not in _texts(user, "chat-header")
+        assert "chat-rename" in _marks(user, "chat-header")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_an_admin_stops_and_starts_the_agent_from_the_header(user: User, state: ChatState) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state)
+        assert "chat-stop" in _marks(user, "chat-header")
+        assert "chat-stop" not in _marks(user, "chat-footer")
+        user.find(marker="chat-stop").click()
+        await until(lambda: not chat.alive)
+        await user.should_see(marker="chat-restart")
+        await user.should_not_see(marker="chat-stop")
+        user.find(marker="chat-restart").click()
+        await until(lambda: chat.status == READY)
+        await user.should_see(marker="chat-stop")
+    finally:
+        await stop_all(state)
+
+
+def _within(user: User, marker: str) -> list[ui.element]:
+    return [e for root in user.find(marker=marker).elements for e in root.descendants()]
+
+
+def _texts(user: User, marker: str) -> list[str]:
+    return [str(getattr(e, "text", "")) for e in _within(user, marker)]
+
+
+def _marks(user: User, marker: str) -> set[str]:
+    return {m for e in _within(user, marker) for m in e._markers}
 
 
 @pytest.mark.anyio

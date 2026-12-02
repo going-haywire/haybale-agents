@@ -3,6 +3,11 @@
 The chat shows the agent's answer as it streams, its thinking, and every tool call with its
 input and result. **Cancel** stops the running turn.
 
+Its sub-tab names the agent. Its header names the open conversation (an admin renames it
+with the pencil), then the agent's tier tag, its status, and the buttons: ▶ or ■ to start or
+stop the agent (admins), the picker (admins), and copy as Markdown. Below the header, one
+line says which agent version runs, as which principal, and in which folder.
+
 ## The model
 
 When the harness offers a choice of models, an admin picks one in the **Model** menu at the
@@ -28,7 +33,7 @@ a time.
   conversation or continues a stored one, the open project's first. Continuing stops the
   open conversation, which stays stored.
 - **The list in the Agents editor.** Under each agent's row, `▸ n conversations` unfolds the
-  same list: continue (▶) or stop (■), and in its ☰ menu copy as Markdown, rename, delete.
+  same list: continue (▶) or stop (■), and in its ⋯ menu copy as Markdown, rename, delete.
   The conversation open in the agent's chat is marked green at its left edge, as is the row
   of an agent that runs.
 - **Picking up.** A continued conversation picks up the agent's own session where the agent
@@ -42,8 +47,9 @@ a time.
 ## Who sees a chat
 
 A user sees an agent's tab when their tier is at least the agent's: the tag on the agent's
-row in the Agents editor (`view`, `edit`, `admin`…), its principal's tier, raised to `edit`
-while its own tools are open. A user may write to it (send prompts, answer permission
+row in the Agents editor and in its chat's header (`view`, `edit`, `admin`…), its
+principal's tier, raised to `edit` while its own tools are open. With authentication off,
+every agent is `admin` and may use every studio tool. A user may write to it (send prompts, answer permission
 cards, cancel) unless the profile is *local only* (*Write from this machine only* in the
 profile) and their browser is on another machine: then they read along. Starting,
 stopping and closing are an admin's acts.
