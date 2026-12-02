@@ -179,12 +179,48 @@ and ``load_skill``, which reads the skills' own files."""
 _YAML_SCALAR = re.compile(r"^[A-Za-z0-9_.:/@+-]+$")
 
 
+def _yaml_value(line: str) -> str:
+    """The plain scalar after the first ``:`` of ``line``, without quotes or a comment."""
+    found = re.match(r"[^:]*:[ \t]*[\"']?([^\"'\n#]*?)[\"']?[ \t]*(?:#.*)?$", line)
+    return found.group(1).strip() if found else ""
+
+
+def _goose_model(user_config: str) -> dict[str, str]:
+    """``GOOSE_PROVIDER`` and ``GOOSE_MODEL`` from goose's newer layout (1.5x and later).
+
+    ``goose configure`` writes ``active_provider: ollama`` and the model under
+    ``providers: ollama: model:``, no longer the two top-level keys. Read as text: only those
+    two values, nothing nested deeper.
+    """
+    lines = user_config.splitlines()
+    provider = next((_yaml_value(line) for line in lines if line.startswith("active_provider:")), "")
+    if not provider:
+        return {}
+    model, inside, current = "", False, ""
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent == 0:
+            inside = line.split(":", 1)[0] == "providers"
+            continue
+        if not inside:
+            continue
+        if indent <= 2:
+            current = line.strip().split(":", 1)[0].strip("\"'")
+        elif current == provider and line.strip().startswith("model:"):
+            model = _yaml_value(line.strip())
+            break
+    return {"GOOSE_PROVIDER": provider, "GOOSE_MODEL": model}
+
+
 def goose_config(user_config: str | None, profile: AgentProfile) -> str:
     """Return the ``config.yaml`` a locked goose runs with: the user's model, no extensions."""
     lines = [f"# Written by haybale-agents for the agent {profile.name}: goose with its own tools locked."]
+    newer = _goose_model(user_config or "")
     for key in GOOSE_KEPT:
-        found = re.search(rf"(?m)^{key}:[ \t]*[\"']?([^\"'\n#]*?)[\"']?[ \t]*(?:#.*)?$", user_config or "")
-        value = found.group(1).strip() if found else ""
+        found = re.search(rf"(?m)^{key}:.*$", user_config or "")
+        value = _yaml_value(found.group(0)) if found else newer.get(key, "")
         if value and _YAML_SCALAR.match(value):
             lines.append(f"{key}: {json.dumps(value)}")
     lines.append("extensions:")

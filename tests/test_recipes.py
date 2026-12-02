@@ -399,3 +399,21 @@ def test_a_continued_conversation_gets_the_recipe_again(
         await again.wait_idle()
 
     asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_goose_keeps_the_model_of_goose_configures_newer_layout() -> None:
+    user = (
+        "OLLAMA_HOST: localhost\nactive_provider: ollama\nproviders:\n  openai:\n    model: gpt-x\n"
+        "  ollama:\n    enabled: true\n    model: qwen3:8b\n    configured: true\nGOOSE_MODE: auto\n"
+    )
+    written = goose_config(user, _profile(recipe="goose"))
+    assert 'GOOSE_PROVIDER: "ollama"' in written
+    assert 'GOOSE_MODEL: "qwen3:8b"' in written
+    assert 'OLLAMA_HOST: "localhost"' in written
+    assert "gpt-x" not in written and "GOOSE_MODE:" not in written
+
+
+def test_goose_prefers_the_top_level_keys_when_both_layouts_are_there() -> None:
+    user = "GOOSE_MODEL: kept\nactive_provider: ollama\nproviders:\n  ollama:\n    model: other\n"
+    written = goose_config(user, _profile(recipe="goose"))
+    assert 'GOOSE_MODEL: "kept"' in written and 'GOOSE_PROVIDER: "ollama"' in written
