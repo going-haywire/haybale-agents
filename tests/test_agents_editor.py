@@ -473,9 +473,27 @@ async def test_the_menu_makes_the_agents_folder_a_user_volume_it_never_removes(
     assert volume.location == folder and folder.is_dir()
     await user.should_see(marker="agent-volume-viewer")  # the menu now names it
     get_volume_store().remove("user:volume:agent-viewer")  # the user deletes it in the Volumes editor
+    _menu(user, "agent-menu-viewer").open()  # no signal says so: the menu asks when it opens
+    await user.should_see(marker="agent-make-volume-viewer")
+    await user.should_not_see(marker="agent-volume-viewer")
     state.delete_profile("viewer")
     assert folder.is_dir()  # deleting the agent leaves its folder
     assert not [v for v in list_volumes() if v.key == "user:volume:agent-viewer"]
+
+
+@pytest.mark.anyio
+async def test_a_menu_closes_after_its_command(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    menu = _menu(user, "agent-menu-viewer")
+    menu.open()
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see(marker="agent-dialog")
+    assert menu.value is False
+
+
+def _menu(user: User, mark: str) -> ui.menu:
+    """Return the menu of the ☰ button marked ``mark``."""
+    return next(e for e in _element(user, mark).descendants() if isinstance(e, ui.menu))
 
 
 def test_a_folder_volume_is_found_by_its_location_and_never_made_twice(chat_home: Path) -> None:

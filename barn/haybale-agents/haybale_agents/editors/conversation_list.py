@@ -23,6 +23,7 @@ from nicegui import ui
 
 from haybale_agents.chat.history import TITLE_MAX, Conversation, HistoryError, Listing
 from haybale_agents.chat.transcript import transcript_markdown
+from haybale_agents.editors.row_menu import row_menu
 from haywire.api.workbench import confirm_modal, hui
 
 if TYPE_CHECKING:
@@ -180,36 +181,26 @@ class ConversationList:
                         "Start the agent on it" if is_open else "Continue it in its chat",
                         lambda c=conversation: on_continue(c),
                     ).mark(f"{self.row_mark}-continue-{cid}")
-            with (
-                ui.button(icon="menu")
-                .props("flat round dense size=sm")
-                .classes("shrink-0")
-                .on("click.stop", lambda _e: None)
-                .tooltip("More")
-                .mark(f"{self.row_mark}-menu-{cid}")
-            ):
-                with hui.menu():
-                    if self.mode != PICK:
-                        hui.menu_row(
-                            "Copy as Markdown",
-                            icon=hui.icon.copy,
-                            on_click=lambda c=conversation: self._copy(c),
-                        ).mark(f"{self.row_mark}-copy-{cid}")
-                    if self.mode == MANAGE:
-                        hui.menu_row(
-                            "Rename",
-                            icon=hui.icon.edit,
-                            tooltip="Empty gives back its automatic name",
-                            on_click=lambda c=conversation: self._start_renaming(c),
-                        ).mark(f"{self.row_mark}-rename-{cid}")
+            with row_menu(f"{self.row_mark}-menu-{cid}"):
+                if self.mode != PICK:
                     hui.menu_row(
-                        "Delete",
-                        icon=hui.icon.delete,
-                        tooltip="Delete this conversation, for everyone",
-                        on_click=lambda c=conversation: self._confirm_delete(
-                            state, c, chat=chat, label=label
-                        ),
-                    ).mark(f"{self.row_mark}-delete-{cid}")
+                        "Copy as Markdown",
+                        icon=hui.icon.copy,
+                        on_click=lambda c=conversation: self._copy(c),
+                    ).mark(f"{self.row_mark}-copy-{cid}")
+                if self.mode == MANAGE:
+                    hui.menu_row(
+                        "Rename",
+                        icon=hui.icon.edit,
+                        tooltip="Empty gives back its automatic name",
+                        on_click=lambda c=conversation: self._start_renaming(c),
+                    ).mark(f"{self.row_mark}-rename-{cid}")
+                hui.menu_row(
+                    "Delete",
+                    icon=hui.icon.delete,
+                    tooltip="Delete this conversation, for everyone",
+                    on_click=lambda c=conversation: self._confirm_delete(state, c, chat=chat, label=label),
+                ).mark(f"{self.row_mark}-delete-{cid}")
 
     def _draw_rename(self, state: ChatState, conversation: Conversation) -> None:
         cid = conversation.id

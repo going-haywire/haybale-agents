@@ -45,6 +45,7 @@ from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
 from haybale_agents.editors.guide_editor import open_guide
+from haybale_agents.editors.row_menu import on_open, row_menu
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haybale_agents.states.llm_state import LlmState
@@ -261,38 +262,36 @@ class AgentsEditor(BaseEditor):
     def _row_menu(self, profile: AgentProfile, chat: Chat | None) -> None:
         """The row's menu: its chat, edit, and a volume for its own folder."""
         name = profile.name
-        with (
-            ui.button(icon="menu")
-            .props("flat round dense size=sm")
-            .classes("shrink-0")
-            .tooltip("More")
-            .mark(f"agent-menu-{name}")
-        ):
-            with hui.menu():
-                if chat is not None:
-                    hui.menu_row("Open its chat", icon="forum", on_click=lambda n=name: self._show(n)).mark(
-                        f"agent-chat-{name}"
-                    )
-                hui.menu_row("Edit", icon=hui.icon.edit, on_click=lambda p=profile: self._open_edit(p)).mark(
-                    f"agent-edit-{name}"
+        with row_menu(f"agent-menu-{name}") as menu:
+            if chat is not None:
+                hui.menu_row("Open its chat", icon="forum", on_click=lambda n=name: self._show(n)).mark(
+                    f"agent-chat-{name}"
                 )
-                if not profile.uses_own_folder:
-                    return
-                volume = folder_volume(profile)
-                if volume is None:
-                    hui.menu_row(
-                        "Make its folder a volume",
-                        icon="create_new_folder",
-                        tooltip=f"A volume of yours at {own_folder(name)}, to see or move in the Volumes editor",
-                        on_click=lambda p=profile: self._make_volume(p),
-                    ).mark(f"agent-make-volume-{name}")
-                else:
-                    hui.menu_row(
-                        f"Its folder is the volume {volume.label}",
-                        icon="folder",
-                        enabled=False,
-                        tooltip=volume.key,
-                    ).mark(f"agent-volume-{name}")
+            hui.menu_row("Edit", icon=hui.icon.edit, on_click=lambda p=profile: self._open_edit(p)).mark(
+                f"agent-edit-{name}"
+            )
+            if profile.uses_own_folder:
+                # Asked each time the menu opens: the user changes volumes in the Volumes editor.
+                on_open(menu, lambda p=profile: self._volume_item(p))
+
+    def _volume_item(self, profile: AgentProfile) -> None:
+        """The menu's item for the agent's own folder: make it a volume, or the volume it is."""
+        name = profile.name
+        volume = folder_volume(profile)
+        if volume is None:
+            hui.menu_row(
+                "Make its folder a volume",
+                icon="create_new_folder",
+                tooltip=f"A volume of yours at {own_folder(name)}, to see or move in the Volumes editor",
+                on_click=lambda p=profile: self._make_volume(p),
+            ).mark(f"agent-make-volume-{name}")
+        else:
+            hui.menu_row(
+                f"Its folder is the volume {volume.label}",
+                icon="folder",
+                enabled=False,
+                tooltip=volume.key,
+            ).mark(f"agent-volume-{name}")
 
     # ------------------------------------------------------------------
     # The dialog
