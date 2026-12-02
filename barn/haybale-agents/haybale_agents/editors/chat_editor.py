@@ -202,7 +202,13 @@ class ChatEditor(BaseEditor):
                 self._draw_header(chat, admin)
                 with ui.column().classes("w-full gap-0 px-3 py-1"):
                     self._where = hui.hint("").mark("chat-where")
-                self._scroll = ui.scroll_area().classes("flex-1 w-full")
+                # The content keeps the slot's width: a wide code block or table scrolls
+                # inside its own message instead of widening every line of the chat.
+                self._scroll = (
+                    ui.scroll_area()
+                    .classes("flex-1 w-full")
+                    .props('content-style="width: 100%" content-active-style="width: 100%"')
+                )
                 if picking:
                     with self._scroll:
                         self._draw_picker(chat)
@@ -453,9 +459,9 @@ class ChatEditor(BaseEditor):
             return None
         if entry.kind == THOUGHT:
             hui.hint("Thinking")
-            return ui.markdown(entry.text).classes("w-full text-xs hw-text-dim").mark("chat-thought")
+            return _markdown(entry.text, "text-xs hw-text-dim").mark("chat-thought")
         assert entry.kind == AGENT
-        return ui.markdown(entry.text).classes("w-full text-sm").mark("chat-agent")
+        return _markdown(entry.text, "text-sm").mark("chat-agent")
 
     def _render_tool(self, entry: ToolEntry) -> None:
         with ui.column().classes("w-full gap-0").mark("chat-tool"):
@@ -805,3 +811,13 @@ class ChatEditor(BaseEditor):
     def cleanup(self) -> None:
         self._context = None
         self._reset()
+
+
+def _markdown(text: str, classes: str) -> ui.markdown:
+    """An agent's Markdown, sized for the aside.
+
+    ``hw-doc`` (core's shell, after haywire-core 0.6.8) keeps headings near body size and
+    gives code blocks a surface that scrolls sideways; ``overflow-x`` keeps any other wide
+    element, a table for one, inside the message.
+    """
+    return ui.markdown(text).classes(f"w-full {classes} hw-doc").style("overflow-x: auto; min-width: 0;")
