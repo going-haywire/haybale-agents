@@ -428,6 +428,8 @@ class AgentsEditor(BaseEditor):
                     model_runs=model_runs.value or None,
                     model_by=(model_by.value or "").strip(),
                     recipe=str(recipe.value) or None,
+                    # The model chosen in the chat stays while the harness does.
+                    model=profile.model if profile is not None and parts == profile.command else None,
                 )
                 self._save(dialog, error, written, new=new)
 

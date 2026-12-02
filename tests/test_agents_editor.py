@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -214,6 +215,27 @@ async def test_with_authentication_off_the_principal_is_typed(user: User, state:
     viewer = load_profiles(state.profiles_path)[0]
     assert viewer.local_only is False
     assert viewer.own_tools == LOCKED  # unchanged fields stay
+
+
+@pytest.mark.anyio
+async def test_editing_keeps_the_model_chosen_in_the_chat_while_the_command_stays(
+    user: User, state: ChatState
+) -> None:
+    viewer = state.profile("viewer")
+    assert viewer is not None
+    state.save_profile(replace(viewer, model="large"))
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-dialog-local-only").click()
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: load_profiles(state.profiles_path)[0].local_only is False)
+    assert load_profiles(state.profiles_path)[0].model == "large"
+
+    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-dialog-command").clear().type("other-agent acp")
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: load_profiles(state.profiles_path)[0].command == ("other-agent", "acp"))
+    assert load_profiles(state.profiles_path)[0].model is None  # another harness, its own models
 
 
 @pytest.mark.anyio
