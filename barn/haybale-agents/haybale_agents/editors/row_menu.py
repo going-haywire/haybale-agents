@@ -1,4 +1,4 @@
-"""The ⋯ menu at the end of a row in the Agents editor: an agent's, or a conversation's."""
+"""The ⋮ menu at the end of a row: an agent's, a conversation's, or the chat's header."""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ from haywire.api.workbench import hui
 
 @contextmanager
 def row_menu(mark: str) -> Iterator[ui.menu]:
-    """Draw the ⋯ button marked ``mark`` and enter its menu.
+    """Draw the ⋮ button marked ``mark`` and enter its menu.
 
     A ``hui.menu_row`` drawn inside closes the menu after its command, as in core's
     menus. The click does not reach the row beneath, which may be clickable itself.
     """
     with (
-        ui.button(icon="more_horiz")
+        ui.button(icon="more_vert")
         .props("flat round dense size=sm")
         .classes("shrink-0")
         .on("click.stop", lambda _e: None)

@@ -53,6 +53,7 @@ from haybale_agents.editors.conversation_list import (
     confirm_open,
     conversation_markdown,
 )
+from haybale_agents.editors.row_menu import row_menu
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haywire.api.workbench import (
@@ -80,7 +81,7 @@ LOCAL_ONLY_TEXT = "Only sessions on the studio's machine can write to this agent
 _STATUS_TEXT = {
     STOPPED: "Stopped",
     STARTING: "Starting…",
-    READY: "Ready",
+    READY: "",  # the usual state, so nothing to say
     RUNNING: "Working…",
     FAILED: "Failed",
 }
@@ -109,16 +110,16 @@ class ChatEditor(BaseEditor):
     harness keeps its own tools. *Send* asks the agent; while it works, *Cancel*
     asks it to stop. When it asks for permission, a card shows the options it
     offers; nothing is answered for you. A profile marked *local only* takes prompts
-    and answers only from a browser on the studio's machine. Admins stop an agent
-    or close its chat here, and start agents in the Agents editor. The copy button
-    puts the conversation on the clipboard as Markdown. The agent's own tools
+    and answers only from a browser on the studio's machine. Admins start or stop
+    an agent (▶/■ in the header) or close its chat here. The header's ⋮ menu
+    copies the conversation to the clipboard as Markdown. The agent's own tools
     (shell, files, web) are the harness's: the chat shows what the agent reports,
     but cannot stop what it does outside the studio.
 
     Conversations are stored and shared by everyone who sees the agent. Admins pick
     one with the history button (a new one, or one to continue, picked up by the
-    agent where it can, else shown while the agent starts fresh), rename it with the
-    pencil, and delete one from the picker; the Agents editor lists them under each
+    agent where it can, else shown while the agent starts fresh), rename it from the
+    header's ⋮ menu, and delete one from the picker; the Agents editor lists them under each
     agent's row too. Closing a chat keeps its conversation.
     """
 
@@ -275,18 +276,13 @@ class ChatEditor(BaseEditor):
             hui.icon_action(hui.icon.close, tooltip="Keep the name", on_click=self._stop_renaming)
             return
         self._title = (
-            ui.label(conversation.name).classes("text-sm font-medium truncate min-w-0").mark("chat-title")
+            ui.label(conversation.name)
+            .classes("text-sm font-medium truncate flex-1 min-w-0")
+            .mark("chat-title")
         )
-        if admin:
-            hui.icon_action(
-                hui.icon.edit,
-                tooltip="Rename the conversation; empty gives back its automatic name",
-                on_click=self._start_renaming,
-            ).mark("chat-rename")
-        ui.element("div").classes("flex-1")
 
     def _draw_controls(self, chat: Chat) -> None:
-        """Start or stop, the picker, and copy; drawn again when the agent starts or stops."""
+        """Start or stop, the picker, and the menu (rename, copy); drawn again when the agent starts or stops."""
         if self._controls is None:
             return
         self._controls.clear()
@@ -304,9 +300,17 @@ class ChatEditor(BaseEditor):
                     on_click=self._toggle_picker,
                 ).mark("chat-history")
             if chat.conversation is not None:
-                hui.icon_action(
-                    hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
-                ).mark("chat-copy")
+                with row_menu("chat-menu"):
+                    if self._is_admin():
+                        hui.menu_row(
+                            "Rename",
+                            icon=hui.icon.edit,
+                            tooltip="Empty gives back its automatic name",
+                            on_click=self._start_renaming,
+                        ).mark("chat-rename")
+                    hui.menu_row("Copy as Markdown", icon=hui.icon.copy, on_click=self._copy).mark(
+                        "chat-copy"
+                    )
 
     def _draw_picker(self, chat: Chat) -> None:
         """New conversation, or one of the agent's stored ones: the open project's first."""
@@ -375,7 +379,9 @@ class ChatEditor(BaseEditor):
         if chat is None:
             return
         if self._status is not None:
-            self._status.set_text(_STATUS_TEXT.get(chat.status, chat.status))
+            text = _STATUS_TEXT.get(chat.status, chat.status)
+            self._status.set_text(text)
+            self._status.set_visibility(bool(text))
         if chat.alive != self._controls_shown:
             self._draw_controls(chat)
             self._controls_shown = chat.alive

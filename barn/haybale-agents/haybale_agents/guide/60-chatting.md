@@ -3,10 +3,15 @@
 The chat shows the agent's answer as it streams, its thinking, and every tool call with its
 input and result. **Cancel** stops the running turn.
 
-Its sub-tab names the agent. Its header names the open conversation (an admin renames it
-with the pencil), then the agent's tier tag, its status, and the buttons: ▶ or ■ to start or
-stop the agent (admins), the picker (admins), and copy as Markdown. Below the header, one
-line says which agent version runs, as which principal, and in which folder.
+Its sub-tab names the agent. Its header names the open conversation, then shows the
+agent's tier tag, its status while it is not simply ready (*Starting…*, *Working…*,
+*Stopped*, *Failed*), and the buttons: ▶ or ■ to start or stop the agent and the picker
+(admins), and ⋮ with *Rename* (admins) and *Copy as Markdown*. Below the header, one line
+says which agent version runs, as which principal, and in which folder.
+
+The lines in italics, such as *Starting Claude Code…* or what a recipe turned off, are
+Haywire's notes to you. The agent never receives them; they are kept with the
+conversation and copied with it.
 
 ## The model
 
@@ -33,7 +38,7 @@ a time.
   conversation or continues a stored one, the open project's first. Continuing stops the
   open conversation, which stays stored.
 - **The list in the Agents editor.** Under each agent's row, `▸ n conversations` unfolds the
-  same list: continue (▶) or stop (■), and in its ⋯ menu copy as Markdown, rename, delete.
+  same list: continue (▶) or stop (■), and in its ⋮ menu copy as Markdown, rename, delete.
   The conversation open in the agent's chat is marked green at its left edge, as is the row
   of an agent that runs.
 - **Picking up.** A continued conversation picks up the agent's own session where the agent

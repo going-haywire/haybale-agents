@@ -104,7 +104,7 @@ async def test_the_header_names_the_conversation_and_the_sub_tab_the_agent(
         await user.should_see("hello agent", marker="chat-title")
         assert "Scripted" in _texts(user, "chat-tab-scripted")
         assert "Scripted" not in _texts(user, "chat-header")
-        assert "chat-rename" in _marks(user, "chat-header")
+        assert {"chat-menu", "chat-rename", "chat-copy"} <= _marks(user, "chat-header")
     finally:
         await stop_all(state)
 
@@ -151,7 +151,7 @@ async def test_send_shows_the_agents_answer(
         await until(lambda: chat.status == READY and "hello agent" in last_text(chat))
         await user.should_see(marker="chat-agent", content="hello agent")
         await user.should_see(marker="chat-user")
-        await user.should_see("Ready")
+        await user.should_not_see("Ready")  # the usual state says nothing
         assert editor._prompt is not None and editor._prompt.value == ""
         copied: list[str] = []
 

@@ -15,7 +15,7 @@ The studio's own tools are the same everywhere: the bridge, capped by the princi
 Each agent has a folder of its own, `~/.haywire/db/haybale_agents/volumes/<name>`, made when
 it starts (again, if someone removed it). It is a plain folder, not a volume: the Volumes
 editor does not show it. To see or move it there, or to point something else at it, choose
-**Make its folder a volume** in the agent's menu (⋯ on its row). That makes a volume of
+**Make its folder a volume** in the agent's menu (⋮ on its row). That makes a volume of
 yours, `user:volume:agent-<name>`: you rename, move or delete it in the Volumes editor like
 any other, and deleting the agent leaves it alone. (A Volumes editor that is open already
 shows it after a reload of the page.) The agent keeps starting in its own
@@ -64,7 +64,7 @@ you trust.
 
 ## Changing it
 
-Edit the profile (**Edit** in the ⋯ menu on its row). A change takes effect when the agent
+Edit the profile (**Edit** in the ⋮ menu on its row). A change takes effect when the agent
 starts again.
 
 The row says it in short: *tools open*, *tools locked* or *tools sandboxed* in its own
