@@ -76,7 +76,7 @@ ICON = "forum"
 
 HEADER_BORDER = "border-bottom: 1px solid var(--hw-border);"
 
-LOCAL_ONLY_TEXT = "Only sessions on the studio's machine can write to this agent."
+LOCAL_ONLY_TEXT = "Only for local users: your browser is on another machine, so you read along."
 
 _STATUS_TEXT = {
     STOPPED: "Stopped",
@@ -109,8 +109,8 @@ class ChatEditor(BaseEditor):
     An agent counts as its principal's tier, and as at least ``edit`` when its
     harness keeps its own tools. *Send* asks the agent; while it works, *Cancel*
     asks it to stop. When it asks for permission, a card shows the options it
-    offers; nothing is answered for you. A profile marked *local only* takes prompts
-    and answers only from a browser on the studio's machine. Admins start or stop
+    offers; nothing is answered for you. A profile *only for local users* takes
+    prompts and answers only from a browser on the studio's machine. Admins start or stop
     an agent (▶/■ in the header) or close its chat here. The header's ⋮ menu
     copies the conversation to the clipboard as Markdown. The agent's own tools
     (shell, files, web) are the harness's: the chat shows what the agent reports,
@@ -141,7 +141,9 @@ class ChatEditor(BaseEditor):
         self._where: ui.label | None = None
         self._prompt: ui.textarea | None = None
         self._views: dict[str, tuple[int, ui.element, ui.markdown | None]] = {}
-        self._footer_shown: tuple[str, bool] | None = None
+        self._footer_shown: tuple[object, ...] | None = None
+        self._notes_dismissed: dict[str, int] = {}
+        """Per chat, the start whose notes this session dismissed (``Chat.starts``)."""
         self._tab_shown: tuple[int, bool] | None = None
         self._picking = False
         """This session's admin opened the picker over the conversation."""
@@ -411,7 +413,14 @@ class ChatEditor(BaseEditor):
                     text = self._render(entry, holder)
                 self._views[entry.id] = (entry.rev, holder, text)
                 added = True
-        footer = (chat.status, chat.cancelling, chat.model)
+        footer = (
+            chat.status,
+            chat.cancelling,
+            chat.model,
+            chat.starts,
+            len(chat.start_notes),
+            self._notes_dismissed.get(chat.id),
+        )
         if footer != self._footer_shown:
             self._draw_footer(chat)
             self._footer_shown = footer
@@ -500,12 +509,31 @@ class ChatEditor(BaseEditor):
             with hui.expansion_section("The agent's log", default_open=False):
                 hui.code_snippet(entry.detail, copyable=True)
 
+    def _draw_notes(self, chat: Chat) -> None:
+        """What the agent's last start found, above the prompt until this session dismisses it."""
+        with hui.box(gap="gap-0").mark("chat-notes"):
+            with ui.row().classes("w-full items-start no-wrap gap-1"):
+                with ui.column().classes("flex-1 min-w-0 gap-0.5"):
+                    for note in chat.start_notes:
+                        hui.subject(note.text, tone=_NOTICE_TONES.get(note.tone)).classes(
+                            "text-xs whitespace-normal break-words"
+                        ).mark(f"chat-note-{note.tone}")
+                hui.icon_action(
+                    hui.icon.close, tooltip="Dismiss", on_click=lambda: self._dismiss_notes(chat)
+                ).mark("chat-notes-dismiss")
+
+    def _dismiss_notes(self, chat: Chat) -> None:
+        self._notes_dismissed[chat.id] = chat.starts
+        self._sync()
+
     def _draw_footer(self, chat: Chat) -> None:
         if self._footer is None:
             return
         draft = self._prompt.value if self._prompt is not None else ""
         self._footer.clear()
         with self._footer:
+            if chat.start_notes and self._notes_dismissed.get(chat.id) != chat.starts:
+                self._draw_notes(chat)
             if self._can_write:
                 self._prompt = (
                     ui.textarea(placeholder="Ask the agent… (Ctrl+Enter sends)", value=draft)

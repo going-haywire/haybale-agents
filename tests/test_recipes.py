@@ -301,11 +301,11 @@ def test_the_recipe_reaches_the_agent_through_its_environment_and_session(
         if locked:
             assert report["env"]["SCRIPTED_LOCK"] == "on for scripted"
             assert report["meta"] == {"locked": True}
-            assert any("Haywire's Scripted recipe turned off" in n.text for n in _notices(chat))
+            assert any("Haywire's Scripted recipe turned off" in n.text for n in chat.start_notes)
         else:
             assert report["env"]["SCRIPTED_LOCK"] is None
             assert report["meta"] is None
-            assert any("are open" in n.text for n in _notices(chat))
+            assert any("are open" in n.text for n in chat.start_notes)
         chat.stop()
         await chat.wait_idle()
 
@@ -332,7 +332,7 @@ def test_a_recipe_that_names_the_session_titles_it_and_the_conversation_keeps_it
         await until(lambda: chat.status in (READY, FAILED))
         assert chat.status == READY, [n.text for n in _notices(chat)]
         report = await _report(chat)
-        warned = any("could not be given a title" in n.text for n in _notices(chat))
+        warned = any("could not be given a title" in n.text for n in chat.start_notes)
         if takes_title:
             assert report["title"] == SESSION_TITLE and not warned
         else:

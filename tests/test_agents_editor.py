@@ -219,6 +219,16 @@ async def test_with_authentication_off_the_principal_is_typed(user: User, state:
 
 
 @pytest.mark.anyio
+async def test_the_dialog_says_who_may_write_to_the_agent(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see("Only for local users")
+    await user.should_see("Only a browser on the studio's machine", marker="agent-dialog-local-text")
+    user.find(marker="agent-dialog-local-only").click()
+    await user.should_see("Everyone who sees the agent", marker="agent-dialog-local-text")
+
+
+@pytest.mark.anyio
 async def test_editing_keeps_the_model_chosen_in_the_chat_while_the_command_stays(
     user: User, state: ChatState
 ) -> None:

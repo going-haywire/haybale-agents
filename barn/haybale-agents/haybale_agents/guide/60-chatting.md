@@ -9,9 +9,12 @@ agent's tier tag, its status while it is not simply ready (*Starting…*, *Worki
 (admins), and ⋮ with *Rename* (admins) and *Copy as Markdown*. Below the header, one line
 says which agent version runs, as which principal, and in which folder.
 
-The lines in italics, such as *Starting Claude Code…* or what a recipe turned off, are
-Haywire's notes to you. The agent never receives them; they are kept with the
-conversation and copied with it.
+What the agent's start found (its version and folder, what its recipe turned off, a
+warning such as a model it no longer offers) shows in a box above the prompt until you
+dismiss it (×); it is not kept with the conversation. The lines in italics in the
+conversation are Haywire's notes on what happened in it: a stop, an error, a model
+switched, a start that does not know what came before. They are kept with the
+conversation and copied with it. The agent receives neither.
 
 ## The model
 
@@ -54,9 +57,9 @@ a time.
 A user sees an agent's tab when their tier is at least the agent's: the tag on the agent's
 row in the Agents editor and in its chat's header (`view`, `edit`, `admin`…), its
 principal's tier, raised to `edit` while its own tools are open. With authentication off,
-every agent is `admin` and may use every studio tool. A user may write to it (send prompts, answer permission
-cards, cancel) unless the profile is *local only* (*Write from this machine only* in the
-profile) and their browser is on another machine: then they read along. Starting,
-stopping and closing are an admin's acts.
+every agent is `admin` and may use every studio tool. A user may write to it (send
+prompts, answer permission cards, cancel) unless the profile is *Only for local users* and
+their browser is on another machine: then they read along. Starting, stopping and closing
+are an admin's acts.
 
 Next: [When something goes wrong](70-when-something-goes-wrong.md).

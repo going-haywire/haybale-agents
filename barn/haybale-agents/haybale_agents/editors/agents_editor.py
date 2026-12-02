@@ -382,8 +382,14 @@ class AgentsEditor(BaseEditor):
             lock.on_value_change(lambda _e=None: show_rights())
             show_rights()
             local_only = ui.switch(
-                "Write from this machine only", value=profile.local_only if profile else True
+                "Only for local users", value=profile.local_only if profile else True
             ).mark("agent-dialog-local-only")
+            local = (
+                hui.hint(local_text(bool(local_only.value)))
+                .classes("w-full")
+                .mark("agent-dialog-local-text")
+            )
+            local_only.on_value_change(lambda e: local.set_text(local_text(bool(e.value))))
             model_runs = hui.select_field(
                 options=MODEL_RUNS_LABELS,
                 value=(profile.model_runs if profile else None) or NOT_STATED,
@@ -729,8 +735,20 @@ def about_text(profile: AgentProfile) -> str:
         model_text(profile.model_runs, profile.model_by),
     ]
     if profile.local_only:
-        lines.append("takes prompts from this machine only")
+        lines.append("only for local users: prompts from this machine only")
     return "\n".join(lines)
+
+
+def local_text(local_only: bool) -> str:
+    """Return who may write to the agent, for the dialog's *Only for local users*."""
+    if local_only:
+        return (
+            "Only a browser on the studio's machine may send prompts, answer permission cards or "
+            "cancel. Users on other machines who see the agent read along."
+        )
+    return (
+        "Everyone who sees the agent may send prompts, answer permission cards or cancel, from any machine."
+    )
 
 
 def rights_text(recipe_id: str, volume: str, locked: bool) -> str:

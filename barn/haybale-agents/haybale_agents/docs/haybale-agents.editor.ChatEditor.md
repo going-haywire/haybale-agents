@@ -17,8 +17,8 @@ The agents an admin started, one sub-tab each; you see those your tier reaches.
 An agent counts as its principal's tier, and as at least ``edit`` when its
 harness keeps its own tools. *Send* asks the agent; while it works, *Cancel*
 asks it to stop. When it asks for permission, a card shows the options it
-offers; nothing is answered for you. A profile marked *local only* takes prompts
-and answers only from a browser on the studio's machine. Admins start or stop
+offers; nothing is answered for you. A profile *only for local users* takes
+prompts and answers only from a browser on the studio's machine. Admins start or stop
 an agent (▶/■ in the header) or close its chat here. The header's ⋮ menu
 copies the conversation to the clipboard as Markdown. The agent's own tools
 (shell, files, web) are the harness's: the chat shows what the agent reports,

@@ -142,7 +142,7 @@ def test_the_profiles_model_is_asked_for_when_the_session_opens(
         chat, _ = make_chat(chat_project, env=("SCRIPTED_AGENT_MODELS",), model=wanted)
         await _ready(chat)
         report = await _report(chat)
-        warned = [n for n in _notices(chat) if "no longer offers the model huge" in n]
+        warned = [n.text for n in chat.start_notes if "no longer offers the model huge" in n.text]
         if switched:
             assert report["model"] == "large" and chat.model.current == "large" and not warned
         else:

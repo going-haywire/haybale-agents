@@ -122,12 +122,14 @@ def test_a_chat_that_starts_again_takes_up_the_edited_profile_and_keeps_its_tran
         await until(lambda: chat.status == READY)
         chat.stop()
         await chat.wait_idle()
-        before = len(chat.entries)
+        before = list(chat.entries)
+        assert before  # "Stopped."
         state.profiles_path.write_text(PROFILE.replace('"Scripted"', '"Renamed"'), encoding="utf-8")
         assert state.start("scripted") is chat
         assert chat.profile.label == "Renamed"
         await until(lambda: chat.status == READY)
-        assert len(chat.entries) > before
+        assert chat.entries == before  # the start's notes go above the prompt, not into it
+        assert chat.start_notes
         chat.stop()
         await chat.wait_idle()
 

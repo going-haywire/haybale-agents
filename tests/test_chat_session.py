@@ -124,9 +124,10 @@ def test_a_named_variable_the_studio_lacks_is_reported(
     async def run() -> None:
         chat, _ = make_chat(chat_project, env=("SCRIPTED_ABSENT",))
         await _ready(chat)
+        assert any("SCRIPTED_ABSENT" in n.text and n.tone == "warning" for n in chat.start_notes)
         chat.stop()
         await chat.wait_idle()
-        assert any("SCRIPTED_ABSENT" in n.text and n.tone == "warning" for n in _notices(chat))
+        assert chat.start_notes == []  # about a start; gone with the agent
 
     asyncio.run(run(), loop_factory=loop_factory)
 

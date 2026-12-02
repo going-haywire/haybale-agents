@@ -83,7 +83,9 @@ def test_after_a_restart_the_agent_picks_the_conversation_up(
         chat = state.start("scripted", by="ada", conversation=conversation_id)
         await _ready(chat)
         assert chat.picked_up is True
-        assert "The agent picked up the conversation where it left off." in [n.text for n in _notices(chat)]
+        assert "The agent picked up the conversation where it left off." in [
+            n.text for n in chat.start_notes
+        ]
         await asyncio.sleep(0.4)  # a late replayed chunk would arrive now
         users = [e.text for e in chat.entries if isinstance(e, TextEntry) and e.kind == USER]
         assert users == ["first"]  # the replay of session/load is not shown twice
@@ -242,7 +244,7 @@ def test_continuing_another_conversation_stops_the_open_one_and_keeps_it(
         await until(lambda: chat.conversation is not None and chat.conversation.id != first)
         await _ready(chat)
         assert process_gone(pid)
-        assert "Starting Scripted (by eve)…" in [n.text for n in _notices(chat)]
+        assert "(started by eve)" in chat.start_notes[-1].text
         await _turn(chat, "two")
         state.start("scripted", by="ada", conversation=first)
         await until(lambda: chat.conversation is not None and chat.conversation.id == first)

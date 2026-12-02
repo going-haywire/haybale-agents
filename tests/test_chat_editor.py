@@ -13,6 +13,7 @@ from nicegui.testing.user_simulation import user_simulation
 from chat_support import FakeRoster, last_text, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, started, stop_all
 from haybale_agents.chat.session import READY, RUNNING
+from haybale_agents.chat.transcript import NoticeEntry
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haywire.api.workbench import AccessTier, OpenBehavior, SlotName, hui
@@ -118,11 +119,33 @@ async def test_an_admin_stops_and_starts_the_agent_from_the_header(user: User, s
         assert "chat-stop" not in _marks(user, "chat-footer")
         user.find(marker="chat-stop").click()
         await until(lambda: not chat.alive)
+        await chat.wait_idle()  # the stop has shut the process down and said so
         await user.should_see(marker="chat-restart")
         await user.should_not_see(marker="chat-stop")
         user.find(marker="chat-restart").click()
         await until(lambda: chat.status == READY)
         await user.should_see(marker="chat-stop")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_what_a_start_found_shows_above_the_prompt_until_dismissed_never_in_the_transcript(
+    user: User, state: ChatState
+) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state)
+        await user.should_see("is ready, in", marker="chat-notes")
+        assert not [e for e in chat.entries if isinstance(e, NoticeEntry)]  # the transcript stays clean
+        user.find(marker="chat-notes-dismiss").click()
+        await user.should_not_see(marker="chat-notes")
+        user.find(marker="chat-stop").click()
+        await until(lambda: not chat.alive)
+        await chat.wait_idle()  # the stop has shut the process down and said so
+        user.find(marker="chat-restart").click()
+        await until(lambda: chat.status == READY)
+        await user.should_see("is ready, in", marker="chat-notes")  # a new start, new notes
     finally:
         await stop_all(state)
 

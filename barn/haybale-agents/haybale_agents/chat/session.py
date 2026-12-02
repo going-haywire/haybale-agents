@@ -116,6 +116,19 @@ MODEL_CATEGORY = "model"
 
 
 @dataclass(frozen=True)
+class StartNote:
+    """A line about the agent's last start: shown above the prompt, never stored.
+
+    What a start found (the recipe, the version, the folder, a model it no longer
+    offers) is about the agent, not the conversation, so it stays out of the transcript.
+    A break in what the agent knows of the conversation goes into the transcript instead.
+    """
+
+    text: str
+    tone: str = "info"
+
+
+@dataclass(frozen=True)
 class ModelChoice:
     """The models an agent offers for its session, and the one it uses."""
 
@@ -310,6 +323,10 @@ class Chat:
         self.session_id: str | None = None
         self.model: ModelChoice | None = None
         """The models the agent offers for its session; ``None`` when it offers no choice."""
+        self.start_notes: list[StartNote] = []
+        """What the last start found, while the agent runs or after it failed to start."""
+        self.starts = 0
+        """How often the agent started: a session that dismissed one start's notes sees the next's."""
         self._notify_cb = notify
         self._log_dir = log_dir
         self._start_timeout = start_timeout
@@ -498,8 +515,9 @@ class Chat:
         self.session_id = None
         self.picked_up = None
         self.model = None
-        by_text = f" (by {by})" if by else ""
-        self._notice(f"Starting {self.profile.label}{by_text}…")
+        self.start_notes = []
+        self.starts += 1
+        self._changed()
         try:
             await self._start()
             if then_send and self.status == READY:
@@ -524,7 +542,7 @@ class Chat:
         bridge = self._bridge_server()
         env, missing = self._environment()
         if missing:
-            self._notice(
+            self._note(
                 f"Not set in the studio's environment, so not passed: {', '.join(missing)}", "warning"
             )
         if self._check_bridge_first:
@@ -609,26 +627,27 @@ class Chat:
                 f"The agent starts fresh and does not know the conversation above: {why_not}.", "warning"
             )
         elif self.picked_up:
-            self._notice("The agent picked up the conversation where it left off.")
+            self._note("The agent picked up the conversation where it left off.")
         notice, tone = start_notice(
             self.profile, info.name if info is not None else None, info.version if info is not None else None
         )
-        self._notice(notice, tone)
+        self._note(notice, tone)
         if untitled:
-            self._notice(
+            self._note(
                 f"{self.profile.label} could not be given a title, so it may name the conversation "
                 "itself, with your own settings for it rather than the recipe's.",
                 "warning",
             )
         if unlisted:
-            self._notice(
+            self._note(
                 f"{self.profile.label} may not see the studio's tools: reconnecting it to the Farmhand "
                 f"bridge failed. Send {relist} to try again.",
                 "warning",
             )
         if model_notice is not None:
-            self._notice(*model_notice)
-        self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
+            self._note(*model_notice)
+        by_text = f" (started by {self.started_by})" if self.started_by else ""
+        self._note(f"{self.agent_name or self.profile.label} is ready, in {cwd}{by_text}.")
         self._checkpoint()
 
     async def _relist_bridge(self, conn: Any, session_id: str, command: str) -> bool:
@@ -1016,6 +1035,7 @@ class Chat:
     async def _run_stop(self) -> None:
         was_alive = self.alive
         self.status = STOPPED
+        self.start_notes = []
         await self._shutdown()
         if was_alive:
             self._notice("Stopped.")
@@ -1076,6 +1096,7 @@ class Chat:
             self._proc = None
         if self.status in (READY, RUNNING):
             self.status = STOPPED
+            self.start_notes = []
             await self._shutdown()
             self._notice(f"The agent exited (code {code}).", "warning", detail=self._log_tail())
             self._checkpoint()
@@ -1093,6 +1114,11 @@ class Chat:
             return None
         tail = "\n".join(lines[-_LOG_TAIL_LINES:])[-_LOG_TAIL_CHARS:]
         return tail or None
+
+    def _note(self, text: str, tone: str = "info") -> None:
+        """Add a line to the last start's notes (:class:`StartNote`)."""
+        self.start_notes.append(StartNote(text=text, tone=tone))
+        self._changed()
 
     def _notice(self, text: str, tone: str = "info", *, detail: str | None = None) -> None:
         self._append(NoticeEntry(kind=NOTICE, text=text, tone=tone, detail=detail))
