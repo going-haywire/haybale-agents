@@ -14,11 +14,21 @@ import asyncio
 import logging
 import re
 import shlex
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from nicegui import background_tasks, ui
 
-from haybale_agents.chat.access import Principals, agent_tier, principal_problem, read_principals, tier_text
+from haybale_agents.chat.access import (
+    OPEN_TIER,
+    Principals,
+    agent_tier,
+    principal_problem,
+    principal_tier,
+    read_principals,
+    tier_text,
+)
 from haybale_agents.chat.harnesses import (
     FAILED,
     FOUND,
@@ -31,7 +41,7 @@ from haybale_agents.chat.harnesses import (
     find_harnesses,
 )
 from haybale_agents.chat.profiles import OPEN, SANDBOXED, AgentProfile, ProfileError, own_folder
-from haybale_agents.chat.recipes import RECIPES, Recipe, folder_settings_in, mode_text, mode_words
+from haybale_agents.chat.recipes import RECIPES, mode_text, mode_words
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
@@ -42,7 +52,6 @@ from haybale_agents.editors.row_menu import row_menu
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haybale_agents.states.llm_state import LlmState
-from haywire.api import VolumeError, volume_location
 from haywire.api.workbench import (
     AccessTier,
     BaseEditor,
@@ -69,6 +78,16 @@ INSTALL_PAGE = "install-and-sign-in"
 """The guide's page on installing a harness; a harness's own section is its label's heading id."""
 
 NO_PRINCIPAL_HINT = "No agent principal yet: create one in Accounts (account menu), kind agent."
+
+PRINCIPAL_LABEL = "Studio tools access level (principal)"
+
+SANDBOXED_TEXT = "Agent can only use the studio tools with the access level of the set principal"
+OPEN_TEXT = (
+    "Agent can use the studio tools with the access level of the set principal, combined with its own "
+    "tools (like shell, files, web), and the ones found in the specified folder"
+)
+
+OPEN_NEEDS = f"An open agent needs a principal with {OPEN_TIER.value} access."
 
 OTHER_PAGE = "other-programs"
 """The guide's page on programs Haywire has no recipe for."""
@@ -115,16 +134,20 @@ class AgentsEditor(BaseEditor):
     """One row per agent profile: what it runs, as which principal, and where it starts.
 
     *Start* starts the agent and opens its chat in the Chat editor; users whose tier
-    reaches the agent's see it there too. An agent counts as its principal's tier,
-    and as at least ``edit`` while it is open. A profile whose principal is not in the
+    reaches the agent's see it there too. An agent counts as its principal's tier. A profile whose principal is not in the
     roster does not start: create the principal in Accounts first. An edit of a running
     agent's profile takes effect when it starts again. The header's add button opens
     *Add an agent* on the programs Haywire has a recipe for, each found as the dialog
     opens (installed, version, signed in, whether its recipe was checked with that
     version), and *Other program…*. The search installs nothing: it runs each program's
     own version and sign-in commands, with a timeout, off the UI. Picking a program opens
-    its settings: *Sandboxed* or *Open*, *Starts in* (Open only), *Acts as* and *Who may
-    chat with it*. *Edit* opens straight on the settings.
+    its settings: *Sandboxed* or *Open*, *Starts in* (Open only), the principal (*Studio
+    tools access level*) and *Who may chat with it*. An open agent needs a principal with
+    ``admin``: the dialog adds or saves it only with one. *Edit* in a row's ⋮ menu opens
+    straight on the settings; *Delete* there asks first.
+
+    The LLM endpoints sit below the agents, under a header bar of their own; the line
+    between them can be dragged.
 
     Under each agent's row, ``▸ n conversations`` unfolds its stored conversations, the
     open project's first: continue one, copy its transcript, rename or delete it. A line
@@ -138,6 +161,8 @@ class AgentsEditor(BaseEditor):
         self._dialog: ui.dialog | None = None
         self._statuses: dict[str, str] = {}
         self._search: asyncio.Task[object] | None = None
+        self._split: float | None = None
+        """Where the user dragged the line between the agents and the endpoints, in percent."""
         self._endpoints = EndpointsSection(self)
         self._conversations = ConversationsSection(self)
 
@@ -170,39 +195,38 @@ class AgentsEditor(BaseEditor):
                             "agents-reread"
                         )
                     return
-                with hui.slot_header("Agents", icon=ICON):
-                    hui.icon_action(
-                        "menu_book", tooltip="The guide: setting agents up", on_click=lambda: self._guide()
-                    ).mark("agent-guide")
-                    hui.icon_action(hui.icon.add, tooltip="Add an agent", on_click=self._open_add).mark(
-                        "agent-add"
-                    )
                 principals = read_principals()
                 self._statuses = {}
                 self._conversations.begin()
-                with (
-                    ui.scroll_area()
-                    .classes("flex-1 w-full")
-                    .props('content-style="width: 100%" content-active-style="width: 100%"')
-                ):
-                    with ui.column().classes("w-full gap-0 p-1"):
+                split = self._split if self._split is not None else (60 if profiles else 25)
+                splitter = (
+                    ui.splitter(horizontal=True, value=split, limits=(10, 90))
+                    .classes("w-full")
+                    .style("flex: 1 1 0; min-height: 0;")
+                    .mark("agents-split")
+                )
+                splitter.on_value_change(lambda e: setattr(self, "_split", e.value))
+                with splitter.before, ui.column().classes("w-full h-full gap-0 no-wrap"):
+                    with hui.slot_header("Agents", icon=ICON):
+                        hui.icon_action(
+                            "menu_book",
+                            tooltip="The guide: setting agents up",
+                            on_click=lambda: self._guide(),
+                        ).mark("agent-guide")
+                        hui.icon_action(hui.icon.add, tooltip="Add an agent", on_click=self._open_add).mark(
+                            "agent-add"
+                        )
+                    with _scroll(), ui.column().classes("w-full gap-0 p-1"):
                         if not profiles:
-                            hui.empty_state(
-                                "No agent profile",
-                                icon=ICON,
-                                hint=(
-                                    "Start with the guide: it walks you through setting an agent up. Then "
-                                    f"add one with the + button; it is stored in {state.profiles_path}."
-                                ),
-                            ).mark("agents-none")
-                            with ui.row().classes("w-full justify-center"):
+                            with ui.column().classes("w-full items-center py-4").mark("agents-none"):
                                 ui.button(
                                     "Open the guide", icon="menu_book", on_click=lambda: self._guide()
-                                ).props("flat dense no-caps").mark("agents-none-guide")
+                                ).props("outline no-caps").mark("agents-none-guide")
                         for profile in profiles:
                             self._draw_row(state, profile, principals)
                         self._conversations.draw_leftovers(state, profiles)
-                        self._endpoints.draw(endpoints)
+                with splitter.after, ui.column().classes("w-full h-full gap-0 no-wrap"):
+                    self._endpoints.draw(endpoints)
 
     def _llm(self, context: SessionContext) -> LlmState:
         return context.app_data[LlmState]
@@ -257,7 +281,7 @@ class AgentsEditor(BaseEditor):
             self._conversations.draw_line(state, profile)
 
     def _row_menu(self, profile: AgentProfile, chat: Chat | None) -> None:
-        """The row's menu: its chat and edit."""
+        """The row's menu: its chat, edit and delete."""
         name = profile.name
         with row_menu(f"agent-menu-{name}"):
             if chat is not None:
@@ -267,6 +291,12 @@ class AgentsEditor(BaseEditor):
             hui.menu_row("Edit", icon=hui.icon.edit, on_click=lambda p=profile: self._open_edit(p)).mark(
                 f"agent-edit-{name}"
             )
+            hui.menu_row(
+                "Delete",
+                icon=hui.icon.delete,
+                tooltip="Delete this agent, for everyone",
+                on_click=lambda p=profile: self._confirm_delete(p),
+            ).mark(f"agent-delete-{name}")
 
     # ------------------------------------------------------------------
     # The dialog
@@ -318,7 +348,7 @@ class AgentsEditor(BaseEditor):
                 ui.button(
                     "Check again", icon="refresh", on_click=lambda: self._start_search(dialog, body, rows)
                 ).props("flat dense no-caps").mark("programs-again")
-            with ui.column().classes("w-full gap-1 overflow-auto").style("max-height: 60vh"):
+            with ui.column().classes("w-full gap-2 overflow-auto").style("max-height: 60vh"):
                 for harness in HARNESSES:
                     rows[harness.id] = ui.column().classes("w-full gap-0").mark(f"program-{harness.id}")
                 self._draw_other(dialog, body)
@@ -354,48 +384,43 @@ class AgentsEditor(BaseEditor):
         self._search = None
 
     def _draw_finding(self, dialog: ui.dialog, body: ui.element, finding: Finding) -> None:
-        """A program's row: installed, version, signed in, checked; picking it opens its settings."""
+        """A program's block: installed, version, signed in, checked; picking it opens its settings.
+
+        Every line of a program sits in its block, aligned under its name; only a block
+        that can be picked is clickable, and it says so on its right.
+        """
         harness = finding.harness
         pid = harness.id
-        row = _program_row()
+        block = _program_block(clickable=finding.ready)
         if finding.ready:
-            row.classes("cursor-pointer").on("click", lambda _e=None: self._pick(dialog, body, finding))
-        with row.mark(f"program-pick-{pid}" if finding.ready else f"program-line-{pid}"):
-            with ui.column().classes("flex-1 gap-0 min-w-0"):
-                with ui.row().classes("w-full items-baseline no-wrap gap-2"):
-                    hui.subject(harness.label).classes("shrink-0").mark(f"program-name-{pid}")
-                    hui.hint(summary_text(finding)).classes("truncate").mark(f"program-summary-{pid}")
-            if finding.ready:
-                hui.hint("Sandboxed or Open").classes("shrink-0")
-                ui.icon("chevron_right").classes("shrink-0 hw-text-dim")
-            else:
-                text, color = STATE_TAGS.get(finding.state, (finding.state, "grey"))
-                hui.tag(text, color=color).classes("shrink-0").mark(f"program-state-{pid}")
-        if finding.state == MISSING:
-            hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full px-2")
-            self._install_link(harness)
-            return
-        if finding.state == FOUND and finding.version and not finding.checked:
-            _warning(
-                f"Haywire checked its recipe with {', '.join(harness.recipe.checked)}, not with this version"
-            ).classes("px-2").mark(f"program-unchecked-{pid}")
-        if not finding.ready and finding.why_not_ready:
-            _warning(finding.why_not_ready).classes("px-2").mark(f"program-problem-{pid}")
-            self._install_link(harness)
-        if finding.ready and harness.note:
-            hui.hint(harness.note).classes("w-full px-2").mark(f"program-note-{pid}")
+            block.on("click", lambda _e=None: self._pick(dialog, body, finding))
+        with block.mark(f"program-pick-{pid}" if finding.ready else f"program-line-{pid}"):
+            with _program_head(harness.label, summary_text(finding), mark=pid):
+                if finding.ready:
+                    _pick_affordance("Sandboxed or Open")
+                else:
+                    text, color = STATE_TAGS.get(finding.state, (finding.state, "grey"))
+                    hui.tag(text, color=color).classes("shrink-0").mark(f"program-state-{pid}")
+            if finding.state == MISSING:
+                hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
+                self._install_link(harness)
+                return
+            if finding.state == FOUND and finding.version and not finding.checked:
+                _warning(
+                    f"Haywire checked its recipe with {', '.join(harness.recipe.checked)}, not with this version"
+                ).mark(f"program-unchecked-{pid}")
+            if not finding.ready and finding.why_not_ready:
+                _warning(finding.why_not_ready).mark(f"program-problem-{pid}")
+                self._install_link(harness)
+            if finding.ready and harness.note:
+                hui.hint(harness.note).classes("w-full").mark(f"program-note-{pid}")
 
     def _draw_other(self, dialog: ui.dialog, body: ui.element) -> None:
         """*Other program…*: a command of the user's own, always Open."""
-        row = _program_row().classes("cursor-pointer")
-        row.on("click", lambda _e=None: self._pick(dialog, body, None))
-        with row.mark("program-pick-other"):
-            with ui.column().classes("flex-1 gap-0 min-w-0"):
-                with ui.row().classes("w-full items-baseline no-wrap gap-2"):
-                    hui.subject("Other program…").classes("shrink-0")
-                    hui.hint("any ACP command").classes("truncate")
-            hui.hint("Open only").classes("shrink-0")
-            ui.icon("chevron_right").classes("shrink-0 hw-text-dim")
+        block = _program_block(clickable=True)
+        block.on("click", lambda _e=None: self._pick(dialog, body, None))
+        with block.mark("program-pick-other"), _program_head("Other program…", "any ACP command"):
+            _pick_affordance("Open only")
 
     def _pick(self, dialog: ui.dialog, body: ui.element, finding: Finding | None) -> None:
         """Open the settings of a new agent for ``finding``'s program, or for another program."""
@@ -417,7 +442,7 @@ class AgentsEditor(BaseEditor):
     def _draw_settings(
         self, dialog: ui.dialog, body: ui.element, profile: AgentProfile, *, new: bool
     ) -> None:
-        """Sandboxed or Open, *Starts in* (Open only), *Acts as*, *Who may chat with it*; then the rest.
+        """Sandboxed or Open, *Starts in* (Open only), the principal, *Who may chat with it*; then the rest.
 
         ``new``: ``profile`` is the one the pick proposes, to add; the dialog goes back to
         the program list. Otherwise it edits ``profile``.
@@ -465,23 +490,15 @@ class AgentsEditor(BaseEditor):
                 command.mark("agent-dialog-command")
                 _warning(OTHER_WARNING).mark("agent-dialog-other")
                 self._guide_link("Commands for other programs", OTHER_PAGE).mark("agent-dialog-other-guide")
-            rights = hui.hint("").classes("w-full whitespace-pre-line").mark("agent-dialog-rights")
+            rights = hui.hint("").classes("w-full").mark("agent-dialog-rights")
             current_volume = profile.volume_key
             volume = hui.select_field(
                 options=volume_choices(current_volume), value=current_volume or OWN, label="Starts in"
             ).classes("w-full")
             volume.mark("agent-dialog-volume")
 
-            def show_rights() -> None:
-                sandboxed = mode is not None and mode.value == SANDBOXED
-                volume.set_visibility(not sandboxed)
-                rights.set_text(rights_text(recipe, sandboxed, OWN if sandboxed else volume.value or OWN))
-
-            if mode is not None:
-                mode.on_value_change(lambda _e=None: show_rights())
-            volume.on_value_change(lambda _e=None: show_rights())
-            show_rights()
             principal = self._principal_field(profile, principals)
+            needs = _warning("").mark("agent-dialog-needs-admin")
             local_only = hui.select_field(
                 options=CHAT_CHOICES,
                 value=LOCAL if profile.local_only else ANYONE,
@@ -506,7 +523,28 @@ class AgentsEditor(BaseEditor):
             error = hui.error_label("").classes("whitespace-pre-line").mark("agent-dialog-error")
             error.set_visibility(False)
 
+            def is_sandboxed() -> bool:
+                return mode is not None and mode.value == SANDBOXED
+
+            def allowed() -> bool:
+                """Open needs a principal with ``OPEN_TIER``; Add and Save wait for one."""
+                if is_sandboxed():
+                    return True
+                tier = principal_tier(str(principal.value or ""), principals)
+                return tier is not None and tier.satisfies(OPEN_TIER)
+
+            def show() -> None:
+                sandboxed = is_sandboxed()
+                volume.set_visibility(not sandboxed)
+                rights.set_text(rights_text(sandboxed))
+                ok = allowed()
+                needs.set_text(open_needs_text(principal.value, principals, can_sandbox=mode is not None))
+                needs.set_visibility(not ok)
+                save_button.set_enabled(ok)
+
             def save() -> None:
+                if not allowed():
+                    return
                 agent_name = (name.value or "").strip() if name is not None else profile.name
                 parts: tuple[str, ...] = ()
                 if command is not None:
@@ -539,18 +577,20 @@ class AgentsEditor(BaseEditor):
                 self._save(dialog, error, written, new=new)
 
             with hui.action_row().classes("mt-2"):
-                if not new:
-                    ui.button("Delete", on_click=lambda: self._confirm_delete(dialog, profile)).props(
-                        "flat dense"
-                    ).classes("hw-text-danger mr-auto").mark("agent-dialog-delete")
                 ui.button("Cancel", on_click=dialog.close).props("flat dense").mark("agent-dialog-cancel")
-                hui.confirm_button("Add" if new else "Save", on_click=save).mark("agent-dialog-save")
+                save_button = hui.confirm_button("Add" if new else "Save", on_click=save).mark(
+                    "agent-dialog-save"
+                )
+            if mode is not None:
+                mode.on_value_change(lambda _e=None: show())
+            principal.on_value_change(lambda _e=None: show())
+            show()
 
     def _principal_field(self, profile: AgentProfile | None, principals: Principals) -> ui.element:
-        """*Acts as*: the roster's agent principals, or a name while authentication is off."""
+        """The principal: the roster's agent principals, or a name while authentication is off."""
         current = profile.principal if profile else ""
         if principals is None:
-            field = hui.input_field(label="Acts as (principal)", value=current).props('autocomplete="off"')
+            field = hui.input_field(label=PRINCIPAL_LABEL, value=current).props('autocomplete="off"')
             hui.hint("Authentication is off: the principal is checked once it is on.").mark(
                 "agent-dialog-auth-off"
             )
@@ -561,7 +601,7 @@ class AgentsEditor(BaseEditor):
         if not options:
             hui.hint(NO_PRINCIPAL_HINT).mark("agent-dialog-no-principal")
         return (
-            hui.select_field(options=options, value=current or None, label="Acts as (principal)")
+            hui.select_field(options=options, value=current or None, label=PRINCIPAL_LABEL)
             .classes("w-full")
             .mark("agent-dialog-principal")
         )
@@ -590,8 +630,9 @@ class AgentsEditor(BaseEditor):
         """A small link under a warning to the guide's page that fixes it."""
         return (
             ui.button(text, icon="menu_book", on_click=lambda: self._guide(page, anchor))
-            .props("flat dense no-caps size=sm")
+            .props('flat dense no-caps size=sm color=primary padding="0"')
             .classes("self-start")
+            .on("click.stop", lambda _e: None)
         )
 
     def _save(self, dialog: ui.dialog, error: ui.label, profile: AgentProfile, *, new: bool) -> None:
@@ -606,15 +647,10 @@ class AgentsEditor(BaseEditor):
         _close(dialog)  # the save's ProfilesChanged may have redrawn the editor, dialog and all
         self.wrapper.redraw()
 
-    def _confirm_delete(self, dialog: ui.dialog, profile: AgentProfile) -> None:
-        """Ask before deleting ``profile``; the edit dialog closes first.
-
-        The confirmation is a ``Popup``, which opens beneath a dialog still on screen;
-        the dialog is deleted, not just closed, so its own Delete is gone too.
-        """
-        client = dialog.client
-        if not dialog.is_deleted:
-            dialog.delete()
+    def _confirm_delete(self, profile: AgentProfile) -> None:
+        """Ask before deleting ``profile``: *Delete* in its row's menu."""
+        if self._context is None or not self._context.can_admin():
+            return
 
         def delete() -> None:
             if self._context is None or not self._context.can_admin():
@@ -634,17 +670,16 @@ class AgentsEditor(BaseEditor):
             if count
             else ""
         )
-        with client.layout:  # the handler's own slot went with the dialog
-            confirm_modal(
-                title=f"Delete the agent {profile.label}?",
-                message=f"Its chat closes for everyone; its own folder stays, and so does any volume that "
-                f"points at it.{stored}",
-                confirm_label=f"Delete agent and {count} conversation{'s' if count != 1 else ''}"
-                if count
-                else "Delete",
-                danger=True,
-                on_confirm=delete,
-            )
+        confirm_modal(
+            title=f"Delete the agent {profile.label}?",
+            message=f"Its chat closes for everyone; its own folder stays, and so does any volume that "
+            f"points at it.{stored}",
+            confirm_label=f"Delete agent and {count} conversation{'s' if count != 1 else ''}"
+            if count
+            else "Delete",
+            danger=True,
+            on_confirm=delete,
+        )
 
     def _start(self, name: str) -> None:
         if self._context is None or not self._context.can_admin():
@@ -727,7 +762,7 @@ def about_text(profile: AgentProfile) -> str:
 
 
 def local_text(local_only: bool) -> str:
-    """Return who may write to the agent, for the dialog's *Only for local users*."""
+    """Return who may write to the agent, for the dialog's *Who may chat with it*."""
     if local_only:
         return (
             "Only a browser on the studio's machine may send prompts, answer permission cards or "
@@ -738,35 +773,21 @@ def local_text(local_only: bool) -> str:
     )
 
 
-def rights_text(recipe: Recipe | None, sandboxed: bool, volume: str) -> str:
-    """Return what the dialog's choices let the agent do, and who sees it, in words."""
-    if sandboxed and recipe is not None:
-        passes = f"sets {', '.join(recipe.env_names)}" if recipe.env_names else "adds options to its session"
-        return (
-            f"Haywire's recipe turns off {recipe.turns_off}; the Farmhand bridge is its only MCP server. It "
-            f"starts in its own folder. It {passes}; {recipe.checked_text}.\n"
-            "Users whose tier reaches its principal's see it."
-        )
-    program = recipe.label if recipe is not None else "the program"
-    if volume == OWN:
-        where = (
-            "Its own tools too (shell, files, web), as its settings allow."
-            if recipe is not None
-            else "Its own tools, as its own settings allow."
-        )
-    else:
-        try:
-            location = volume_location(volume)
-        except (VolumeError, ValueError):
-            location = None
-        found = folder_settings_in(recipe.id if recipe else None, location) if location is not None else []
-        if recipe is None:
-            where = f"That folder decides what {program} may do there, merged with your global settings."
-        elif found:
-            where = f"That folder has settings for {program}: {', '.join(found)}. They decide what it may do there."
-        else:
-            where = f"That folder has no settings for {program}: it runs with your global settings."
-    return f"{where}\nOpen: only users with edit or more see it."
+def rights_text(sandboxed: bool) -> str:
+    """Return what the agent may do, Sandboxed or Open, in one sentence."""
+    return SANDBOXED_TEXT if sandboxed else OPEN_TEXT
+
+
+def open_needs_text(principal: object, principals: Principals, *, can_sandbox: bool) -> str:
+    """Return why an open agent cannot be added with ``principal``, and what to do."""
+    tier = principal_tier(str(principal or ""), principals)
+    has = f" {principal} has {tier.value}." if principal and tier is not None else ""
+    fix = (
+        " Choose a principal with it, or make the agent Sandboxed."
+        if can_sandbox
+        else (" Choose a principal with it.")
+    )
+    return f"{OPEN_NEEDS}{has}{fix}"
 
 
 def guide_headings(slug: str) -> set[str]:
@@ -798,15 +819,45 @@ def _warning(text: str) -> ui.label:
     return hui.hint(text).classes("w-full").style("color: var(--hw-warning) !important;")
 
 
-def _program_row() -> ui.row:
-    """A row of the program list."""
-    return ui.row().classes("w-full items-center no-wrap gap-2 px-2 py-1 rounded hw-list-item-hover")
+def _scroll() -> ui.scroll_area:
+    """A scroll area that fills what is left of its column."""
+    return (
+        ui.scroll_area()
+        .classes("flex-1 w-full min-h-0")
+        .props('content-style="width: 100%" content-active-style="width: 100%"')
+    )
+
+
+def _program_block(*, clickable: bool) -> ui.column:
+    """A program's block in the list: its head, then its details, all at one indent."""
+    block = (
+        ui.column().classes("w-full gap-1 px-3 py-2 rounded").style("border: 1px solid var(--hw-border);")
+    )
+    if clickable:
+        block.classes("cursor-pointer hw-list-item-hover")
+    return block
+
+
+@contextmanager
+def _program_head(label: str, summary: str, *, mark: str | None = None) -> Iterator[ui.row]:
+    """A block's first line: the program's name and its summary; the caller adds the right end."""
+    with ui.row().classes("w-full items-center no-wrap gap-2") as head:
+        name = hui.subject(label).classes("shrink-0")
+        line = hui.hint(summary).classes("truncate flex-1 min-w-0")
+        if mark is not None:
+            name.mark(f"program-name-{mark}")
+            line.mark(f"program-summary-{mark}")
+        yield head
+
+
+def _pick_affordance(text: str) -> None:
+    """The right end of a block that can be picked: what picking it chooses, and a chevron."""
+    hui.hint(text).classes("shrink-0")
+    ui.icon("chevron_right").classes("shrink-0 hw-text-dim")
 
 
 def _draw_checking(harness: Harness) -> None:
-    with _program_row():
-        hui.subject(harness.label).classes("shrink-0")
-        hui.hint(f"looking for {harness.executable}…").classes("truncate flex-1 min-w-0")
+    with _program_block(clickable=False), _program_head(harness.label, f"looking for {harness.executable}…"):
         ui.spinner(size="xs").mark(f"program-checking-{harness.id}")
 
 

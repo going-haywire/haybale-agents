@@ -32,13 +32,13 @@ def test_with_authentication_off_every_agent_is_visible_and_may_start() -> None:
     ("principal", "sandboxed", "tier"),
     [
         ("chat-view", True, AccessTier.VIEW),
-        ("chat-view", False, AccessTier.EDIT),
-        ("chat-edit", False, AccessTier.EDIT),
+        ("chat-view", False, AccessTier.ADMIN),
+        ("chat-edit", False, AccessTier.ADMIN),
         ("chat-admin", True, AccessTier.ADMIN),
         ("chat-admin", False, AccessTier.ADMIN),
     ],
 )
-def test_an_agent_counts_as_its_principal_and_as_at_least_edit_when_open(
+def test_an_agent_counts_as_its_principal_and_as_admin_when_open(
     roster: FakeRoster, principal: str, sandboxed: bool, tier: AccessTier
 ) -> None:
     profile = scripted_profile(principal=principal, sandboxed=sandboxed)
@@ -50,7 +50,7 @@ def test_an_agent_counts_as_its_principal_and_as_at_least_edit_when_open(
     [
         ("vic", True, False, False),
         ("otto", True, False, False),
-        ("eve", True, True, False),
+        ("eve", True, False, False),
         ("ada", True, True, True),
     ],
 )
@@ -64,6 +64,21 @@ def test_a_user_sees_the_agents_whose_tier_theirs_reaches(
     assert may_see(view_agent, user, principals) is sees_view_agent
     assert may_see(open_agent, user, principals) is sees_open_agent
     assert may_see(admin_agent, user, principals) is sees_admin_agent
+
+
+@pytest.mark.parametrize(
+    ("principal", "starts"), [("chat-view", False), ("chat-edit", False), ("chat-admin", True)]
+)
+def test_an_open_agent_starts_only_with_an_admin_principal(
+    roster: FakeRoster, principal: str, starts: bool
+) -> None:
+    principals = read_principals()
+    assert principal_problem(scripted_profile(principal=principal, sandboxed=True), principals) is None
+    problem = principal_problem(scripted_profile(principal=principal, sandboxed=False), principals)
+    if starts:
+        assert problem is None
+    else:
+        assert problem is not None and "An open agent needs a principal with admin" in problem
 
 
 def test_a_demotion_shows_at_the_next_read(roster: FakeRoster) -> None:

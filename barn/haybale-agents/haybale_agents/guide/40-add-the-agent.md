@@ -36,7 +36,9 @@ Picking a program opens its settings:
   ([Where it starts and what it may do](50-where-it-starts.md)). *Other program…* is always
   Open.
 - **Starts in**, only under Open: its own folder, or a volume such as the project.
-- **Acts as**: the principal you created. A new agent proposes one named `chat-<name>`.
+- **Studio tools access level (principal)**: the principal you created; its tier is what
+  the agent may do in the studio. A new agent proposes one named `chat-<name>`. An Open
+  agent needs a principal with `admin`: until one is chosen, the dialog does not add it.
 - **Who may chat with it**: users on the studio's machine only (the default), or everyone
   who sees it.
 
@@ -45,7 +47,7 @@ environment variables the agent gets from the studio's environment (a program's 
 keys the studio has are filled in). Press **Add**.
 
 To change an agent later, choose **Edit** in the ⋮ menu on its row: the dialog opens
-straight on its settings.
+straight on its settings. **Delete**, in the same menu, asks before it deletes the agent.
 
 ## Start it
 

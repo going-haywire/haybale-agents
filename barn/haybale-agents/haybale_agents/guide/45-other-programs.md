@@ -22,8 +22,8 @@ Install the program and sign in to it in a terminal first, as for the others
 **Haywire does not restrict these programs.** Another program is always **Open**: it keeps
 its own shell, file and web tools, and what it may do on your machine is what its own
 settings allow. Setting that up is your responsibility, in the program's own settings,
-before you add it. Haywire cannot check that it is set up, so the agent counts as at least
-`edit`: only users with `edit` or more see it.
+before you add it. Haywire cannot check that it is set up, so, like every Open agent, it
+needs a principal with `admin`, and only users with `admin` see it.
 
 In the studio it is capped like any other agent, by its principal's tier
 ([Add the agent](40-add-the-agent.md#create-its-principal)).

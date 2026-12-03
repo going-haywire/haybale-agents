@@ -3,9 +3,10 @@
 Read live on every call, from core's roster read (``agent_principals()``), so a
 demoted user or agent principal takes effect at the next redraw:
 
-- An agent counts as its principal's tier; an open one, which keeps its own tools
-  (every agent that is not sandboxed), counts as at least ``edit``, since a shell holds
-  the authority of the machine.
+- An agent counts as its principal's tier. An open one, which keeps its own tools
+  (every agent that is not sandboxed), needs a principal with ``admin``
+  (:data:`OPEN_TIER`), since a shell holds the authority of the machine: with a lower
+  one it does not start, and it counts as ``admin``.
 - A user sees an agent when their tier is at least the agent's.
 - Everyone who sees it may write to it, unless the profile is ``local_only`` and the
   session is not on the studio's machine.
@@ -29,6 +30,9 @@ if TYPE_CHECKING:
 Principals = Sequence[AgentPrincipal] | None
 """What ``agent_principals()`` answered: ``None`` with authentication off."""
 
+OPEN_TIER = AccessTier.ADMIN
+"""The tier an open agent's principal needs: its own tools hold the authority of the machine."""
+
 
 def read_principals() -> Principals:
     """Return the agent principals that can reach this studio now (``None``: authentication off)."""
@@ -39,9 +43,25 @@ def principal_problem(profile: AgentProfile, principals: Principals) -> str | No
     """Return why ``profile``'s agent may not start, or ``None`` when it may."""
     if principals is None:
         return None
-    if any(p.name == profile.principal for p in principals):
-        return None
-    return f"The principal {profile.principal!r} is not in the roster; create it in Accounts."
+    found = next((p for p in principals if p.name == profile.principal), None)
+    if found is None:
+        return f"The principal {profile.principal!r} is not in the roster; create it in Accounts."
+    if profile.tools_open and not found.tier.satisfies(OPEN_TIER):
+        return (
+            f"An open agent needs a principal with {OPEN_TIER.value}; {profile.principal} has "
+            f"{found.tier.value}. Choose another in Edit, or make the agent Sandboxed."
+        )
+    return None
+
+
+def principal_tier(name: str, principals: Principals) -> AccessTier | None:
+    """Return the tier of the principal ``name``, or ``None`` when it is not in the roster.
+
+    With authentication off every principal holds ``admin``.
+    """
+    if principals is None:
+        return AccessTier.ADMIN
+    return next((p.tier for p in principals if p.name == name), None)
 
 
 def agent_tier(profile: AgentProfile, principals: Principals) -> AccessTier | None:
@@ -56,8 +76,8 @@ def agent_tier(profile: AgentProfile, principals: Principals) -> AccessTier | No
         if found is None:
             return None
         tier = found.tier
-    if profile.tools_open and not tier.satisfies(AccessTier.EDIT):
-        return AccessTier.EDIT
+    if profile.tools_open and not tier.satisfies(OPEN_TIER):
+        return OPEN_TIER
     return tier
 
 
@@ -99,5 +119,5 @@ def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -
     acts = f"In the studio it acts as its principal {profile.principal}"
     acts += f", with {own.value}." if own is not None else "."
     if own is not None and own != tier:
-        return f"{acts} It is open (its own tools are on), so it counts as {tier.value}: only users with {tier.value} or more see it."
+        return f"{acts} It is open (its own tools are on), so it counts as {tier.value}: only users with {tier.value} see it."
     return f"{acts} Users with {tier.value} or more see it."

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from chat_support import AGENT, FakeRoster, last_text, process_gone, until
+from chat_support import FakeRoster, last_text, process_gone, until
 from haybale_agents.chat.access import read_principals
 from haybale_agents.chat.session import FAILED, READY, RUNNING, STOPPED, Chat
 from haybale_agents.chat.transcript import USER, NoticeEntry, TextEntry
@@ -18,10 +17,11 @@ from haybale_agents.states.chat_state import ChatRefused, ChatState
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(90)]
 
-PROFILE = f"""
+PROFILE = """
 [agents.scripted]
 label = "Scripted"
-command = [{sys.executable!r}, {str(AGENT)!r}]
+program = "scripted"
+sandboxed = true
 principal = "chat-test"
 env = ["SCRIPTED_AGENT_SESSIONS", "SCRIPTED_AGENT_STORE"]
 """

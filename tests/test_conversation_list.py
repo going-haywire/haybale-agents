@@ -378,8 +378,7 @@ async def test_a_broken_profiles_file_makes_no_conversation_a_leftover(user: Use
 async def test_deleting_an_agent_points_to_the_list_under_its_row(user: User, state: ChatState) -> None:
     _stored(state, "will go")
     await _open(user, state)
-    user.find(marker="agent-edit-scripted").click()
-    user.find(marker="agent-dialog-delete").click()
+    user.find(marker="agent-delete-scripted").click()
     await user.should_see("copy a transcript first from the list under its row")
 
 

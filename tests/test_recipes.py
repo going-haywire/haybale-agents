@@ -27,7 +27,6 @@ from haybale_agents.chat.recipes import (
     SESSION_TITLE,
     Recipe,
     codex_servers,
-    folder_settings_in,
     goose_config,
     goose_user_config,
     mode_text,
@@ -76,12 +75,12 @@ def test_no_recipe_applies_otherwise(changes: dict[str, Any]) -> None:
     assert recipe_for(_profile(**changes)) is None
 
 
-def test_an_open_agent_counts_as_at_least_edit() -> None:
+def test_an_open_agent_counts_as_admin() -> None:
     principals = [type("P", (), {"name": "chat-view", "tier": AccessTier.VIEW})()]
     assert agent_tier(_profile(), principals) is AccessTier.VIEW  # type: ignore[arg-type]
     for open_agent in (_profile(sandboxed=False), _profile(sandboxed=False, volume_key=PROJECT_VOLUME)):
         assert open_agent.tools_open
-        assert agent_tier(open_agent, principals) is AccessTier.EDIT  # type: ignore[arg-type]
+        assert agent_tier(open_agent, principals) is AccessTier.ADMIN  # type: ignore[arg-type]
 
 
 def test_each_recipe_knows_its_programs_acp_command() -> None:
@@ -282,31 +281,6 @@ def test_the_start_notice_says_sandboxed_or_open_and_whether_the_recipe_is_check
     other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
     text, tone = start_notice(other, "gemini", "1.0")
     assert tone == "info" and "Haywire does not restrict this program" in text
-
-
-def test_folder_settings_are_found_by_the_harnesss_own_paths(tmp_path: Path) -> None:
-    (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "opencode.json").write_text("{}", encoding="utf-8")
-    assert folder_settings_in("claude", tmp_path) == [".claude/settings.json"]
-    assert folder_settings_in("opencode", tmp_path) == ["opencode.json"]
-    assert folder_settings_in("goose", tmp_path) == []
-    assert folder_settings_in(None, tmp_path) == []
-
-
-def test_a_folder_the_studio_may_not_enter_has_no_settings_found(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "opencode.json").write_text("{}", encoding="utf-8")
-    exists = Path.exists
-
-    def guarded(path: Path, *args: Any, **kwargs: Any) -> bool:
-        if path.name == ".opencode":
-            raise PermissionError(13, "Permission denied", str(path))
-        return exists(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "exists", guarded)
-    assert folder_settings_in("opencode", tmp_path) == ["opencode.json"]
 
 
 # -- the profiles file ---------------------------------------------------------------

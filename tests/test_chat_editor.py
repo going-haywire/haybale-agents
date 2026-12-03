@@ -20,7 +20,7 @@ from haywire.api.workbench import AccessTier, OpenBehavior, SlotName, hui
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
-PROFILE = scripted_profile_toml("scripted", "chat-test", label='"Scripted"')
+PROFILE = scripted_profile_toml("scripted", "chat-test", sandboxed=True, label='"Scripted"')
 TWO = scripted_profile_toml("viewer", "chat-view", sandboxed=True) + scripted_profile_toml(
     "admin", "chat-admin"
 )
@@ -145,6 +145,7 @@ async def test_what_a_start_found_shows_above_the_prompt_until_dismissed_never_i
         user.find(marker="chat-stop").click()
         await until(lambda: not chat.alive)
         await chat.wait_idle()  # the stop has shut the process down and said so
+        await user.should_see(marker="chat-restart")  # the footer redraws after the stop
         user.find(marker="chat-restart").click()
         await until(lambda: chat.status == READY)
         await user.should_see("is ready, in", marker="chat-notes")  # a new start, new notes

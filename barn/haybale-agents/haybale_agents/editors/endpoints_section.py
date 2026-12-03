@@ -53,19 +53,26 @@ class EndpointsSection:
     # ------------------------------------------------------------------
 
     def draw(self, endpoints: list[LlmEndpoint]) -> None:
-        with ui.row().classes("w-full items-center no-wrap gap-1 mt-2").mark("endpoints-header"):
-            hui.section_label("LLM endpoints").classes("flex-1 min-w-0")
+        """The section's header bar, as an editor's, then its rows in a scroll area of their own."""
+        with hui.slot_header("LLM endpoints", icon=ENDPOINT_ICON) as header:
+            header.mark("endpoints-header")
             hui.icon_action(hui.icon.add, tooltip="Add an LLM endpoint", on_click=self._open_add).mark(
                 "endpoint-add"
             )
-        if not endpoints:
-            hui.hint(ENDPOINTS_HINT).classes("w-full px-2").mark("endpoints-none")
         names = {endpoint.name for endpoint in endpoints}
         for name in list(self._tries):
             if name not in names:
                 del self._tries[name]
-        for endpoint in endpoints:
-            self._draw_row(endpoint)
+        with (
+            ui.scroll_area()
+            .classes("flex-1 w-full min-h-0")
+            .props('content-style="width: 100%" content-active-style="width: 100%"'),
+            ui.column().classes("w-full gap-0 p-1"),
+        ):
+            if not endpoints:
+                hui.hint(ENDPOINTS_HINT).classes("w-full px-2").mark("endpoints-none")
+            for endpoint in endpoints:
+                self._draw_row(endpoint)
 
     def _draw_row(self, endpoint: LlmEndpoint) -> None:
         name = endpoint.name

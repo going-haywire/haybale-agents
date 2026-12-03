@@ -56,10 +56,10 @@ a time.
 
 A user sees an agent's tab when their tier is at least the agent's: the tag on the agent's
 row in the Agents editor and in its chat's header (`view`, `edit`, `admin`…), its
-principal's tier, raised to `edit` while it is open. With authentication off,
+principal's tier; an open agent's principal has `admin`. With authentication off,
 every agent is `admin` and may use every studio tool. A user may write to it (send
-prompts, answer permission cards, cancel) unless the profile is *Only for local users* and
-their browser is on another machine: then they read along. Starting, stopping and closing
+prompts, answer permission cards, cancel) unless *Who may chat with it* is users on the
+studio's machine and their browser is on another machine: then they read along. Starting, stopping and closing
 are an admin's acts.
 
 Next: [When something goes wrong](70-when-something-goes-wrong.md).

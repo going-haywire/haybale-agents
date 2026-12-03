@@ -8,7 +8,8 @@
 | Codex | Its shell and web search are off, file edits run read-only and ask you first, and the bridge is its only MCP server | Its own tools, as its settings allow |
 | Another program | — | Always: Haywire does not restrict it ([Other programs](45-other-programs.md)) |
 | Starts in | Its own folder | Its own folder, or a volume (the project included) |
-| Who sees it | Users whose tier reaches its principal's | At least `edit` |
+| Its principal | Any tier | `admin` |
+| Who sees it | Users whose tier reaches its principal's | Users with `admin` |
 
 The studio's own tools are the same everywhere: the bridge, capped by the principal's tier.
 
@@ -57,8 +58,10 @@ in a folder whose settings allow what it needs.
 
 An open agent keeps its own tools, as its settings allow: your global settings for the
 program, and, started in a volume, that folder's settings for it on top, as when you start
-it in that folder from a terminal. Haywire adds nothing. The profile dialog says whether the
-folder has settings for the program:
+it in that folder from a terminal. Haywire adds nothing. A shell holds the authority of the
+machine, so an open agent needs a principal with `admin`: the dialog adds it only with one,
+and an open agent whose principal has less does not start. Where each program reads a
+folder's settings:
 
 | Program | Where it reads a folder's settings |
 |---|---|

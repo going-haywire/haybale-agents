@@ -74,8 +74,6 @@ class Recipe:
     """The name the agent reports in ``initialize``; the chat starts no other with this recipe."""
     checked: tuple[str, ...] = ()
     """``major.minor`` versions of the agent it was checked with, live."""
-    folder_settings: tuple[str, ...] = ()
-    """Where in a starting folder the harness reads its settings, relative paths."""
     names_session: bool = False
     """Send ``session/set_title`` once a session is open, so the harness names none itself."""
 
@@ -315,7 +313,6 @@ RECIPES: dict[str, Recipe] = {
             prepare=_opencode,
             agent="OpenCode",
             checked=("2.4",),
-            folder_settings=("opencode.json", "opencode.jsonc", ".opencode"),
         ),
         Recipe(
             "claude",
@@ -331,7 +328,6 @@ RECIPES: dict[str, Recipe] = {
             },
             agent="@agentclientprotocol/claude-agent-acp",
             checked=("0.113",),
-            folder_settings=(".claude/settings.json", ".claude/settings.local.json"),
         ),
         Recipe(
             "codex",
@@ -342,7 +338,6 @@ RECIPES: dict[str, Recipe] = {
             prepare=_codex,
             agent="@agentclientprotocol/codex-acp",
             checked=("2.12",),
-            folder_settings=(".codex",),
             names_session=True,
         ),
         Recipe(
@@ -365,21 +360,6 @@ def recipe_for(profile: AgentProfile) -> Recipe | None:
     if profile.program is None or not profile.sandboxed or not profile.uses_own_folder:
         return None
     return RECIPES.get(profile.program)
-
-
-def folder_settings_in(program: str | None, location: Path) -> list[str]:
-    """Return the settings for ``program`` that folder ``location`` holds, as relative paths."""
-    recipe = RECIPES.get(program or "")
-    if recipe is None:
-        return []
-    found = []
-    for rel in recipe.folder_settings:
-        try:
-            if (location / rel).exists():
-                found.append(rel)
-        except OSError:  # a folder the studio may not enter: nothing found there
-            continue
-    return found
 
 
 def mode_words(profile: AgentProfile) -> str:

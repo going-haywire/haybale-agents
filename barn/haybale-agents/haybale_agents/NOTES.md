@@ -31,10 +31,10 @@ An agent has two kinds of rights:
 1. **In the studio**, its principal's tier (`view`, `operate`, `edit`, `admin`) caps what
    it may do, as for a person. With authentication off (the default), every caller is admin,
    the agent included.
-2. **On your machine**, the harness has its own tools: a shell, files, the web. Where the
-   agent starts decides what they may do. In its own folder, Haywire's recipe turns them off
-   (OpenCode, Claude Code, Codex, goose). In the project or another volume, that folder's
-   settings for the harness decide, and the agent counts as at least `edit`.
+2. **On your machine**, the harness has its own tools: a shell, files, the web. A
+   *sandboxed* agent starts with Haywire's recipe, which turns them off (OpenCode, Claude
+   Code, Codex, goose). An *open* agent keeps them, as its settings and those of the folder
+   it starts in allow; it needs a principal with `admin`.
 
 Before you rely on an agent, read
 [What stays unsafe](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/80-what-stays-unsafe.md).

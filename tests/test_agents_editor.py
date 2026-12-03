@@ -21,7 +21,9 @@ from haybale_agents.chat.signals import ShowChat
 from haybale_agents.chat.access import tier_text
 from haybale_agents.editors.agents_editor import (
     INSTALL_PAGE,
+    OPEN_TEXT,
     OTHER_PAGE,
+    SANDBOXED_TEXT,
     AgentsEditor,
     guide_headings,
     heading_id,
@@ -138,20 +140,30 @@ async def test_the_dialog_adds_another_program_which_is_open_only(
     user.find(marker="agent-dialog-name").type("gemini")
     user.find(marker="agent-dialog-label").type("Gemini")
     user.find(marker="agent-dialog-command").type("gemini --acp --model 'flash, fast'")
-    user.find(marker="agent-dialog-principal").click()
-    user.find("chat-edit (edit)").click()
     user.find(marker="agent-dialog-env").type("GEMINI_API_KEY, GOOGLE_API_KEY")
-    await user.should_see("Its own tools, as its own settings allow", marker="agent-dialog-rights")
+    await user.should_see(OPEN_TEXT, marker="agent-dialog-rights")
     user.find(marker="agent-dialog-volume").click()
     user.find(f"Project ({PROJECT_VOLUME})").click()
-    await user.should_see("That folder decides what the program may do there", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-edit (edit)").click()
+    await user.should_see(
+        "An open agent needs a principal with admin access", marker="agent-dialog-needs-admin"
+    )
+    await user.should_see(
+        "chat-edit has edit. Choose a principal with it.", marker="agent-dialog-needs-admin"
+    )
+    assert not _element(user, "agent-dialog-save").enabled  # Add waits for an admin principal
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-admin (admin)").click()
+    await user.should_not_see(marker="agent-dialog-needs-admin")
+    assert _element(user, "agent-dialog-save").enabled
     user.find(marker="agent-dialog-save").click()
     await user.should_see(marker="agent-row-gemini")
     gemini = next(p for p in load_profiles(state.profiles_path) if p.name == "gemini")
     assert gemini.label == "Gemini"
     assert gemini.program is None and not gemini.sandboxed
     assert gemini.command == ("gemini", "--acp", "--model", "flash, fast")
-    assert gemini.principal == "chat-edit"
+    assert gemini.principal == "chat-admin"
     assert gemini.env == ("GEMINI_API_KEY", "GOOGLE_API_KEY")
     assert gemini.volume_key == PROJECT_VOLUME
     assert gemini.local_only is True
@@ -167,6 +179,8 @@ async def test_another_program_needs_its_command(
     user.find(marker="agent-add").click()
     user.find(marker="program-pick-other").click()
     user.find(marker="agent-dialog-name").type("x")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-admin (admin)").click()
     user.find(marker="agent-dialog-save").click()
     await user.should_see(
         "Give the command that starts the program in ACP mode", marker="agent-dialog-error"
@@ -190,11 +204,12 @@ async def test_a_program_is_added_sandboxed_by_default(
     await user.should_see("Add OpenCode")
     await user.should_see("opencode acp", marker="agent-dialog-program")
     assert next(iter(user.find(marker="agent-dialog-mode").elements)).value == SANDBOXED
-    await user.should_see("Haywire's recipe turns off every built-in tool", marker="agent-dialog-rights")
-    await user.should_see("Users whose tier reaches its principal's see it", marker="agent-dialog-rights")
+    await user.should_see(SANDBOXED_TEXT, marker="agent-dialog-rights")
+    await user.should_see("Studio tools access level (principal)")
     await user.should_not_see(marker="agent-dialog-volume")  # a sandboxed agent starts in its own folder
     user.find(marker="agent-dialog-principal").click()
     user.find("chat-view (view)").click()
+    await user.should_not_see(marker="agent-dialog-needs-admin")  # sandboxed: any principal
     user.find(marker="agent-dialog-save").click()
     await user.should_see(marker="agent-row-opencode")
     opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
@@ -206,27 +221,30 @@ async def test_a_program_is_added_sandboxed_by_default(
 
 
 @pytest.mark.anyio
-async def test_an_open_program_may_start_in_the_project_and_counts_as_edit(
+async def test_an_open_program_may_start_in_the_project_and_needs_an_admin_principal(
     user: User, state: ChatState, roster: FakeRoster, fake: Bin
 ) -> None:
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
     await _pick_opencode(user, fake)
-    _set(user, "agent-dialog-mode", OPEN)
-    await user.should_see(marker="agent-dialog-volume")
-    await user.should_see("Its own tools too (shell, files, web)", marker="agent-dialog-rights")
-    await user.should_see("Open: only users with edit or more see it", marker="agent-dialog-rights")
-    user.find(marker="agent-dialog-volume").click()
-    user.find(f"Project ({PROJECT_VOLUME})").click()
-    await user.should_see("That folder has no settings for OpenCode", marker="agent-dialog-rights")
     user.find(marker="agent-dialog-principal").click()
     user.find("chat-view (view)").click()
+    assert _element(user, "agent-dialog-save").enabled  # sandboxed, the view principal will do
+    _set(user, "agent-dialog-mode", OPEN)
+    await user.should_see(marker="agent-dialog-volume")
+    await user.should_see(OPEN_TEXT, marker="agent-dialog-rights")
+    await user.should_see("or make the agent Sandboxed", marker="agent-dialog-needs-admin")
+    assert not _element(user, "agent-dialog-save").enabled
+    user.find(marker="agent-dialog-volume").click()
+    user.find(f"Project ({PROJECT_VOLUME})").click()
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-admin (admin)").click()
     user.find(marker="agent-dialog-save").click()
     await user.should_see(marker="agent-row-opencode")
     opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
     assert opencode.program == "opencode" and not opencode.sandboxed
     assert opencode.volume_key == PROJECT_VOLUME
     await user.should_see("open · from folder", marker="agent-mode-opencode")
-    await user.should_see(marker="agent-tier-opencode", content="edit")
+    await user.should_see(marker="agent-tier-opencode", content="admin")
 
 
 @pytest.mark.anyio
@@ -258,7 +276,7 @@ async def test_the_dialog_refuses_a_wrong_profile_and_says_why(
     user.find(marker="agent-dialog-name").type("viewer")
     user.find(marker="agent-dialog-command").type("x")
     user.find(marker="agent-dialog-principal").click()
-    user.find("chat-view (view)").click()
+    user.find("chat-admin (admin)").click()
     user.find(marker="agent-dialog-save").click()
     await user.should_see("exists already")
 
@@ -478,15 +496,15 @@ async def test_closing_the_dialog_stops_the_search(
 
 
 @pytest.mark.anyio
-async def test_delete_closes_the_dialog_before_it_asks(user: User, state: ChatState) -> None:
+async def test_delete_is_in_the_rows_menu_and_asks_first(user: User, state: ChatState) -> None:
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     user.find(marker="agent-edit-viewer").click()
     await user.should_see(marker="agent-dialog")
-    (dialog,) = user.find(marker="agent-dialog").elements
-    assert dialog.value is True
-    user.find(marker="agent-dialog-delete").click()
+    await user.should_not_see(marker="agent-dialog-delete")  # the dialog deletes nothing
+    user.find(marker="agent-dialog-cancel").click()
+    user.find(marker="agent-delete-viewer").click()
     await user.should_see("Its chat closes for everyone")
-    assert dialog.is_deleted  # so the confirmation is not hidden beneath it
+    assert [p.name for p in load_profiles(state.profiles_path)] == ["viewer", "lost"]  # not yet
     user.find(kind=ui.button, content="Delete").click()
     await until(lambda: [p.name for p in load_profiles(state.profiles_path)] == ["lost"])
     assert not any(popup.is_open for popup in user.find(kind=Popup).elements)
@@ -509,8 +527,7 @@ async def test_deleting_an_agent_says_how_many_conversations_go_with_it(
     await chat.wait_idle()
     assert state.conversation_count("viewer") == 1
     await open_editors(user, state, make_context(state, None), AgentsEditor)
-    user.find(marker="agent-edit-viewer").click()
-    user.find(marker="agent-dialog-delete").click()
+    user.find(marker="agent-delete-viewer").click()
     await user.should_see("Its 1 stored conversation is deleted too, in every project", retries=3)
     user.find(kind=ui.button, content="Delete agent and 1 conversation").click()
     await until(lambda: state.conversation_count("viewer") == 0)
@@ -568,10 +585,28 @@ def test_the_tier_tooltip_says_where_the_tier_comes_from() -> None:
     profile = scripted_profile(principal="p")
     assert "Authentication is off" in tier_text(profile, AccessTier.ADMIN, None)
     roster = [AgentPrincipal(name="p", tier=AccessTier.VIEW)]
-    assert tier_text(profile, AccessTier.EDIT, roster) == (
+    assert tier_text(profile, AccessTier.ADMIN, roster) == (
         "In the studio it acts as its principal p, with view. It is open (its own tools are on), so "
-        "it counts as edit: only users with edit or more see it."
+        "it counts as admin: only users with admin see it."
     )
+
+
+@pytest.mark.anyio
+async def test_with_no_agent_only_the_guide_is_offered_and_the_endpoints_have_their_own_pane(
+    user: User, chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = make_state(tmp_path, "", monkeypatch)
+    editor = (await open_editors(user, state, make_context(state, None), AgentsEditor))[1][0]
+    await user.should_see(marker="agents-none-guide", content="Open the guide")
+    await user.should_not_see("No agent profile")
+    await user.should_see(marker="endpoints-header")
+    await user.should_see("LLM endpoints")
+    splitter = _element(user, "agents-split")
+    assert splitter.value == 25  # no agent: the endpoints get the room
+    with user.client:
+        splitter.value = 40  # dragged
+    editor.wrapper.redraw()
+    assert _element(user, "agents-split").value == 40  # a redraw keeps where it was dragged
 
 
 @pytest.mark.anyio
