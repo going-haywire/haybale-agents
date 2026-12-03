@@ -1,32 +1,6 @@
 # Stream LLM
 
-`haybale-agents:node:StreamLlmNode` · kind: node
-
 Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives
-
-## Ports
-
-| id | direction | type | description |
-|---|---|---|---|
-| `ask` | inlet | `haywire-core:type:EXEC` | Signal for controlling execution flow between nodes |
-| `prompt` | inlet | `haywire-core:type:STRING` | What to ask the model |
-| `advanced` | inlet | `haywire-core:type:FOLD` | Hides or shows the ports inside it |
-| `system` | inlet | `haywire-core:type:STRING` | Instructions the model reads before the prompt |
-| `chunks` | inlet | `haybale-core:type:POOLED` | The Listen of each LLM Chunk Event: each gets the answer cut by its own Split |
-| `progress.main` | config | `haywire-core:type:PROGRESS` |  |
-| `done` | outlet | `haywire-core:type:EXEC` | Signal for controlling execution flow between nodes |
-| `text` | outlet | `haywire-core:type:STRING` | The whole answer, once Done fires |
-
-## Settings
-
-| name | bag | default | description |
-|---|---|---|---|
-| `endpoint` | settings | `''` | The LLM endpoint that answers, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name |
-| `temperature` | settings | `None` | How freely the model picks its words; none leaves the server's default |
-| `max_tokens` | settings | `None` | The longest answer, in tokens; none leaves the server's default |
-| `main` | progress | `PROGRESS(active=False, fraction=None, label='')` |  |
-
-## Notes
 
 Sends a prompt to an LLM endpoint when `Ask` fires, and sends the answer in chunks
 to LLM Chunk Events while it arrives.
@@ -43,3 +17,32 @@ stopping the graph ends the call once the graph's stop grace (2 s) is over. Each
 makes a new call.
 
 A stream is never pooled (ADR 0097): every listener gets every chunk.
+
+## Inlets
+
+- **Ask** · `EXEC` — Signal for controlling execution flow between nodes
+- **Prompt** · `STRING` — What to ask the model
+- **Advanced** · `FOLD` — Hides or shows the ports inside it
+- **System** · `STRING` — Instructions the model reads before the prompt
+- **Chunks** · `POOLED` — The Listen of each LLM Chunk Event: each gets the answer cut by its own Split
+
+## Config
+
+- **Answer** · `PROGRESS`
+
+## Outlets
+
+- **Done** · `EXEC` — Signal for controlling execution flow between nodes
+- **Text** · `STRING` — The whole answer, once Done fires
+
+## Settings
+
+- **Endpoint** (settings) · default `''` — The LLM endpoint that answers, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name
+- **Temperature** (settings) · default `None` — How freely the model picks its words; none leaves the server's default
+- **Max tokens** (settings) · default `None` — The longest answer, in tokens; none leaves the server's default
+- **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
+
+## Reference
+
+- Ports: `ask` (`haywire-core:type:EXEC`), `prompt` (`haywire-core:type:STRING`), `advanced` (`haywire-core:type:FOLD`), `system` (`haywire-core:type:STRING`), `chunks` (`haybale-core:type:POOLED`), `done` (`haywire-core:type:EXEC`), `text` (`haywire-core:type:STRING`), `progress.main` (`haywire-core:type:PROGRESS`)
+- Settings: `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `progress.main`

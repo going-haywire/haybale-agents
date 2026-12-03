@@ -1,16 +1,6 @@
 # Agents
 
-`haybale-agents:editor:AgentsEditor` · kind: editor
-
 The agents this studio can start, and as whom
-
-## Details
-
-- **default_slot**: `action`
-- **opens**: `OpenBehavior.REQUIRED`
-- **order**: `100`
-
-## Notes
 
 One row per agent profile: what it runs, as which principal, and where it starts.
 
@@ -29,3 +19,9 @@ chat with it*. *Edit* opens straight on the settings.
 Under each agent's row, ``▸ n conversations`` unfolds its stored conversations, the
 open project's first: continue one, copy its transcript, rename or delete it. A line
 after the last agent lists the conversations whose profile is gone, for copy and delete.
+
+## Reference
+
+- default_slot: `action`
+- opens: `OpenBehavior.REQUIRED`
+- order: `100`

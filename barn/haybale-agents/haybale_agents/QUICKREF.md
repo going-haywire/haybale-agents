@@ -1,4 +1,4 @@
-# haybale-agents — component index (v0.0.3)
+# haybale-agents — component index (v0.0.4)
 
 ## node
 - `haybale-agents:node:AskLlmNode` — Ask LLM — Sends a prompt to an LLM endpoint and gives out the whole answer  _tags: llm, ai, prompt, model, chat, completion, openai, ollama, text_

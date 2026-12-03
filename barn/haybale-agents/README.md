@@ -71,7 +71,7 @@ https://github.com/going-haywire/haybale-agents/blob/master/marketstall.toml
 Frozen to this version:
 
 ```sh
-https://github.com/going-haywire/haybale-agents/blob/v0.0.3/marketstall.toml
+https://github.com/going-haywire/haybale-agents/blob/v0.0.4/marketstall.toml
 ```
 <!-- marketstall:share-url:end -->
 
