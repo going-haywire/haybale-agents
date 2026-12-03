@@ -1,10 +1,6 @@
 # LLM endpoints
 
-`haybale-agents:state:LlmState` · kind: state
-
 The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
-
-## Notes
 
 The LLM endpoints in the profiles file, beside the agent profiles.
 

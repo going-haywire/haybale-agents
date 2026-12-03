@@ -1,15 +1,6 @@
 # LLM Chunk Callback
 
-`haybale-agents:type:LLM_CHUNK_CALLBACK` · kind: type
-
 Subscription for the chunks of a streamed LLM answer
-
-## Details
-
-- **wire_type**: `haywire-core:wire:CallbackWire`
-- **color**: `#9b7ede`
-
-## Notes
 
 Subscription value: the callback name an LLM Chunk Event listens under, and how it splits.
 
@@ -21,3 +12,8 @@ the answer for each listener by the listener's `split`, and sends it each chunk:
 Attributes:
     name: Callback event name used for dispatch routing.
     split: What one chunk is for this listener: ``sentence``, ``line``, ``word`` or ``piece``.
+
+## Reference
+
+- wire_type: `haywire-core:wire:CallbackWire`
+- color: `#9b7ede`

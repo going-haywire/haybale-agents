@@ -1,16 +1,6 @@
 # Chat
 
-`haybale-agents:editor:ChatEditor` · kind: editor
-
 Chat with the agents an admin started; they reach the studio through the Farmhand bridge.
-
-## Details
-
-- **default_slot**: `aside`
-- **opens**: `OpenBehavior.REQUIRED`
-- **order**: `100`
-
-## Notes
 
 The agents an admin started, one sub-tab each; you see those your tier reaches.
 
@@ -29,3 +19,9 @@ one with the history button (a new one, or one to continue, picked up by the
 agent where it can, else shown while the agent starts fresh), rename it from the
 header's ⋮ menu, and delete one from the picker; the Agents editor lists them under each
 agent's row too. Closing a chat keeps its conversation.
+
+## Reference
+
+- default_slot: `aside`
+- opens: `OpenBehavior.REQUIRED`
+- order: `100`

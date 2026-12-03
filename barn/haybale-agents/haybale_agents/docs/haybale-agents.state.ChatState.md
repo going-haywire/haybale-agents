@@ -1,10 +1,6 @@
 # Chat
 
-`haybale-agents:state:ChatState` · kind: state
-
 The chats with agents: each agent process, its session and its transcript
-
-## Notes
 
 Holds the chats, one per agent profile; each owns one agent process.
 
