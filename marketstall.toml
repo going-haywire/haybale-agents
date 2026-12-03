@@ -3,15 +3,18 @@
 
 [[haybales]]
 name = "haybale-agents"
-label = "Haybale Agents"
-version = "0.0.3"
-require = "haywire-core>=0.6.8"
-description = "Local library for haybale-agents project"
+label = "Agents"
+version = "0.0.4"
+require = "haywire-core>=0.6.9"
+description = "Chat with AI agents that work in the studio, and LLM nodes for your graphs"
 source = "pypi"
-install_spec = "haybale-agents==0.0.3"
-tags = [ "experimental", "project-local",]
+install_spec = "haybale-agents==0.0.4"
+tags = [ "agents", "ai", "llm", "chat", "acp", "experimental",]
 on_reload = "none"
 linked_libraries = [ "haybale_core",]
 origin = "https://github.com/going-haywire/haybale-agents"
 origin_provider = "github"
+notes = "NOTES.md"
+documentation_url = "https://github.com/going-haywire/haybale-agents/tree/master/barn/haybale-agents/haybale_agents/guide"
+issues_url = "https://github.com/going-haywire/haybale-agents/issues"
 

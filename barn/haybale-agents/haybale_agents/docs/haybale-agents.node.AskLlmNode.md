@@ -1,29 +1,6 @@
 # Ask LLM
 
-`haybale-agents:node:AskLlmNode` · kind: node
-
 Sends a prompt to an LLM endpoint and gives out the whole answer
-
-## Ports
-
-| id | direction | type | description |
-|---|---|---|---|
-| `prompt` | inlet | `haywire-core:type:STRING` | What to ask the model |
-| `advanced` | inlet | `haywire-core:type:FOLD` | Hides or shows the ports inside it |
-| `system` | inlet | `haywire-core:type:STRING` | Instructions the model reads before the prompt |
-| `progress.main` | config | `haywire-core:type:PROGRESS` |  |
-| `text` | outlet | `haywire-core:type:STRING` | The model's whole answer |
-
-## Settings
-
-| name | bag | default | description |
-|---|---|---|---|
-| `endpoint` | settings | `''` | The LLM endpoint that answers, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name |
-| `temperature` | settings | `None` | How freely the model picks its words; none leaves the server's default |
-| `max_tokens` | settings | `None` | The longest answer, in tokens; none leaves the server's default |
-| `main` | progress | `PROGRESS(active=False, fraction=None, label='')` |  |
-
-## Notes
 
 Sends a prompt to an LLM endpoint and gives out the whole answer as `Text`.
 
@@ -44,3 +21,29 @@ characters; stopping the graph ends the call once the graph's stop grace (2 s) i
 reached, an error answer, a missing key and no new text for the endpoint's timeout are
 errors on the node, with the reason. To get the answer in chunks while it arrives, use
 Stream LLM.
+
+## Inlets
+
+- **Prompt** · `STRING` — What to ask the model
+- **Advanced** · `FOLD` — Hides or shows the ports inside it
+- **System** · `STRING` — Instructions the model reads before the prompt
+
+## Config
+
+- **Answer** · `PROGRESS`
+
+## Outlets
+
+- **Text** · `STRING` — The model's whole answer
+
+## Settings
+
+- **Endpoint** (settings) · default `''` — The LLM endpoint that answers, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name
+- **Temperature** (settings) · default `None` — How freely the model picks its words; none leaves the server's default
+- **Max tokens** (settings) · default `None` — The longest answer, in tokens; none leaves the server's default
+- **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
+
+## Reference
+
+- Ports: `prompt` (`haywire-core:type:STRING`), `advanced` (`haywire-core:type:FOLD`), `system` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `progress.main` (`haywire-core:type:PROGRESS`)
+- Settings: `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `progress.main`
