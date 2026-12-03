@@ -233,7 +233,7 @@ async def user() -> AsyncGenerator[User, None]:
 @pytest.fixture
 def state(chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ChatState:
     monkeypatch.setenv("SCRIPTED_AGENT_MODELS", MODELS)
-    text = scripted_profile_toml("scripted", "chat-test", env='["SCRIPTED_AGENT_MODELS"]')
+    text = scripted_profile_toml("scripted", "chat-test", sandboxed=True, env='["SCRIPTED_AGENT_MODELS"]')
     return make_state(tmp_path, text, monkeypatch)
 
 

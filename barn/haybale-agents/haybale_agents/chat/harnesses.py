@@ -1,26 +1,26 @@
-"""Find the ACP agent harnesses on this machine: the Agents editor's *Find agents*.
+"""Find the programs Haywire has a recipe for on this machine: the Add dialog's list.
 
-For each harness it knows, it looks for the executable and asks the harness its version
-and, where the harness has one, its own sign-in status command. It runs nothing else,
-and installs nothing:
+For each program it looks for the executable and asks the program its version and,
+where the program has one, its own sign-in status command. A program that speaks ACP
+through an adapter (Claude Code, Codex) also gets its adapter looked for; the adapter's
+version, which its recipe was checked with, is read from the adapter's own
+``package.json`` (a file, nothing run). It runs nothing else, and installs nothing:
 
-- **npx and uvx are never run.** A harness counts only when its executable is installed.
+- **npx and uvx are never run.** A program counts only when its executable is installed.
 - **A mise shim runs only through the real binary** that ``mise which`` names (which
   installs nothing). A shim whose tool is not active is not run: mise's lazy tools
   install themselves on their first run. An executable that resolves to aqua or pkgx,
   or a script that starts through npx, uvx or pkgx, is not run either.
 - **Every command runs with mise offline and its auto-install off**, in an empty
   temporary folder (never the project, whose own config could change what runs), with
-  the environment the agent would get: the trimmed set, and the harness's key variables
+  the environment the agent would get: the trimmed set, and the program's key variables
   the studio has.
 - **Each command has a timeout**; on it, or when the search is cancelled, the command's
   whole process group is killed. Output beyond 64 KB is dropped.
 
 It reads no credential file and keeps nothing of a status command's answer but whether
-the harness is signed in and how (never an account name or e-mail). Where the model runs
-comes from that answer and from one named key of the harness's own config: OpenCode's
-``model``, goose's ``GOOSE_PROVIDER``, Codex's ``model_provider``. It sends nothing over
-the network itself; a harness's own status command may (a token refresh, say).
+the program is signed in and how (never an account name or e-mail). It sends nothing
+over the network itself; a program's own status command may (a token refresh, say).
 """
 
 from __future__ import annotations
@@ -33,17 +33,14 @@ import os
 import re
 import shutil
 import tempfile
-import tomllib
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
 
 from acp.transports import default_environment
 
-from haybale_agents.chat.profiles import LOCAL_MODEL, MODEL_BY_MAX, OPEN, PROVIDER_MODEL, AgentProfile
-from haybale_agents.chat.recipes import RECIPES
+from haybale_agents.chat.profiles import AgentProfile
+from haybale_agents.chat.recipes import RECIPES, Recipe
 from haybale_agents.chat.session import _SIGKILL, _signal_group, _spawn_kwargs
 
 logger = logging.getLogger(__name__)
@@ -52,7 +49,7 @@ COMMAND_TIMEOUT_S = 15.0
 """How long one version or status command may take. A cold Node CLI can take 7 s."""
 
 CONCURRENCY = 4
-"""How many harnesses are asked at once."""
+"""How many programs are asked at once."""
 
 OUTPUT_LIMIT = 64 * 1024
 """Bytes kept of each stream of a command's output."""
@@ -71,36 +68,6 @@ INSTALLING_LAUNCHERS = {"aqua": "aqua", "aqua-proxy": "aqua", "pkgx": "pkgx"}
 
 FETCHING_SHEBANG = re.compile(rb"^#!.*\b(npx|uvx|pkgx|bunx|pnpx)\b")
 """A script that starts through one of these may download a package."""
-
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
-LOCAL_SERVERS = {11434: "Ollama", 1234: "LM Studio", 8080: "llama-server"}
-LOCAL_PROVIDERS = {
-    "ollama": "Ollama",
-    "lmstudio": "LM Studio",
-    "llama.cpp": "llama-server",
-    "llamacpp": "llama-server",
-}
-"""Provider ids that mean a server on this machine, as harness configs name them."""
-
-PROVIDER_NAMES = {
-    "anthropic": "Anthropic",
-    "openai": "OpenAI",
-    "google": "Google",
-    "gemini": "Google",
-    "opencode": "OpenCode Zen",
-    "openrouter": "OpenRouter",
-    "github-copilot": "GitHub",
-    "groq": "Groq",
-    "mistral": "Mistral",
-    "deepseek": "DeepSeek",
-    "xai": "xAI",
-    "databricks": "Databricks",
-    "azure": "Azure OpenAI",
-    "bedrock": "Amazon Bedrock",
-    "aws_bedrock": "Amazon Bedrock",
-    "vertex": "Google Vertex AI",
-    "gcp_vertex_ai": "Google Vertex AI",
-}
 
 # -- what a search finds ------------------------------------------------------
 
@@ -126,16 +93,6 @@ class SignIn:
 
 
 @dataclass(frozen=True)
-class ModelPlace:
-    """Where a harness's model runs, as far as the search can tell."""
-
-    runs: str | None
-    """``local``, ``provider``, or ``None``: not determined."""
-    by: str
-    """Who runs it, or why it is not determined, in words."""
-
-
-@dataclass(frozen=True)
 class Ran:
     """A command's result; ``returncode`` is ``None`` when it timed out."""
 
@@ -158,32 +115,38 @@ class Resolved:
     """Commands run to find it (``mise which <name>``)."""
 
 
-ModelReader = Callable[[Path, "SignIn | None", tuple[str, ...]], ModelPlace]
 StatusReader = Callable[[Ran], SignIn]
 
 
 @dataclass(frozen=True)
 class Harness:
-    """A harness the search knows: its executable, its own commands, and its ACP command."""
+    """How the search finds a program Haywire has a recipe for: its CLI and its own commands."""
 
     id: str
-    """Also the name a profile made from it gets."""
+    """The program's recipe id (``chat.recipes``); also the name a profile made from it gets."""
     label: str
     executable: str
-    """The harness's CLI, asked for its version and sign-in."""
-    acp: tuple[str, ...]
-    """The command a profile runs; its first item is the executable or the ACP adapter."""
-    model: ModelReader
+    """The program's CLI, asked for its version and sign-in."""
     version: tuple[str, ...] | None = ("--version",)
     """Arguments of its version command; ``None``: none is documented, so only its presence counts."""
     status: tuple[str, ...] | None = None
     """Arguments of its sign-in status command; ``None``: it has none."""
     read_status: StatusReader | None = None
     adapter_package: str = ""
-    """The npm package of the ACP adapter, when ``acp`` runs one instead of the CLI."""
+    """The npm package of the ACP adapter, when the recipe's command runs one instead of the CLI."""
     keys: tuple[str, ...] = ()
     """Environment variables that sign it in; passed to the agent when the studio has them."""
     note: str = ""
+
+    @property
+    def recipe(self) -> Recipe:
+        """Return the program's recipe."""
+        return RECIPES[self.id]
+
+    @property
+    def acp(self) -> tuple[str, ...]:
+        """Return the command a profile runs: the recipe's."""
+        return self.recipe.command
 
     @property
     def adapter(self) -> str | None:
@@ -191,7 +154,7 @@ class Harness:
         return self.acp[0] if self.acp[0] != self.executable else None
 
     def commands(self) -> list[str]:
-        """Return the commands the search may run for this harness, as shown to the admin."""
+        """Return the commands the search may run for this program, as shown to the admin."""
         shown = []
         if self.version is not None:
             shown.append(" ".join((self.executable, *self.version)))
@@ -212,7 +175,8 @@ class Finding:
     adapter_found: bool | None = None
     """For a harness with an adapter: whether the adapter is installed and may run."""
     adapter_reason: str = ""
-    model: ModelPlace | None = None
+    adapter_version: str = ""
+    """The adapter's version, from its ``package.json``; empty when unknown."""
     keys_set: tuple[str, ...] = ()
     ran: list[str] = field(default_factory=list)
     """The commands that ran, as shown."""
@@ -233,24 +197,26 @@ class Finding:
             return self.reason
         return self.adapter_reason
 
-    def profile(self, taken: Collection[str] = ()) -> AgentProfile:
-        """Return the profile this finding suggests, under a name not in ``taken``.
+    @property
+    def checked_version(self) -> str:
+        """Return the version the recipe's check is about: the adapter's when there is one."""
+        return self.adapter_version if self.harness.adapter is not None else self.version
 
-        A harness Haywire has a recipe for is proposed with its own tools locked by it.
-        """
+    @property
+    def checked(self) -> bool:
+        """Return whether Haywire checked the program's recipe with the version found."""
+        return self.harness.recipe.checked_version(self.checked_version)
+
+    def profile(self, taken: Collection[str] = ()) -> AgentProfile:
+        """Return the profile this finding suggests, under a name not in ``taken``: sandboxed."""
         name = _free_name(self.harness.id, taken)
-        model = self.model or ModelPlace(None, "")
-        recipe = RECIPES.get(self.harness.id)
         return AgentProfile(
             name=name,
             label=self.harness.label,
-            command=self.harness.acp,
             principal=f"chat-{name}",
+            program=self.harness.id,
+            sandboxed=True,
             env=self.keys_set,
-            own_tools=recipe.level if recipe is not None else OPEN,
-            model_runs=model.runs,
-            model_by=model.by[:MODEL_BY_MAX] if model.runs is not None else "",
-            recipe=recipe.id if recipe is not None else None,
         )
 
 
@@ -305,22 +271,6 @@ def _read_opencode(ran: Ran) -> SignIn:
     return SignIn(True, "provider login")
 
 
-def _read_cursor(ran: Ran) -> SignIn:
-    """``cursor-agent status --format json``; read for a yes or no only."""
-    with contextlib.suppress(ValueError):
-        data = json.loads(ran.out)
-        if isinstance(data, dict):
-            for key in ("isAuthenticated", "authenticated", "loggedIn", "logged_in", "isLoggedIn"):
-                if isinstance(data.get(key), bool):
-                    return SignIn(data[key])
-    text = f"{ran.out}\n{ran.err}"
-    if re.search(r"not (logged in|authenticated)", text, re.IGNORECASE):
-        return SignIn(False)
-    if re.search(r"(logged in|authenticated)", text, re.IGNORECASE):
-        return SignIn(True)
-    return SignIn(None, "its answer could not be read")
-
-
 def _plain(value: object) -> str:
     """Return ``value`` when it is a short plain word, otherwise nothing (never free text)."""
     if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9 ._-]{1,40}", value):
@@ -328,29 +278,7 @@ def _plain(value: object) -> str:
     return ""
 
 
-# -- where the model runs ------------------------------------------------------
-
-
-def local_server(url: str) -> str | None:
-    """Return ``url``'s server as ``Ollama (localhost:11434)`` when it is on this machine."""
-    text = url if "//" in url else f"http://{url}"
-    try:
-        parts = urlsplit(text)
-        port = parts.port
-    except ValueError:
-        return None
-    host = (parts.hostname or "").lower()
-    if host not in LOCAL_HOSTS:
-        return None
-    where = f"{host}:{port}" if port else host
-    name = LOCAL_SERVERS.get(port or 0)
-    return f"{name} ({where})" if name else f"a server on this machine ({where})"
-
-
-def _provider(pid: str) -> ModelPlace:
-    if pid.lower() in LOCAL_PROVIDERS:
-        return ModelPlace(LOCAL_MODEL, LOCAL_PROVIDERS[pid.lower()])
-    return ModelPlace(PROVIDER_MODEL, PROVIDER_NAMES.get(pid.lower(), _plain(pid) or "its provider"))
+# -- an adapter's version ---------------------------------------------------------
 
 
 def _read_file(path: Path) -> str | None:
@@ -361,85 +289,25 @@ def _read_file(path: Path) -> str | None:
         return None
 
 
-def _model_opencode(home: Path, sign_in: SignIn | None, keys: tuple[str, ...]) -> ModelPlace:
-    """OpenCode's ``model`` (``provider/model``) and that provider's ``baseURL``; else its logins."""
-    text = _read_file(home / ".config" / "opencode" / "opencode.json")
-    config: Any = None
-    if text is not None:
-        try:
-            config = json.loads(text)
-        except ValueError:
-            return ModelPlace(None, "its opencode.json could not be read")
-    model = config.get("model") if isinstance(config, dict) else None
-    if isinstance(model, str) and "/" in model:
-        pid = model.split("/", 1)[0]
-        providers = config.get("provider")
-        entry = providers.get(pid) if isinstance(providers, dict) else None
-        options = entry.get("options") if isinstance(entry, dict) else None
-        base = options.get("baseURL") if isinstance(options, dict) else None
-        if isinstance(base, str):
-            local = local_server(base)
-            if local is not None:
-                return ModelPlace(LOCAL_MODEL, local)
-        return _provider(pid)
-    if (sign_in is not None and sign_in.signed_in) or keys:
-        return ModelPlace(None, "OpenCode picks it from its logins and keys")
-    return ModelPlace(PROVIDER_MODEL, "OpenCode Zen (OpenCode's hosted models)")
+def package_version(executable: str, package: str) -> str:
+    """Return the version in the ``package.json`` of npm package ``package`` that holds ``executable``.
 
-
-def _model_goose(home: Path, sign_in: SignIn | None, keys: tuple[str, ...]) -> ModelPlace:
-    """goose's ``GOOSE_PROVIDER`` (and ``OLLAMA_HOST``) in its ``config.yaml``."""
-    text = _read_file(home / ".config" / "goose" / "config.yaml") or ""
-    found = re.search(r"(?m)^GOOSE_PROVIDER:\s*[\"']?([A-Za-z0-9_.-]+)", text)
-    if found is None:
-        return ModelPlace(None, "no provider set up yet (goose configure)")
-    pid = found.group(1)
-    if pid.lower() == "ollama":
-        host = re.search(r"(?m)^OLLAMA_HOST:\s*[\"']?([^\"'\s]+)", text)
-        if host is not None and local_server(host.group(1)) is None:
-            return ModelPlace(PROVIDER_MODEL, "Ollama on another machine")
-        return ModelPlace(LOCAL_MODEL, local_server(host.group(1)) if host else "Ollama (localhost:11434)")
-    return _provider(pid)
-
-
-def _model_codex(home: Path, sign_in: SignIn | None, keys: tuple[str, ...]) -> ModelPlace:
-    """Codex's ``model_provider`` (its profile's first), and that provider's ``base_url``."""
-    text = _read_file(home / ".codex" / "config.toml")
-    config: dict[str, Any] = {}
-    if text is not None:
-        try:
-            config = tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
-            return ModelPlace(None, "its config.toml could not be read")
-    pid: object = None
-    profiles = config.get("profiles")
-    profile = profiles.get(config.get("profile")) if isinstance(profiles, dict) else None
-    if isinstance(profile, dict):
-        pid = profile.get("model_provider")
-    pid = pid or config.get("model_provider") or "openai"
-    if not isinstance(pid, str):
-        return ModelPlace(None, "its model_provider could not be read")
-    providers = config.get("model_providers")
-    entry = providers.get(pid) if isinstance(providers, dict) else None
-    base = entry.get("base_url") if isinstance(entry, dict) else None
-    if isinstance(base, str):
-        local = local_server(base)
-        if local is not None:
-            return ModelPlace(LOCAL_MODEL, local)
-    return _provider(pid)
-
-
-def _model_claude(home: Path, sign_in: SignIn | None, keys: tuple[str, ...]) -> ModelPlace:
-    api = sign_in.provider if sign_in is not None else ""
-    names = {"firstParty": "Anthropic", "bedrock": "Amazon Bedrock", "vertex": "Google Vertex AI"}
-    return ModelPlace(PROVIDER_MODEL, names.get(api, api or "Anthropic"))
-
-
-def _fixed(runs: str | None, by: str) -> ModelReader:
-    def read(home: Path, sign_in: SignIn | None, keys: tuple[str, ...]) -> ModelPlace:
-        return ModelPlace(runs, by)
-
-    return read
+    The executable is a link into the package (``bin``); its real file lies in the
+    package's folder, at most a few folders down. Empty when no such file names the package.
+    """
+    folder = Path(os.path.realpath(executable)).parent
+    for _ in range(6):
+        text = _read_file(folder / "package.json")
+        if text is not None:
+            with contextlib.suppress(ValueError):
+                data = json.loads(text)
+                if isinstance(data, dict) and data.get("name") == package:
+                    version = data.get("version")
+                    return version if isinstance(version, str) and _plain(version) else ""
+        if folder.parent == folder:
+            break
+        folder = folder.parent
+    return ""
 
 
 CLAUDE_TERMS = (
@@ -452,19 +320,14 @@ HARNESSES: tuple[Harness, ...] = (
         "opencode",
         "OpenCode",
         "opencode",
-        ("opencode", "acp"),
-        _model_opencode,
         status=("auth", "list"),
         read_status=_read_opencode,
         keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"),
     ),
-    Harness("goose", "goose", "goose", ("goose", "acp"), _model_goose),
     Harness(
         "claude",
         "Claude Code",
         "claude",
-        ("claude-agent-acp",),
-        _model_claude,
         status=("auth", "status"),
         read_status=_read_claude,
         adapter_package="@agentclientprotocol/claude-agent-acp",
@@ -475,59 +338,14 @@ HARNESSES: tuple[Harness, ...] = (
         "codex",
         "Codex",
         "codex",
-        ("codex-acp",),
-        _model_codex,
         status=("login", "status"),
         read_status=_read_codex,
         adapter_package="@agentclientprotocol/codex-acp",
         keys=("OPENAI_API_KEY", "CODEX_API_KEY"),
     ),
-    Harness(
-        "gemini",
-        "Gemini CLI",
-        "gemini",
-        ("gemini", "--acp"),
-        _fixed(PROVIDER_MODEL, "Google"),
-        keys=("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-    ),
-    Harness("cline", "Cline", "cline", ("cline", "--acp"), _fixed(None, "set in Cline's own configuration")),
-    Harness(
-        "fast-agent",
-        "fast-agent",
-        "fast-agent-acp",
-        ("fast-agent-acp",),
-        _fixed(None, "set by its --model option or its configuration"),
-        version=None,
-    ),
-    Harness(
-        "copilot",
-        "GitHub Copilot CLI",
-        "copilot",
-        ("copilot", "--acp"),
-        _fixed(PROVIDER_MODEL, "GitHub"),
-        keys=("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"),
-    ),
-    Harness("kimi", "Kimi Code", "kimi", ("kimi", "acp"), _fixed(PROVIDER_MODEL, "Moonshot AI")),
-    Harness(
-        "qwen",
-        "Qwen Code",
-        "qwen",
-        ("qwen", "--acp"),
-        _fixed(PROVIDER_MODEL, "Qwen (Alibaba Cloud), unless set up for another provider"),
-    ),
-    Harness(
-        "cursor",
-        "Cursor",
-        "cursor-agent",
-        ("cursor-agent", "acp"),
-        _fixed(PROVIDER_MODEL, "Cursor"),
-        status=("status", "--format", "json"),
-        read_status=_read_cursor,
-        keys=("CURSOR_API_KEY",),
-    ),
+    Harness("goose", "goose", "goose"),
 )
-"""The harnesses the search knows, in the order it shows them. ACP commands from the ACP
-registry, without flags that open more tools than the harness's default."""
+"""The programs Haywire has a recipe for, in the order the Add dialog lists them."""
 
 
 # -- running -------------------------------------------------------------------
@@ -639,7 +457,6 @@ async def detect(harness: Harness, *, cwd: str, timeout: float = COMMAND_TIMEOUT
     """Find ``harness`` and ask it its version and sign-in; never raises for a harness's fault."""
     keys = tuple(name for name in harness.keys if os.environ.get(name))
     env = probe_environment(keys)
-    home = Path(env.get("HOME") or Path.home())
     finding = Finding(harness, FOUND, keys_set=keys)
     try:
         resolved = await resolve(harness.executable, env=env, cwd=cwd, timeout=timeout)
@@ -667,17 +484,18 @@ async def detect(harness: Harness, *, cwd: str, timeout: float = COMMAND_TIMEOUT
             adapter = await resolve(harness.adapter, env=env, cwd=cwd, timeout=timeout)
             finding.ran.extend(adapter.via)
             finding.adapter_found = adapter.path is not None
-            if adapter.path is None:
+            if adapter.path is not None:
+                finding.adapter_version = package_version(adapter.path, harness.adapter_package)
+            else:
                 finding.adapter_reason = (
                     f"needs its ACP adapter {harness.adapter} (npm package {harness.adapter_package}), "
                     + ("which is not installed" if not adapter.found else adapter.reason)
                 )
-        finding.model = harness.model(home, finding.sign_in, keys)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         # Boundary: one harness's check failing never stops the others.
-        logger.exception("Find agents: checking %s failed", harness.id)
+        logger.exception("Add an agent: checking %s failed", harness.id)
         finding.state = FAILED
         finding.reason = f"the check failed: {type(exc).__name__}"
     return finding
@@ -690,7 +508,7 @@ async def find_harnesses(
     timeout: float | None = None,
     concurrency: int = CONCURRENCY,
 ) -> list[Finding]:
-    """Check every harness, ``concurrency`` at a time, calling ``on_found`` as each finishes."""
+    """Check every program, ``concurrency`` at a time, calling ``on_found`` as each finishes."""
     limit = timeout if timeout is not None else COMMAND_TIMEOUT_S
     gate = asyncio.Semaphore(concurrency)
     with tempfile.TemporaryDirectory(prefix="haybale-agents-find-") as cwd:

@@ -9,61 +9,65 @@ writes nothing while the file has an error.
 ```toml
 [agents.opencode]
 label = "OpenCode"
-command = ["opencode", "acp"]   # the first item is looked up on PATH
+program = "opencode"            # a program Haywire has a recipe for: opencode, claude, codex or goose
+sandboxed = true                # false: Open; then volume = … may name where it starts
+# path = "/opt/bin/opencode"    # only when it is installed outside the studio's PATH
 principal = "chat-opencode"     # a roster agent principal
 env = []                        # names of variables to pass from the studio's environment
-# volume = "haywire-core:volume:project"   # left out: its own folder
-own_tools = "locked"            # open / locked / sandboxed
-recipe = "opencode"             # Haywire's lock: opencode, claude, codex or goose
 local_only = true               # only sessions on the studio's machine may write
-model_runs = "provider"         # local (this machine) / provider (a provider's servers)
-model_by = "OpenCode Zen"       # who runs it, in words
 model = "opencode/big-pickle"   # the model chosen in the chat (written by the chat)
+
+[agents.gemini]
+label = "Gemini CLI"
+command = ["gemini", "--acp"]   # another program: the first item is looked up on PATH
+sandboxed = false               # always: another program is Open
+principal = "chat-gemini"
+# volume = "haywire-core:volume:project"   # left out: its own folder
 ```
 
-- **`own_tools` and `recipe`.** In its own folder, `own_tools = "locked"` or `"sandboxed"`
-  with a `recipe` turns the harness's own tools off; without a recipe it is your
-  declaration. In a volume the folder decides, and the agent counts as open.
-- **`volume`** left out: the agent's own folder, `~/.haywire/db/haybale_agents/volumes/<name>`.
-  A profile that names `haybale-agents:volume:<name>`, as earlier versions did for that
-  folder, also starts there.
-- **`env`** cannot name a variable the profile's recipe sets itself.
-- An older haybale-agents does not know `recipe` or `model` and refuses the whole file,
-  rather than start an agent unlocked.
+- **`program`**: Haywire knows the program's command, so the command and the sandbox
+  cannot disagree. `sandboxed` is `true` when left out.
+- **`path`**: the program's executable, when it is not on the studio's `PATH`. Only the
+  executable changes; the arguments stay Haywire's.
+- **`command`**: another program's command, instead of `program`. Such an agent is Open:
+  `sandboxed = true` with `command` is an error, and so is `path`.
+- **`volume`**: only for an Open agent. Left out, the agent starts in its own folder,
+  `~/.haywire/db/haybale_agents/volumes/<name>`. A profile that names
+  `haybale-agents:volume:<name>`, as earlier versions did for that folder, also starts there.
+- **`env`** cannot name a variable the program's recipe sets itself while it is sandboxed.
+- **The format before this one** (`recipe`, `own_tools`, `model_runs`, `model_by`) is
+  refused, with a message for each profile that says what to change: `recipe` and
+  `own_tools` become `program` and `sandboxed`, the command of a program goes, and
+  `model_runs` and `model_by`, which had no function, go too.
 
 The same file holds the LLM endpoints that nodes use, `[endpoints.<name>]`.
 
 ## What the agent gets
 
 - **Its environment:** `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TERM`, the variables the
-  profile names, `FARMHAND_PRINCIPAL`, and those its recipe sets.
-- **Its MCP servers:** the Farmhand bridge, and nothing else. With its own tools locked,
-  not those of your own harness settings either. Open, more servers go into the harness's
-  own settings.
+  profile names, `FARMHAND_PRINCIPAL`, and, sandboxed, those its recipe sets.
+- **Its MCP servers:** the Farmhand bridge, and nothing else. Sandboxed, not those of your
+  own settings for the program either. Open, more servers go into the program's own
+  settings.
 - **Its log:** its stderr goes to `~/.haywire/db/haybale_agents/logs/<name>.log`.
-- **Recipe files:** goose's locked configuration lives in
+- **Recipe files:** a sandboxed goose's configuration lives in
   `~/.haywire/db/haybale_agents/recipes/<name>/`.
 
-## What *Find agents* runs
+## What *Add an agent* runs
 
-| Harness | Version | Sign-in | Command filled in |
+| Program | Version | Sign-in | Command it starts |
 |---|---|---|---|
 | OpenCode | `opencode --version` | `opencode auth list` | `opencode acp` |
+| Claude Code | `claude --version`, and the adapter's `package.json` | `claude auth status` | `claude-agent-acp` |
+| Codex | `codex --version`, and the adapter's `package.json` | `codex login status` | `codex-acp` |
 | goose | `goose --version` | — (no login) | `goose acp` |
-| Claude Code | `claude --version` | `claude auth status` | `claude-agent-acp` |
-| Codex | `codex --version` | `codex login status` | `codex-acp` |
-| Gemini CLI | `gemini --version` | — | `gemini --acp` |
-| Cline | `cline --version` | — | `cline --acp` |
-| fast-agent | — (only whether it is installed) | — | `fast-agent-acp` |
-| GitHub Copilot CLI | `copilot --version` | — | `copilot --acp` |
-| Kimi Code | `kimi --version` | — | `kimi acp` |
-| Qwen Code | `qwen --version` | — | `qwen --acp` |
-| Cursor | `cursor-agent --version` | `cursor-agent status --format json` | `cursor-agent acp` |
+
+Claude Code and Codex speak ACP through an adapter. Their recipes were checked with an
+adapter version, so the list shows the adapter's version, read from its `package.json`:
+the adapter is looked for, never run.
 
 It installs nothing: it never runs `npx` or `uvx`, nor a mise shim whose tool is not
 active, nor anything that resolves to aqua or pkgx. Every command runs with mise offline,
 in an empty folder, with the environment the agent would get, with 15 s each, four
-harnesses at a time. It reads no credential file and keeps of a status answer only whether
-and how the harness is signed in. Where the model runs comes from that answer and one named
-key of the harness's own config: OpenCode's `model` (and that provider's `baseURL`),
-goose's `GOOSE_PROVIDER`, Codex's `model_provider`.
+programs at a time. It reads no credential file and keeps of a status answer only whether
+and how the program is signed in.

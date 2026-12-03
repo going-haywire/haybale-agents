@@ -46,7 +46,7 @@ timeout_s = 30
 
 def test_agents_and_endpoints_live_side_by_side(tmp_path: Path) -> None:
     path = tmp_path / "profiles.toml"
-    save_profile(AgentProfile("opencode", "OpenCode", ("opencode", "acp"), "chat-edit"), path)
+    save_profile(AgentProfile("opencode", "OpenCode", "chat-edit", program="opencode", sandboxed=True), path)
     save_endpoint(LOCAL, path)
 
     assert [p.name for p in load_profiles(path)] == ["opencode"]
@@ -118,7 +118,7 @@ def test_a_key_never_crosses_the_network_unencrypted(tmp_path: Path) -> None:
 
 def test_an_agent_and_an_endpoint_may_not_share_a_name(tmp_path: Path) -> None:
     path = tmp_path / "profiles.toml"
-    save_profile(AgentProfile("qwen-local", "Agent", ("goose", "acp"), "chat-edit"), path)
+    save_profile(AgentProfile("qwen-local", "Agent", "chat-edit", program="goose", sandboxed=True), path)
 
     with pytest.raises(ProfileError, match="share a name"):
         save_endpoint(LOCAL, path)
@@ -130,13 +130,13 @@ def test_an_agent_never_gets_an_endpoints_key(tmp_path: Path) -> None:
     save_endpoint(
         LlmEndpoint("openai", "OpenAI", "https://api.openai.com/v1", "m", key_env="OPENAI_API_KEY"), path
     )
-    leaky = AgentProfile("codex", "Codex", ("codex-acp",), "chat-edit", env=("OPENAI_API_KEY", "HOME_X"))
+    leaky = AgentProfile("codex", "Codex", "chat-edit", program="codex", env=("OPENAI_API_KEY", "HOME_X"))
 
     with pytest.raises(ProfileError, match="passes OPENAI_API_KEY through"):
         save_profile(leaky, path)
 
     # And the other way round: an endpoint may not take a key an agent passes through.
-    save_profile(AgentProfile("codex", "Codex", ("codex-acp",), "chat-edit", env=("CODEX_KEY",)), path)
+    save_profile(AgentProfile("codex", "Codex", "chat-edit", program="codex", env=("CODEX_KEY",)), path)
     with pytest.raises(ProfileError, match="passes CODEX_KEY through"):
         save_endpoint(LlmEndpoint("x", "X", "https://x.example/v1", "m", key_env="CODEX_KEY"), path)
 
@@ -166,7 +166,7 @@ def test_a_wrong_endpoint_blocks_writing_agents_too(tmp_path: Path) -> None:
     path = _file(tmp_path, "[endpoints.e]\nmodel = 'm'\n")
 
     with pytest.raises(ProfileError, match="'base_url' must be"):
-        save_profile(AgentProfile("a", "A", ("x",), "chat-edit"), path)
+        save_profile(AgentProfile("a", "A", "chat-edit", command=("x",)), path)
 
 
 def test_open_backend_resolves_a_name_or_fails(tmp_path: Path) -> None:

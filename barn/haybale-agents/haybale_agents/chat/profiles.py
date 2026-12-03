@@ -1,4 +1,4 @@
-"""Agent profiles: which harness the studio starts, as which agent principal, and where.
+"""Agent profiles: which program the studio starts, as which agent principal, and where.
 
 An admin makes them in the Agents editor, which writes
 ``~/.haywire/db/haybale_agents/profiles.toml``: a per-user file, never a setting a
@@ -7,28 +7,37 @@ studio runs). The file can also be written by hand; the editor keeps its comment
 
     [agents.opencode]
     label = "OpenCode"
-    command = ["opencode", "acp"]
+    program = "opencode"          # a program Haywire has a recipe for (chat.recipes)
+    sandboxed = true              # false: Open; then volume = … may name where it starts
     principal = "chat-opencode"   # a roster agent principal
-    env = ["OPENCODE_CONFIG"]     # names of variables passed through from the studio
-    volume = "haywire-core:volume:project"  # left out: the agent's own folder
-    own_tools = "locked"          # open (default) / locked / sandboxed
-    recipe = "opencode"           # Haywire's lock for this harness (chat.recipes)
+    env = ["OPENROUTER_API_KEY"]  # names of variables passed through from the studio
     local_only = true             # only sessions on the studio's machine may write (default)
-    model_runs = "provider"       # local (this machine) / provider (a provider's servers)
-    model_by = "OpenCode Zen"     # who runs it, in words
     model = "opencode/big-pickle" # the model the chat chose last, as the agent names it
+
+    [agents.gemini]
+    label = "Gemini CLI"
+    command = ["gemini", "--acp"] # another program: always Open
+    principal = "chat-gemini"
+
+**A program Haywire has a recipe for** (``program``): Haywire knows its command, so the
+command and the sandbox cannot disagree. One installed outside ``PATH`` gets ``path``, the
+executable to run in place of the command's first item; the arguments stay Haywire's.
+*Sandboxed* (the default) starts it in its own folder with the recipe, which turns its own
+shell, file and web tools off. *Open* (``sandboxed = false``) keeps its own tools, as its
+settings allow, and may start in a volume (``volume``).
+
+**Another program** (``command``) is always Open: Haywire does not restrict it, and
+``sandboxed = true`` is an error.
 
 Without ``volume`` the agent starts in its own folder, ``~/.haywire/db/haybale_agents/
 volumes/<name>`` (:func:`own_folder`): a plain folder of the library's, made when the
-agent starts, and no volume unless an admin makes one for it (``chat.volumes``). There,
-``own_tools = "locked"`` (or ``"sandboxed"``) with a ``recipe`` turns the harness's own
-tools off (``chat.recipes``); without a recipe it is the admin's declaration. In a
-volume the folder decides what the harness may do, and the agent counts as having its
-own tools open.
-``model_runs`` and ``model_by`` are the admin's declaration of where the agent's model
-runs (*Find agents* fills them in); left out, the profile does not say. ``model`` is the
-model an admin last chose in the chat, by the agent's own value for it; the chat asks
-the agent for it each time a session opens. Left out, the agent uses its own default.
+agent starts, and no volume unless an admin makes one for it (``chat.volumes``).
+``model`` is the model an admin last chose in the chat, by the agent's own value for it;
+the chat asks the agent for it each time a session opens. Left out, the agent uses its
+own default.
+
+A file in the format before this one (``recipe``, ``own_tools``, ``model_runs``,
+``model_by``) is refused, with a message that says what to change.
 
 The same file holds the LLM endpoints, ``[endpoints.<name>]`` (``llm.endpoints``). Agents
 and endpoints share one name space, and no agent may pass an endpoint's key variable
@@ -56,18 +65,10 @@ LIBRARY_ID = "haybale-agents"
 PROJECT_VOLUME = "haywire-core:volume:project"
 """The volume that is the open project's folder."""
 
-OPEN = "open"
-LOCKED = "locked"
 SANDBOXED = "sandboxed"
-OWN_TOOLS = (OPEN, LOCKED, SANDBOXED)
-"""What the admin declares about the harness's own tools (shell, files, web)."""
+OPEN = "open"
+"""The two words for what an agent may do with its own tools (shell, files, web)."""
 
-LOCAL_MODEL = "local"
-PROVIDER_MODEL = "provider"
-MODEL_RUNS = (LOCAL_MODEL, PROVIDER_MODEL)
-"""Where the agent's model runs: this machine, or a provider's servers."""
-
-MODEL_BY_MAX = 120
 MODEL_MAX = 200
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -75,17 +76,18 @@ _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _VOLUME_RE = re.compile(r"^[^:\s]+:volume:[^\s]+$")
 _KEYS = {
     "label",
+    "program",
+    "sandboxed",
+    "path",
     "command",
     "principal",
     "env",
     "volume",
-    "own_tools",
     "local_only",
-    "model_runs",
-    "model_by",
-    "recipe",
     "model",
 }
+_OLD_KEYS = {"recipe", "own_tools", "model_runs", "model_by"}
+"""Keys of the format before ``program`` and ``sandboxed``; a file that has one is refused."""
 
 WRITE_LOCK = threading.Lock()
 """Held while the profiles file is read for a change and written."""
@@ -97,31 +99,48 @@ class ProfileError(ValueError):
 
 @dataclass(frozen=True)
 class AgentProfile:
-    """One agent the studio can start."""
+    """One agent the studio can start: a program Haywire has a recipe for, or another program."""
 
     name: str
     """The profile's key in the file; also names its own folder."""
     label: str
-    command: tuple[str, ...]
-    """The harness command line; the first item is looked up on ``PATH``."""
     principal: str
     """The roster agent principal the Farmhand bridge connects as."""
+    program: str | None = None
+    """The id of the program's recipe (``chat.recipes``); ``None`` for another program."""
+    sandboxed: bool = False
+    """Sandboxed (the recipe turns its own tools off) or Open. Only a ``program`` can be sandboxed.
+
+    The file's default is ``true`` for a program; here it is ``False``, the safe side for
+    who may see the agent.
+    """
+    path: str | None = None
+    """A program's executable, when it is installed outside ``PATH``; the arguments stay the recipe's."""
+    command: tuple[str, ...] = ()
+    """Another program's command line; empty for a ``program``."""
     env: tuple[str, ...] = ()
     """Names of environment variables passed from the studio's environment to the agent."""
     volume_key: str | None = None
-    """The volume the agent starts in; ``None`` for its own folder."""
-    own_tools: str = OPEN
-    """``open``, ``locked`` or ``sandboxed``: the admin's declaration about the harness's tools."""
+    """The volume an Open agent starts in; ``None`` for its own folder."""
     local_only: bool = True
     """Only sessions on the studio's machine may write to the agent."""
-    model_runs: str | None = None
-    """``local`` or ``provider``: where the admin says the model runs; ``None`` when not said."""
-    model_by: str = ""
-    """Who runs the model, in words (``Ollama (localhost:11434)``, ``Anthropic``)."""
-    recipe: str | None = None
-    """The harness id of Haywire's recipe that locks its own tools (``chat.recipes``); ``None``: none."""
     model: str | None = None
     """The model the chat asks the agent for, by the agent's value for it; ``None``: its default."""
+
+    @property
+    def argv(self) -> tuple[str, ...]:
+        """Return the command line the studio runs; its first item is looked up on ``PATH``.
+
+        A program's is its recipe's, with ``path`` in place of the executable.
+        """
+        if self.program is None:
+            return self.command
+        from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
+
+        recipe = RECIPES.get(self.program)
+        if recipe is None:
+            return ()
+        return (self.path or recipe.command[0], *recipe.command[1:])
 
     @property
     def uses_own_folder(self) -> bool:
@@ -130,12 +149,13 @@ class AgentProfile:
 
     @property
     def tools_open(self) -> bool:
-        """Return whether the harness counts as keeping its own tools (then at least ``edit``).
+        """Return whether the agent keeps its own tools: it is Open, so needs an ``admin`` principal."""
+        return not self.sandboxed
 
-        Outside its own folder the starting folder decides what the harness may do, which
-        Haywire cannot see, so it counts as open whatever ``own_tools`` says.
-        """
-        return self.own_tools == OPEN or not self.uses_own_folder
+    @property
+    def mode(self) -> str:
+        """Return ``sandboxed`` or ``open``."""
+        return SANDBOXED if self.sandboxed else OPEN
 
 
 def own_folder(name: str) -> Path:
@@ -340,47 +360,119 @@ def _replace_file(path: Path, text: str) -> None:
 
 
 def _table(profile: AgentProfile) -> dict[str, Any]:
-    """Return the file's table for ``profile``; defaults are left out, except ``local_only``."""
-    table: dict[str, Any] = {
-        "label": profile.label,
-        "command": list(profile.command),
-        "principal": profile.principal,
-    }
+    """Return the file's table for ``profile``; defaults are left out, except ``sandboxed`` and ``local_only``."""
+    table: dict[str, Any] = {"label": profile.label}
+    if profile.program is not None:
+        table["program"] = profile.program
+    # Written even at its default: whether the agent is sandboxed is worth reading in the file.
+    table["sandboxed"] = profile.sandboxed
+    if profile.path is not None:
+        table["path"] = profile.path
+    if profile.program is None:
+        table["command"] = list(profile.command)
+    table["principal"] = profile.principal
     if profile.env:
         table["env"] = list(profile.env)
     if profile.volume_key is not None:
         table["volume"] = profile.volume_key
-    if profile.own_tools != OPEN:
-        table["own_tools"] = profile.own_tools
     # Written even at its default: whether a remote session may write is worth reading in the file.
     table["local_only"] = profile.local_only
-    if profile.model_runs is not None:
-        table["model_runs"] = profile.model_runs
-    if profile.model_by:
-        table["model_by"] = profile.model_by
-    if profile.recipe is not None:
-        table["recipe"] = profile.recipe
     if profile.model is not None:
         table["model"] = profile.model
     return table
 
 
+def old_format(name: str, table: dict[str, Any]) -> str | None:
+    """Return what to change in ``[agents.<name>]`` when it has a key of the old format, else ``None``."""
+    old = sorted(set(table) & _OLD_KEYS)
+    if not old:
+        return None
+    from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
+
+    steps: list[str] = []
+    recipe = RECIPES.get(table["recipe"]) if isinstance(table.get("recipe"), str) else None
+    own_tools = table.get("own_tools", OPEN)
+    volume = table.get("volume")
+    if recipe is not None:
+        sandboxed = own_tools != OPEN and (volume is None or volume == volume_key(name))
+        steps.append(
+            f'replace recipe and own_tools with program = "{recipe.id}" and '
+            f"sandboxed = {'true' if sandboxed else 'false'}"
+        )
+        command = table.get("command")
+        if isinstance(command, list) and command:
+            steps.append("remove command: Haywire knows the program's command")
+            first = command[0]
+            if isinstance(first, str) and first != recipe.command[0]:
+                steps.append(f'add path = "{first}" if that is where {recipe.label} is installed')
+    else:
+        if "recipe" in table:
+            steps.append(
+                f"remove recipe: it must be a program Haywire has a recipe for ({', '.join(RECIPES)}), "
+                "given as program = …"
+            )
+        if "own_tools" in table:
+            steps.append("remove own_tools: an agent with a command of its own is Open")
+    if "model_runs" in table or "model_by" in table:
+        steps.append("remove model_runs and model_by: they had no function")
+    return (
+        f"[agents.{name}] is in the old format of profiles.toml ({', '.join(old)}), which this "
+        f"version no longer reads. To change it: {'; '.join(steps)}."
+    )
+
+
 def _profile(name: str, table: object) -> AgentProfile:
+    from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
+
     where = f"[agents.{name}]"
     if not _NAME_RE.match(name):
         raise ProfileError(f"{where}: the name must be lower case letters, digits, '-' or '_'")
     if not isinstance(table, dict):
         raise ProfileError(f"{where} must be a table")
+    old = old_format(name, table)
+    if old is not None:
+        raise ProfileError(old)
     unknown = sorted(set(table) - _KEYS)
     if unknown:
         raise ProfileError(f"{where}: unknown keys {', '.join(unknown)}")
+    programs = ", ".join(RECIPES)
+    program = table.get("program")
     command = table.get("command")
-    if (
+    if program is None and command is None:
+        raise ProfileError(
+            f"{where}: name a program Haywire has a recipe for (program = one of {programs}), "
+            "or another program's command (command = [...])"
+        )
+    if program is not None and command is not None:
+        raise ProfileError(
+            f"{where}: 'program' and 'command' cannot both be given: Haywire knows a program's "
+            "command; give 'path' when it is installed outside PATH"
+        )
+    if program is not None and (not isinstance(program, str) or program not in RECIPES):
+        raise ProfileError(f"{where}: 'program' must be one of {programs}; another program takes 'command'")
+    if command is not None and (
         not isinstance(command, list)
         or not command
         or not all(isinstance(part, str) and part for part in command)
     ):
         raise ProfileError(f"{where}: 'command' must be a non-empty list of strings")
+    sandboxed = table.get("sandboxed", program is not None)
+    if not isinstance(sandboxed, bool):
+        raise ProfileError(f"{where}: 'sandboxed' must be true or false")
+    if sandboxed and program is None:
+        raise ProfileError(
+            f"{where}: 'sandboxed = true' needs a program Haywire has a recipe for ({programs}); "
+            "another program is always Open"
+        )
+    path = table.get("path")
+    if path is not None:
+        if program is None:
+            raise ProfileError(
+                f"{where}: 'path' is for a program Haywire has a recipe for; another program's "
+                "executable is the first item of 'command'"
+            )
+        if not isinstance(path, str) or not os.path.isabs(path) or "\n" in path:
+            raise ProfileError(f"{where}: 'path' must be the absolute path of the program's executable")
     principal = table.get("principal")
     if not isinstance(principal, str) or not principal.strip():
         raise ProfileError(f"{where}: 'principal' must name a roster agent principal")
@@ -393,31 +485,21 @@ def _profile(name: str, table: object) -> AgentProfile:
     volume = table.get("volume")
     if volume is not None and (not isinstance(volume, str) or not _VOLUME_RE.match(volume)):
         raise ProfileError(f"{where}: 'volume' must be a volume key such as {PROJECT_VOLUME!r}")
-    own_tools = table.get("own_tools", OPEN)
-    if own_tools not in OWN_TOOLS:
-        raise ProfileError(f"{where}: 'own_tools' must be one of {', '.join(OWN_TOOLS)}")
+    volume = None if volume is None or volume == volume_key(name) else volume
+    if volume is not None and sandboxed:
+        raise ProfileError(
+            f"{where}: 'volume' needs sandboxed = false: a sandboxed agent always starts in its own folder"
+        )
+    if sandboxed and program is not None:
+        reserved = sorted(set(env) & set(RECIPES[program].env_names))
+        if reserved:
+            raise ProfileError(
+                f"{where}: the sandboxed {RECIPES[program].label} sets {', '.join(reserved)} itself; "
+                "the profile cannot pass it through"
+            )
     local_only = table.get("local_only", True)
     if not isinstance(local_only, bool):
         raise ProfileError(f"{where}: 'local_only' must be true or false")
-    model_runs = table.get("model_runs")
-    if model_runs is not None and model_runs not in MODEL_RUNS:
-        raise ProfileError(f"{where}: 'model_runs' must be one of {', '.join(MODEL_RUNS)}")
-    model_by = table.get("model_by", "")
-    if not isinstance(model_by, str) or len(model_by) > MODEL_BY_MAX or "\n" in model_by:
-        raise ProfileError(f"{where}: 'model_by' must be one line of at most {MODEL_BY_MAX} characters")
-    recipe = table.get("recipe")
-    if recipe is not None:
-        from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
-
-        if not isinstance(recipe, str) or recipe not in RECIPES:
-            raise ProfileError(f"{where}: 'recipe' must be one of {', '.join(RECIPES)}")
-        applies = own_tools != OPEN and (volume is None or volume == volume_key(name))
-        reserved = sorted(set(env) & set(RECIPES[recipe].env_names)) if applies else []
-        if reserved:
-            raise ProfileError(
-                f"{where}: the {RECIPES[recipe].label} recipe sets {', '.join(reserved)} itself; "
-                "the profile cannot pass it through"
-            )
     model = table.get("model")
     if model is not None and (
         not isinstance(model, str) or not model.strip() or len(model) > MODEL_MAX or "\n" in model
@@ -426,14 +508,13 @@ def _profile(name: str, table: object) -> AgentProfile:
     return AgentProfile(
         name=name,
         label=label.strip(),
-        command=tuple(command),
         principal=principal.strip(),
+        program=program,
+        sandboxed=sandboxed,
+        path=path,
+        command=tuple(command) if command is not None else (),
         env=tuple(env),
-        volume_key=None if volume is None or volume == volume_key(name) else volume,
-        own_tools=own_tools,
+        volume_key=volume,
         local_only=local_only,
-        model_runs=model_runs,
-        model_by=model_by.strip(),
-        recipe=recipe,
         model=model.strip() if model is not None else None,
     )

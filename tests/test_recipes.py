@@ -11,16 +11,12 @@ from typing import Any
 
 import pytest
 
-from chat_support import AGENT, last_text, make_chat, until
+from chat_support import SCRIPTED_RECIPE, last_text, make_chat, until
 from haybale_agents.chat.access import agent_tier
 from haybale_agents.chat.harnesses import HARNESSES, FOUND, Finding
 from haybale_agents.chat.profiles import (
-    LOCKED,
-    OPEN,
     PROJECT_VOLUME,
-    SANDBOXED,
     AgentProfile,
-    ProfileError,
     load_profiles,
     save_profile,
 )
@@ -31,14 +27,13 @@ from haybale_agents.chat.recipes import (
     SESSION_TITLE,
     Recipe,
     codex_servers,
-    folder_settings_in,
     goose_config,
     goose_user_config,
-    own_tools_text,
+    mode_text,
+    mode_words,
     recipe_folder,
     recipe_for,
     start_notice,
-    tools_text,
 )
 from haybale_agents.chat.session import FAILED, READY, RUNNING
 from haybale_agents.chat.transcript import NoticeEntry
@@ -52,10 +47,9 @@ def _profile(**changes: Any) -> AgentProfile:
     fields: dict[str, Any] = {
         "name": "a",
         "label": "A",
-        "command": ("opencode", "acp"),
         "principal": "chat-view",
-        "own_tools": LOCKED,
-        "recipe": "opencode",
+        "program": "opencode",
+        "sandboxed": True,
     }
     fields.update(changes)
     return AgentProfile(**fields)
@@ -64,29 +58,38 @@ def _profile(**changes: Any) -> AgentProfile:
 # -- when a recipe applies -----------------------------------------------------
 
 
-def test_a_recipe_applies_to_a_named_locked_profile_in_its_own_volume() -> None:
+def test_a_recipe_applies_to_a_sandboxed_program() -> None:
     assert recipe_for(_profile()) is RECIPES["opencode"]
 
 
 @pytest.mark.parametrize(
     "changes",
     [
-        {"recipe": None},
-        {"own_tools": OPEN},
-        {"volume_key": PROJECT_VOLUME},
+        {"program": None, "sandboxed": False, "command": ("opencode", "acp")},
+        {"sandboxed": False},
+        {"sandboxed": False, "volume_key": PROJECT_VOLUME},
     ],
-    ids=["no recipe", "tools open", "another volume"],
+    ids=["another program", "open", "open in a volume"],
 )
 def test_no_recipe_applies_otherwise(changes: dict[str, Any]) -> None:
     assert recipe_for(_profile(**changes)) is None
 
 
-def test_outside_its_own_volume_the_agent_counts_as_open_whatever_it_declares() -> None:
+def test_an_open_agent_counts_as_admin() -> None:
     principals = [type("P", (), {"name": "chat-view", "tier": AccessTier.VIEW})()]
     assert agent_tier(_profile(), principals) is AccessTier.VIEW  # type: ignore[arg-type]
-    elsewhere = _profile(volume_key=PROJECT_VOLUME)
-    assert elsewhere.tools_open
-    assert agent_tier(elsewhere, principals) is AccessTier.EDIT  # type: ignore[arg-type]
+    for open_agent in (_profile(sandboxed=False), _profile(sandboxed=False, volume_key=PROJECT_VOLUME)):
+        assert open_agent.tools_open
+        assert agent_tier(open_agent, principals) is AccessTier.ADMIN  # type: ignore[arg-type]
+
+
+def test_each_recipe_knows_its_programs_acp_command() -> None:
+    assert {key: recipe.command for key, recipe in RECIPES.items() if key != "scripted"} == {
+        "opencode": ("opencode", "acp"),
+        "claude": ("claude-agent-acp",),
+        "codex": ("codex-acp",),
+        "goose": ("goose", "acp"),
+    }
 
 
 # -- what each recipe sets ---------------------------------------------------------
@@ -105,7 +108,7 @@ def test_opencode_denies_everything_but_code_mode_and_the_bridge() -> None:
 
 def test_claude_code_asks_for_no_built_in_tools_and_disallows_them_by_name() -> None:
     recipe = RECIPES["claude"]
-    assert recipe.environment(_profile(recipe="claude")) == {}
+    assert recipe.environment(_profile(program="claude")) == {}
     options = recipe.meta["claudeCode"]["options"]
     assert options["tools"] == []
     assert {"Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch", "Agent"} <= set(
@@ -116,13 +119,12 @@ def test_claude_code_asks_for_no_built_in_tools_and_disallows_them_by_name() -> 
 
 def test_codex_turns_its_shell_and_web_search_off_in_a_read_only_sandbox(chat_home: Path) -> None:
     recipe = RECIPES["codex"]
-    env = recipe.environment(_profile(recipe="codex", own_tools=SANDBOXED))
+    env = recipe.environment(_profile(program="codex"))
     config = json.loads(env["CODEX_CONFIG"])
     assert config["features"] == {"shell_tool": False}
     assert config["web_search"] == "disabled"
     assert config["sandbox_mode"] == "read-only"
     assert env["INITIAL_AGENT_MODE"] == "read-only"
-    assert recipe.level == SANDBOXED
     assert recipe.names_session  # untitled, Codex names it with the user's own settings, shell included
     assert "mcp_servers" not in config  # the user has none
 
@@ -137,7 +139,7 @@ def test_codex_switches_each_mcp_server_of_the_users_settings_off_by_name(chat_h
         chat_home / ".codex",
         'model = "o4"\n[mcp_servers.files]\ncommand = "fs"\n[mcp_servers.docs]\nurl = "http://x"\n',
     )
-    env = RECIPES["codex"].environment(_profile(recipe="codex", own_tools=SANDBOXED))
+    env = RECIPES["codex"].environment(_profile(program="codex"))
     config = json.loads(env["CODEX_CONFIG"])
     assert config["mcp_servers"] == {"docs": {"enabled": False}, "files": {"enabled": False}}
     assert config["features"] == {"shell_tool": False}
@@ -149,14 +151,14 @@ def test_codex_reads_codex_home_only_when_the_profile_passes_it(
     _codex_settings(chat_home / ".codex", "[mcp_servers.home]\ncommand = 'h'\n")
     _codex_settings(tmp_path / "elsewhere", "[mcp_servers.elsewhere]\ncommand = 'e'\n")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "elsewhere"))
-    assert codex_servers(_profile(recipe="codex")) == ["home"]  # the agent would not get CODEX_HOME
-    assert codex_servers(_profile(recipe="codex", env=("CODEX_HOME",))) == ["elsewhere"]
+    assert codex_servers(_profile(program="codex")) == ["home"]  # the agent would not get CODEX_HOME
+    assert codex_servers(_profile(program="codex", env=("CODEX_HOME",))) == ["elsewhere"]
 
 
 def test_codex_settings_that_cannot_be_read_stop_the_recipe(chat_home: Path) -> None:
     _codex_settings(chat_home / ".codex", "[mcp_servers\n")
     with pytest.raises(ValueError, match="config.toml cannot be read"):
-        RECIPES["codex"].environment(_profile(recipe="codex", own_tools=SANDBOXED))
+        RECIPES["codex"].environment(_profile(program="codex"))
 
 
 def test_goose_gets_a_config_of_its_own_in_haywires_storage(chat_home: Path) -> None:
@@ -167,7 +169,7 @@ def test_goose_gets_a_config_of_its_own_in_haywires_storage(chat_home: Path) -> 
         "extensions:\n  developer:\n    enabled: true\n",
         encoding="utf-8",
     )
-    profile = _profile(recipe="goose")
+    profile = _profile(program="goose")
     env = RECIPES["goose"].environment(profile)
     folder = recipe_folder(profile)
     assert env == {"GOOSE_PATH_ROOT": str(folder)}
@@ -196,7 +198,7 @@ def test_goose_reads_the_users_config_where_goose_does(
 
 
 def test_goose_keeps_no_value_that_is_not_a_plain_word() -> None:
-    written = goose_config("GOOSE_MODEL: a model\nGOOSE_PROVIDER: 'x\"y'\n", _profile(recipe="goose"))
+    written = goose_config("GOOSE_MODEL: a model\nGOOSE_PROVIDER: 'x\"y'\n", _profile(program="goose"))
     assert "GOOSE_MODEL" not in written and "GOOSE_PROVIDER" not in written
 
 
@@ -219,8 +221,22 @@ def test_a_recipe_counts_as_checked_only_with_the_versions_it_names(
     assert RECIPES["opencode"].checked_with(name, version) is checked
 
 
+@pytest.mark.parametrize(
+    ("version", "checked"),
+    [
+        ("0.113.0", True),
+        ("v0.113.2", True),
+        ("claude-agent-acp 0.113.0", True),
+        ("0.114.0", False),
+        ("", False),
+    ],
+)
+def test_the_search_compares_the_version_it_found(version: str, checked: bool) -> None:
+    assert RECIPES["claude"].checked_version(version) is checked
+
+
 def test_a_recipe_never_checked_live_says_so() -> None:
-    recipe = Recipe("x", "X", LOCKED, "its tools")
+    recipe = Recipe("x", "X", ("x",), "its tools")
     assert not recipe.checked_with("X", "1.0")
     assert recipe.checked_text == "not checked live yet"
 
@@ -228,136 +244,69 @@ def test_a_recipe_never_checked_live_says_so() -> None:
 # -- what the editor and the chat say ---------------------------------------------------------
 
 
-def test_the_words_for_each_case() -> None:
-    assert own_tools_text(_profile()) == "own tools locked by Haywire's OpenCode recipe"
-    assert own_tools_text(_profile(own_tools=OPEN)) == "own tools open"
-    assert own_tools_text(_profile(recipe=None)) == "own tools locked: your declaration, not enforced"
-    assert (
-        own_tools_text(_profile(volume_key=PROJECT_VOLUME))
-        == "own tools as its starting folder sets them up"
+def test_the_rows_words_say_sandboxed_or_open() -> None:
+    assert mode_words(_profile()) == "sandboxed"
+    assert mode_words(_profile(program="codex")) == "sandboxed"
+    assert mode_words(_profile(sandboxed=False)) == "open"
+    assert mode_words(_profile(sandboxed=False, volume_key=PROJECT_VOLUME)) == "open · from folder"
+    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
+    assert mode_words(other) == "open"
+
+
+def test_the_tooltip_says_what_each_case_lets_the_agent_do() -> None:
+    assert mode_text(_profile()).startswith(
+        "Sandboxed: Haywire's OpenCode recipe turns off every built-in tool"
     )
+    assert (
+        mode_text(_profile(sandboxed=False))
+        == "Open: its own tools (shell, files, web), as its settings allow."
+    )
+    assert mode_text(_profile(sandboxed=False, volume_key=PROJECT_VOLUME)).startswith(
+        f"Open, from folder: its own tools are what {PROJECT_VOLUME} sets up"
+    )
+    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
+    assert mode_text(other).startswith("Open: Haywire does not restrict another program")
 
 
-def test_the_rows_short_words_for_each_case() -> None:
-    assert tools_text(_profile()) == "tools locked"
-    assert tools_text(_profile(recipe="codex", own_tools=SANDBOXED)) == "tools sandboxed"
-    assert tools_text(_profile(own_tools=OPEN)) == "tools open"
-    assert tools_text(_profile(recipe=None)) == "tools locked, not enforced"
-    assert tools_text(_profile(volume_key=PROJECT_VOLUME)) == "tools from folder"
-
-
-def test_the_start_notice_says_whether_the_recipe_is_checked_with_this_version() -> None:
+def test_the_start_notice_says_sandboxed_or_open_and_whether_the_recipe_is_checked() -> None:
     text, tone = start_notice(_profile(), "OpenCode", "2.4.3")
-    assert (
-        tone == "info" and "turned off every built-in tool" in text and "checked with OpenCode 2.4" in text
-    )
+    assert tone == "info" and text.startswith("Sandboxed: ") and "turned off every built-in tool" in text
+    assert "checked with OpenCode 2.4" in text
     text, tone = start_notice(_profile(), "OpenCode", "3.0.0")
     assert tone == "warning" and "not checked with OpenCode 3.0.0" in text
-    text, tone = start_notice(_profile(recipe=None), "OpenCode", "2.4.3")
-    assert tone == "warning" and "nothing enforces it" in text
-    text, tone = start_notice(_profile(volume_key=PROJECT_VOLUME), "OpenCode", "2.4.3")
-    assert tone == "info" and "Haywire adds no lock" in text
-
-
-def test_folder_settings_are_found_by_the_harnesss_own_paths(tmp_path: Path) -> None:
-    (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "opencode.json").write_text("{}", encoding="utf-8")
-    assert folder_settings_in("claude", tmp_path) == [".claude/settings.json"]
-    assert folder_settings_in("opencode", tmp_path) == ["opencode.json"]
-    assert folder_settings_in("goose", tmp_path) == []
-    assert folder_settings_in(None, tmp_path) == []
-
-
-def test_a_folder_the_studio_may_not_enter_has_no_settings_found(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "opencode.json").write_text("{}", encoding="utf-8")
-    exists = Path.exists
-
-    def guarded(path: Path, *args: Any, **kwargs: Any) -> bool:
-        if path.name == ".opencode":
-            raise PermissionError(13, "Permission denied", str(path))
-        return exists(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "exists", guarded)
-    assert folder_settings_in("opencode", tmp_path) == ["opencode.json"]
+    text, tone = start_notice(_profile(sandboxed=False), "OpenCode", "2.4.3")
+    assert tone == "info" and text.startswith("Open: its own tools")
+    text, tone = start_notice(_profile(sandboxed=False, volume_key=PROJECT_VOLUME), "OpenCode", "2.4.3")
+    assert tone == "info" and text.startswith("Open, from folder:") and "Haywire adds nothing" in text
+    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
+    text, tone = start_notice(other, "gemini", "1.0")
+    assert tone == "info" and "Haywire does not restrict this program" in text
 
 
 # -- the profiles file ---------------------------------------------------------------
 
 
-def test_a_profile_keeps_its_recipe_in_the_file(tmp_path: Path) -> None:
-    path = tmp_path / "profiles.toml"
-    save_profile(_profile(recipe="claude", command=("claude-agent-acp",)), path, new=True)
-    assert 'recipe = "claude"' in path.read_text(encoding="utf-8")
-    (profile,) = load_profiles(path)
-    assert profile.recipe == "claude"
-
-
-@pytest.mark.parametrize(
-    ("line", "message"),
-    [
-        ('recipe = "nope"', "'recipe' must be one of"),
-        ("recipe = 3", "'recipe' must be one of"),
-        (
-            'recipe = "opencode"\nown_tools = "locked"\nenv = ["OPENCODE_CONFIG_CONTENT"]',
-            "sets OPENCODE_CONFIG_CONTENT itself",
-        ),
-    ],
-)
-def test_a_wrong_recipe_is_refused(tmp_path: Path, line: str, message: str) -> None:
-    path = tmp_path / "profiles.toml"
-    path.write_text(f'[agents.a]\ncommand = ["a"]\nprincipal = "p"\n{line}\n', encoding="utf-8")
-    with pytest.raises(ProfileError, match=message):
-        load_profiles(path)
-
-
-@pytest.mark.parametrize(
-    "line",
-    ['own_tools = "open"', 'own_tools = "locked"\nvolume = "haywire-core:volume:project"'],
-    ids=["tools open", "another volume"],
-)
-def test_where_the_recipe_does_not_apply_its_variables_pass_through(tmp_path: Path, line: str) -> None:
-    path = tmp_path / "profiles.toml"
-    path.write_text(
-        f'[agents.a]\ncommand = ["a"]\nprincipal = "p"\nrecipe = "opencode"\n{line}\n'
-        'env = ["OPENCODE_CONFIG_CONTENT"]\n',
-        encoding="utf-8",
-    )
-    (profile,) = load_profiles(path)
-    assert profile.env == ("OPENCODE_CONFIG_CONTENT",) and recipe_for(profile) is None
-
-
-def test_find_agents_proposes_the_recipe_with_its_own_tools_locked() -> None:
+def test_a_new_agent_from_the_search_is_its_program_sandboxed() -> None:
     harness = {h.id: h for h in HARNESSES}
+    assert [h.id for h in HARNESSES] == ["opencode", "claude", "codex", "goose"]
     opencode = Finding(harness["opencode"], FOUND).profile()
-    assert opencode.recipe == "opencode" and opencode.own_tools == LOCKED
-    codex = Finding(harness["codex"], FOUND).profile()
-    assert codex.recipe == "codex" and codex.own_tools == SANDBOXED
-    gemini = Finding(harness["gemini"], FOUND).profile()
-    assert gemini.recipe is None and gemini.own_tools == OPEN
+    assert opencode.program == "opencode" and opencode.sandboxed and opencode.command == ()
+    codex = Finding(harness["codex"], FOUND).profile({"codex"})
+    assert codex.name == "codex-2" and codex.program == "codex" and codex.sandboxed
+
+
+def test_a_program_outside_path_keeps_its_recipe(tmp_path: Path) -> None:
+    path = tmp_path / "profiles.toml"
+    save_profile(_profile(program="claude", path="/opt/bin/claude-agent-acp"), path, new=True)
+    (profile,) = load_profiles(path)
+    assert profile.argv == ("/opt/bin/claude-agent-acp",)
+    assert recipe_for(profile) is RECIPES["claude"]
 
 
 # -- what reaches the agent --------------------------------------------------------------------
 
-SCRIPTED = Recipe(
-    "scripted",
-    "Scripted",
-    LOCKED,
-    "its pretend tools",
-    env_names=("SCRIPTED_LOCK",),
-    prepare=lambda profile, folder: {"SCRIPTED_LOCK": f"on for {profile.name}"},
-    meta={"scripted": {"locked": True}},
-    agent="scripted-agent",
-    checked=("1.0",),
-)
-
-
-@pytest.fixture
-def scripted_recipe(monkeypatch: pytest.MonkeyPatch) -> Recipe:
-    monkeypatch.setitem(RECIPES, "scripted", SCRIPTED)
-    return SCRIPTED
+SCRIPTED = SCRIPTED_RECIPE
+"""The scripted agent's recipe, which the suite registers for every test (``conftest``)."""
 
 
 def _notices(chat: Any) -> list[NoticeEntry]:
@@ -370,55 +319,67 @@ async def _report(chat: Any) -> dict[str, Any]:
     return json.loads(last_text(chat))
 
 
-@pytest.mark.parametrize("locked", [True, False], ids=["locked", "open"])
+@pytest.mark.parametrize("sandboxed", [True, False], ids=["sandboxed", "open"])
 def test_the_recipe_reaches_the_agent_through_its_environment_and_session(
-    loop_factory: Any, chat_home: Path, chat_project: Path, scripted_recipe: Recipe, locked: bool
+    loop_factory: Any, chat_home: Path, chat_project: Path, sandboxed: bool
 ) -> None:
     async def run() -> None:
-        chat, _ = make_chat(chat_project, recipe="scripted", own_tools=LOCKED if locked else OPEN)
+        chat, _ = make_chat(chat_project, program="scripted", command=(), sandboxed=sandboxed)
         chat.start(by="ada")
         await until(lambda: chat.status in (READY, FAILED))
         assert chat.status == READY, [n.text for n in _notices(chat)]
         report = await _report(chat)
-        if locked:
+        if sandboxed:
             assert report["env"]["SCRIPTED_LOCK"] == "on for scripted"
             assert report["meta"] == {"locked": True}
-            assert any("Haywire's Scripted recipe turned off" in n.text for n in chat.start_notes)
+            assert any("Sandboxed: Haywire's Scripted recipe turned off" in n.text for n in chat.start_notes)
         else:
             assert report["env"]["SCRIPTED_LOCK"] is None
             assert report["meta"] is None
-            assert any("are open" in n.text for n in chat.start_notes)
+            assert any(n.text.startswith("Open: its own tools") for n in chat.start_notes)
         chat.stop()
         await chat.wait_idle()
 
     asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_a_recipe_for_another_harness_stops_the_start(
-    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("by", ["recipe", "path"])
+def test_a_sandboxed_program_that_starts_another_agent_stops_the_start(
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch, by: str
 ) -> None:
-    monkeypatch.setitem(RECIPES, "scripted", dataclasses.replace(SCRIPTED, agent="other-agent"))
+    """The #11 start check: a hand-edited file, or a ``path`` that starts something else."""
+    if by == "recipe":
+        monkeypatch.setitem(RECIPES, "scripted", dataclasses.replace(SCRIPTED, agent="other-agent"))
+        changes: dict[str, Any] = {}
+    else:  # the recipe's agent is another; its path starts the scripted agent all the same
+        monkeypatch.setitem(
+            RECIPES,
+            "scripted",
+            dataclasses.replace(SCRIPTED, agent="other-agent", command=("other-agent", SCRIPTED.command[1])),
+        )
+        changes = {"path": sys.executable}
 
     async def run() -> None:
-        chat, _ = make_chat(chat_project, recipe="scripted", own_tools=LOCKED)
+        chat, _ = make_chat(chat_project, program="scripted", command=(), sandboxed=True, **changes)
         chat.start(by="ada")
         await until(lambda: chat.status in (READY, FAILED))
         assert chat.status == FAILED
-        assert any("This command started Scripted agent, not Scripted" in n.text for n in _notices(chat)), [
-            n.text for n in _notices(chat)
-        ]
+        assert any(
+            "This command started Scripted agent, not Scripted" in n.text and "make the agent Open" in n.text
+            for n in _notices(chat)
+        ), [n.text for n in _notices(chat)]
         await chat.wait_idle()
 
     asyncio.run(run(), loop_factory=loop_factory)
 
 
-def test_with_its_own_tools_open_any_command_starts(
+def test_an_open_program_starts_whatever_agent_answers(
     loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(RECIPES, "scripted", dataclasses.replace(SCRIPTED, agent="other-agent"))
 
     async def run() -> None:
-        chat, _ = make_chat(chat_project, recipe="scripted", own_tools=OPEN)
+        chat, _ = make_chat(chat_project, program="scripted", command=(), sandboxed=False)
         chat.start(by="ada")
         await until(lambda: chat.status in (READY, FAILED))
         assert chat.status == READY, [n.text for n in _notices(chat)]
@@ -442,7 +403,7 @@ def test_a_recipe_that_names_the_session_titles_it_or_stops_the_start(
 
     async def run() -> None:
         chat, _ = make_chat(
-            chat_project, recipe="scripted", own_tools=LOCKED, env=("SCRIPTED_AGENT_NO_TITLE",)
+            chat_project, program="scripted", command=(), sandboxed=True, env=("SCRIPTED_AGENT_NO_TITLE",)
         )
         chat.start(by="ada")
         await until(lambda: chat.status in (READY, FAILED))
@@ -462,14 +423,13 @@ def test_a_recipe_that_names_the_session_titles_it_or_stops_the_start(
     asyncio.run(run(), loop_factory=loop_factory)
 
 
-PROFILE = f"""
+PROFILE = """
 [agents.scripted]
 label = "Scripted"
-command = [{sys.executable!r}, {str(AGENT)!r}]
+program = "scripted"
+sandboxed = true
 principal = "chat-test"
 env = ["SCRIPTED_AGENT_SESSIONS", "SCRIPTED_AGENT_STORE"]
-own_tools = "locked"
-recipe = "scripted"
 """
 
 
@@ -479,7 +439,6 @@ def test_a_continued_conversation_gets_the_recipe_again(
     chat_home: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    scripted_recipe: Recipe,
     offers: str,
 ) -> None:
     monkeypatch.setenv("SCRIPTED_AGENT_SESSIONS", offers)
@@ -523,7 +482,7 @@ def test_goose_keeps_the_model_of_goose_configures_newer_layout() -> None:
         "OLLAMA_HOST: localhost\nactive_provider: ollama\nproviders:\n  openai:\n    model: gpt-x\n"
         "  ollama:\n    enabled: true\n    model: qwen3:8b\n    configured: true\nGOOSE_MODE: auto\n"
     )
-    written = goose_config(user, _profile(recipe="goose"))
+    written = goose_config(user, _profile(program="goose"))
     assert 'GOOSE_PROVIDER: "ollama"' in written
     assert 'GOOSE_MODEL: "qwen3:8b"' in written
     assert 'OLLAMA_HOST: "localhost"' in written
@@ -532,5 +491,5 @@ def test_goose_keeps_the_model_of_goose_configures_newer_layout() -> None:
 
 def test_goose_prefers_the_top_level_keys_when_both_layouts_are_there() -> None:
     user = "GOOSE_MODEL: kept\nactive_provider: ollama\nproviders:\n  ollama:\n    model: other\n"
-    written = goose_config(user, _profile(recipe="goose"))
+    written = goose_config(user, _profile(program="goose"))
     assert 'GOOSE_MODEL: "kept"' in written and 'GOOSE_PROVIDER: "ollama"' in written

@@ -9,8 +9,8 @@ agent's tier tag, its status while it is not simply ready (*Starting…*, *Worki
 (admins), and ⋮ with *Rename* (admins) and *Copy as Markdown*. Below the header, one line
 says which agent version runs, as which principal, and in which folder.
 
-What the agent's start found (its version and folder, what its recipe turned off, a
-warning such as a model it no longer offers) shows in a box above the prompt until you
+What the agent's start found (its version and folder, whether it is sandboxed or open and
+what its recipe turned off, a warning such as a model it no longer offers) shows in a box above the prompt until you
 dismiss it (×); it is not kept with the conversation. The lines in italics in the
 conversation are Haywire's notes on what happened in it: a stop, an error, a model
 switched, a start that does not know what came before. They are kept with the
@@ -22,7 +22,7 @@ When the harness offers a choice of models, an admin picks one in the **Model** 
 bottom of the chat. It applies from the agent's next turn and is remembered for that agent:
 the chat asks for it again each time the agent starts. Without a choice, the harness uses
 its own default, from your settings for it. The chat offers only the model, never the
-harness's other modes: a mode such as *full access* could undo the lock on its own tools.
+harness's other modes: a mode such as *full access* could undo the sandbox.
 
 ## Permission cards
 
@@ -56,10 +56,10 @@ a time.
 
 A user sees an agent's tab when their tier is at least the agent's: the tag on the agent's
 row in the Agents editor and in its chat's header (`view`, `edit`, `admin`…), its
-principal's tier, raised to `edit` while its own tools are open. With authentication off,
+principal's tier; an open agent's principal has `admin`. With authentication off,
 every agent is `admin` and may use every studio tool. A user may write to it (send
-prompts, answer permission cards, cancel) unless the profile is *Only for local users* and
-their browser is on another machine: then they read along. Starting, stopping and closing
+prompts, answer permission cards, cancel) unless *Who may chat with it* is users on the
+studio's machine and their browser is on another machine: then they read along. Starting, stopping and closing
 are an admin's acts.
 
 Next: [When something goes wrong](70-when-something-goes-wrong.md).

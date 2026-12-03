@@ -41,9 +41,9 @@ OpenCode speaks ACP itself (`opencode acp`).
 1. Install goose: see [goose-docs.ai](https://goose-docs.ai/docs/getting-started/installation).
 2. Choose its provider and model with `goose configure`.
 
-goose speaks ACP itself (`goose acp`). With its own tools locked, Haywire starts it with a
+goose speaks ACP itself (`goose acp`). Sandboxed, Haywire starts it with a
 configuration of its own that keeps your provider and model
-([Where it starts](50-where-it-starts.md#its-own-folder)). goose then reads your API key from your
+([Where it starts](50-where-it-starts.md#sandboxed)). goose then reads your API key from your
 system's keyring; if you keep the key in goose's `secrets.yaml` instead, pass it as an
 environment variable of the profile.
 
@@ -72,7 +72,7 @@ Then open a new terminal, so that its `PATH` holds the new tools, and start the 
 it. Sign in as the harness's section above says.
 
 A harness installed through mise works when its tool is active in the studio's environment.
-*Find agents* does not run a mise shim whose tool is not active, because mise would install
+*Add an agent* does not run a mise shim whose tool is not active, because mise would install
 it on its first run; it shows such a harness as *not run*.
 
 Next: [Add the agent in the studio](40-add-the-agent.md).
