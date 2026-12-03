@@ -22,7 +22,7 @@ from haybale_agents.chat.access import read_principals
 from haybale_agents.chat.session import READY
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged
 from haybale_agents.states.chat_state import ChatRefused, ChatState
-from haywire.api import volume_location
+from haywire.api import list_volumes
 from haywire.api.workbench import AccessTier
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
@@ -122,12 +122,14 @@ def test_a_chat_that_starts_again_takes_up_the_edited_profile_and_keeps_its_tran
         await until(lambda: chat.status == READY)
         chat.stop()
         await chat.wait_idle()
-        before = len(chat.entries)
+        before = list(chat.entries)
+        assert before  # "Stopped."
         state.profiles_path.write_text(PROFILE.replace('"Scripted"', '"Renamed"'), encoding="utf-8")
         assert state.start("scripted") is chat
         assert chat.profile.label == "Renamed"
         await until(lambda: chat.status == READY)
-        assert len(chat.entries) > before
+        assert chat.entries == before  # the start's notes go above the prompt, not into it
+        assert chat.start_notes
         chat.stop()
         await chat.wait_idle()
 
@@ -160,16 +162,15 @@ def test_saving_and_deleting_a_profile_send_profiles_changed(chat_home: Path, tm
     profile = scripted_profile(name="new")
     state.save_profile(profile, new=True)
     assert [p.name for p in state.profiles()] == ["new"]
-    assert volume_location("haybale-agents:volume:new").name == "new"
+    assert not [v for v in list_volumes() if v.owner == "haybale-agents"]  # its own folder is no volume
     state.delete_profile("new")
     assert state.profiles() == []
     assert dispatcher.signals == [ProfilesChanged(), ConversationsChanged(agent="new"), ProfilesChanged()]
 
 
-def test_on_enable_adds_each_profiles_volume(chat_home: Path, tmp_path: Path) -> None:
+def test_on_enable_adds_no_volume(chat_home: Path, tmp_path: Path) -> None:
     _state(tmp_path).on_enable()
-    location = volume_location("haybale-agents:volume:scripted")
-    assert location == chat_home / ".haywire" / "db" / "haybale_agents" / "volumes" / "scripted"
+    assert not [v for v in list_volumes() if v.owner == "haybale-agents"]
 
 
 def test_on_enable_leaves_a_broken_file_to_the_chat(tmp_path: Path) -> None:

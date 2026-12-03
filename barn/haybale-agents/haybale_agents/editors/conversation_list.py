@@ -23,6 +23,7 @@ from nicegui import ui
 
 from haybale_agents.chat.history import TITLE_MAX, Conversation, HistoryError, Listing
 from haybale_agents.chat.transcript import transcript_markdown
+from haybale_agents.editors.row_menu import row_menu
 from haywire.api.workbench import confirm_modal, hui
 
 if TYPE_CHECKING:
@@ -90,7 +91,7 @@ class ConversationList:
         Args:
             state: The chat state the acts go to.
             listing: What to show.
-            chat: The agent's chat, if it has one: its conversation is marked *open*.
+            chat: The agent's chat, if it has one: its conversation is marked at its left edge.
             label: The agent's label, as the delete question names it.
             on_continue: Continues a conversation (``PICK`` and ``MANAGE``).
             on_stop: Stops the agent: ``MANAGE`` offers it on the open conversation
@@ -139,7 +140,7 @@ class ConversationList:
         on_stop: Callable[[], None] | None,
         elsewhere: bool,
     ) -> None:
-        """One conversation: its name over its time (and project), then its acts.
+        """One conversation: its name over its time (and project), continue or stop, and its menu.
 
         The open one is tinted and marked at its left edge, as its chat shows it.
         """
@@ -169,8 +170,6 @@ class ConversationList:
                 meta = hui.hint(" · ".join(details)).classes("truncate w-full")
                 if elsewhere and conversation.project:
                     meta.tooltip(conversation.project)
-            if is_open:
-                hui.tag("open", color="positive").classes("shrink-0").mark(f"{self.row_mark}-open-{cid}")
             if self.mode == MANAGE:
                 if running and on_stop is not None:
                     _action("stop", "Stop the agent; the conversation stays", on_stop).mark(
@@ -182,21 +181,26 @@ class ConversationList:
                         "Start the agent on it" if is_open else "Continue it in its chat",
                         lambda c=conversation: on_continue(c),
                     ).mark(f"{self.row_mark}-continue-{cid}")
-            if self.mode != PICK:
-                _action(
-                    hui.icon.copy, "Copy the transcript as Markdown", lambda c=conversation: self._copy(c)
-                ).mark(f"{self.row_mark}-copy-{cid}")
-            if self.mode == MANAGE:
-                _action(
-                    hui.icon.edit,
-                    "Rename; empty gives back its automatic name",
-                    lambda c=conversation: self._start_renaming(c),
-                ).mark(f"{self.row_mark}-rename-{cid}")
-            _action(
-                hui.icon.delete,
-                "Delete this conversation, for everyone",
-                lambda c=conversation: self._confirm_delete(state, c, chat=chat, label=label),
-            ).mark(f"{self.row_mark}-delete-{cid}")
+            with row_menu(f"{self.row_mark}-menu-{cid}"):
+                if self.mode != PICK:
+                    hui.menu_row(
+                        "Copy as Markdown",
+                        icon=hui.icon.copy,
+                        on_click=lambda c=conversation: self._copy(c),
+                    ).mark(f"{self.row_mark}-copy-{cid}")
+                if self.mode == MANAGE:
+                    hui.menu_row(
+                        "Rename",
+                        icon=hui.icon.edit,
+                        tooltip="Empty gives back its automatic name",
+                        on_click=lambda c=conversation: self._start_renaming(c),
+                    ).mark(f"{self.row_mark}-rename-{cid}")
+                hui.menu_row(
+                    "Delete",
+                    icon=hui.icon.delete,
+                    tooltip="Delete this conversation, for everyone",
+                    on_click=lambda c=conversation: self._confirm_delete(state, c, chat=chat, label=label),
+                ).mark(f"{self.row_mark}-delete-{cid}")
 
     def _draw_rename(self, state: ChatState, conversation: Conversation) -> None:
         cid = conversation.id

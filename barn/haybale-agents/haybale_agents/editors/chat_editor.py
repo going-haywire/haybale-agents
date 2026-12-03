@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
-from haybale_agents.chat.access import Principals, may_see, may_write, read_principals
+from haybale_agents.chat.access import Principals, agent_tier, may_see, may_write, read_principals, tier_text
 from haybale_agents.chat.history import TITLE_MAX, Conversation, HistoryError
 from haybale_agents.chat.profiles import ProfileError
 from haybale_agents.chat.session import (
@@ -52,8 +52,8 @@ from haybale_agents.editors.conversation_list import (
     ConversationList,
     confirm_open,
     conversation_markdown,
-    warning,
 )
+from haybale_agents.editors.row_menu import row_menu
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
 from haywire.api.workbench import (
@@ -74,12 +74,14 @@ if TYPE_CHECKING:
 
 ICON = "forum"
 
-LOCAL_ONLY_TEXT = "Only sessions on the studio's machine can write to this agent."
+HEADER_BORDER = "border-bottom: 1px solid var(--hw-border);"
+
+LOCAL_ONLY_TEXT = "Only for local users: your browser is on another machine, so you read along."
 
 _STATUS_TEXT = {
     STOPPED: "Stopped",
     STARTING: "Starting…",
-    READY: "Ready",
+    READY: "",  # the usual state, so nothing to say
     RUNNING: "Working…",
     FAILED: "Failed",
 }
@@ -107,17 +109,17 @@ class ChatEditor(BaseEditor):
     An agent counts as its principal's tier, and as at least ``edit`` when its
     harness keeps its own tools. *Send* asks the agent; while it works, *Cancel*
     asks it to stop. When it asks for permission, a card shows the options it
-    offers; nothing is answered for you. A profile marked *local only* takes prompts
-    and answers only from a browser on the studio's machine. Admins stop an agent
-    or close its chat here, and start agents in the Agents editor. The copy button
-    puts the conversation on the clipboard as Markdown. The agent's own tools
+    offers; nothing is answered for you. A profile *only for local users* takes
+    prompts and answers only from a browser on the studio's machine. Admins start or stop
+    an agent (▶/■ in the header) or close its chat here. The header's ⋮ menu
+    copies the conversation to the clipboard as Markdown. The agent's own tools
     (shell, files, web) are the harness's: the chat shows what the agent reports,
     but cannot stop what it does outside the studio.
 
     Conversations are stored and shared by everyone who sees the agent. Admins pick
     one with the history button (a new one, or one to continue, picked up by the
-    agent where it can, else shown while the agent starts fresh), rename it with the
-    pencil, and delete one from the picker; the Agents editor lists them under each
+    agent where it can, else shown while the agent starts fresh), rename it from the
+    header's ⋮ menu, and delete one from the picker; the Agents editor lists them under each
     agent's row too. Closing a chat keeps its conversation.
     """
 
@@ -134,10 +136,14 @@ class ChatEditor(BaseEditor):
         self._scroll: ui.scroll_area | None = None
         self._footer: ui.element | None = None
         self._status: ui.label | None = None
+        self._controls: ui.row | None = None
+        self._controls_shown: bool | None = None
         self._where: ui.label | None = None
         self._prompt: ui.textarea | None = None
         self._views: dict[str, tuple[int, ui.element, ui.markdown | None]] = {}
-        self._footer_shown: tuple[str, bool] | None = None
+        self._footer_shown: tuple[object, ...] | None = None
+        self._notes_dismissed: dict[str, int] = {}
+        """Per chat, the start whose notes this session dismissed (``Chat.starts``)."""
         self._tab_shown: tuple[int, bool] | None = None
         self._picking = False
         """This session's admin opened the picker over the conversation."""
@@ -193,31 +199,20 @@ class ChatEditor(BaseEditor):
             with ui.column().classes("w-full h-full gap-0 no-wrap"):
                 self._tab_row = ui.element("div").classes("w-full").mark("chat-tabs")
                 self._draw_tabs(chats)
-                with hui.panel_header(chat.profile.label, icon=ICON):
-                    self._status = hui.hint("").classes("ml-auto").mark("chat-status")
-                    if admin:
-                        hui.icon_action(
-                            "history",
-                            tooltip="Start or continue a conversation",
-                            on_click=self._toggle_picker,
-                        ).mark("chat-history")
-                    if chat.conversation is not None:
-                        hui.icon_action(
-                            hui.icon.copy, tooltip="Copy the conversation as Markdown", on_click=self._copy
-                        ).mark("chat-copy")
+                self._draw_header(chat, admin)
                 with ui.column().classes("w-full gap-0 px-3 py-1"):
-                    if chat.conversation is not None:
-                        self._draw_title(chat.conversation, admin)
                     self._where = hui.hint("").mark("chat-where")
-                    if context.principal is None:
-                        warning(
-                            "Authentication is off: the agent can use every studio tool, "
-                            "whatever principal its profile names."
-                        ).mark("chat-auth-off")
-                self._scroll = ui.scroll_area().classes("flex-1 w-full")
+                # The content keeps the slot's width: a wide code block or table scrolls
+                # inside its own message instead of widening every line of the chat.
+                self._scroll = (
+                    ui.scroll_area()
+                    .classes("flex-1 w-full")
+                    .props('content-style="width: 100%" content-active-style="width: 100%"')
+                )
                 if picking:
                     with self._scroll:
                         self._draw_picker(chat)
+                    self._sync()  # the header's status and buttons; _sync stops before the transcript
                     return
                 with self._scroll:
                     self._list = ui.column().classes("w-full gap-2 p-3").mark("chat-transcript")
@@ -239,40 +234,92 @@ class ChatEditor(BaseEditor):
         self._tabs_shown = None
         self._list = self._scroll = self._footer = None
         self._status = self._where = None
+        self._controls = None
+        self._controls_shown = None
         self._prompt = None
         self._views = {}
         self._footer_shown = None
         self._title = None
         self._conversation_shown = None
 
-    def _draw_title(self, conversation: Conversation, admin: bool) -> None:
+    def _draw_header(self, chat: Chat, admin: bool) -> None:
+        """The conversation's name, the agent's tier, its status and the buttons.
+
+        The sub-tab names the agent, so the header names the conversation. The tier
+        tag is the one on the agent's row in the Agents editor.
+        """
+        with (
+            ui.row()
+            .classes("w-full items-center px-2 py-1.5 gap-1 no-wrap flex-shrink-0")
+            .style(HEADER_BORDER)
+            .mark("chat-header")
+        ):
+            ui.icon(ICON, size="16px").classes("hw-text-dim shrink-0")
+            self._draw_title(chat.conversation, admin)
+            tier = agent_tier(chat.profile, self._principals)
+            if tier is not None:
+                with hui.tag(tier.value).classes("shrink-0").mark("chat-tier"):
+                    ui.tooltip(tier_text(chat.profile, tier, self._principals))
+            self._status = hui.hint("").classes("shrink-0").mark("chat-status")
+            self._controls = ui.row().classes("items-center gap-0 no-wrap shrink-0")
+
+    def _draw_title(self, conversation: Conversation | None, admin: bool) -> None:
         """The conversation's name; an admin renames it in place."""
-        with ui.row().classes("w-full items-center gap-1 no-wrap"):
-            if self._renaming and admin:
-                field = (
-                    ui.input(value=conversation.title or conversation.name)
-                    .props(f"dense autofocus maxlength={TITLE_MAX}")
-                    .classes("flex-1 text-sm")
-                    .mark("chat-title-input")
-                )
-                field.on("keydown.enter", lambda: self._rename(conversation, str(field.value or "")))
-                field.on("keydown.esc", self._stop_renaming)
-                hui.icon_action(
-                    "check",
-                    tooltip="Save the name",
-                    on_click=lambda: self._rename(conversation, str(field.value or "")),
-                ).mark("chat-title-save")
-                hui.icon_action(hui.icon.close, tooltip="Keep the name", on_click=self._stop_renaming)
-                return
-            self._title = (
-                ui.label(conversation.name).classes("text-sm font-medium truncate").mark("chat-title")
+        if conversation is None:
+            hui.hint("No conversation open").classes("flex-1 min-w-0 truncate").mark("chat-no-title")
+            return
+        if self._renaming and admin:
+            field = (
+                ui.input(value=conversation.title or conversation.name)
+                .props(f"dense autofocus maxlength={TITLE_MAX}")
+                .classes("flex-1 min-w-0 text-sm")
+                .mark("chat-title-input")
             )
-            if admin:
+            field.on("keydown.enter", lambda: self._rename(conversation, str(field.value or "")))
+            field.on("keydown.esc", self._stop_renaming)
+            hui.icon_action(
+                "check",
+                tooltip="Save the name",
+                on_click=lambda: self._rename(conversation, str(field.value or "")),
+            ).mark("chat-title-save")
+            hui.icon_action(hui.icon.close, tooltip="Keep the name", on_click=self._stop_renaming)
+            return
+        self._title = (
+            ui.label(conversation.name)
+            .classes("text-sm font-medium truncate flex-1 min-w-0")
+            .mark("chat-title")
+        )
+
+    def _draw_controls(self, chat: Chat) -> None:
+        """Start or stop, the picker, and the menu (rename, copy); drawn again when the agent starts or stops."""
+        if self._controls is None:
+            return
+        self._controls.clear()
+        with self._controls:
+            if self._is_admin():
+                if chat.alive:
+                    hui.icon_action("stop", tooltip="Stop the agent", on_click=self._stop).mark("chat-stop")
+                else:
+                    hui.icon_action("play_arrow", tooltip="Start the agent", on_click=self._restart).mark(
+                        "chat-restart"
+                    )
                 hui.icon_action(
-                    hui.icon.edit,
-                    tooltip="Rename the conversation; empty gives back its automatic name",
-                    on_click=self._start_renaming,
-                ).mark("chat-rename")
+                    "history",
+                    tooltip="Start or continue a conversation",
+                    on_click=self._toggle_picker,
+                ).mark("chat-history")
+            if chat.conversation is not None:
+                with row_menu("chat-menu"):
+                    if self._is_admin():
+                        hui.menu_row(
+                            "Rename",
+                            icon=hui.icon.edit,
+                            tooltip="Empty gives back its automatic name",
+                            on_click=self._start_renaming,
+                        ).mark("chat-rename")
+                    hui.menu_row("Copy as Markdown", icon=hui.icon.copy, on_click=self._copy).mark(
+                        "chat-copy"
+                    )
 
     def _draw_picker(self, chat: Chat) -> None:
         """New conversation, or one of the agent's stored ones: the open project's first."""
@@ -341,7 +388,12 @@ class ChatEditor(BaseEditor):
         if chat is None:
             return
         if self._status is not None:
-            self._status.set_text(_STATUS_TEXT.get(chat.status, chat.status))
+            text = _STATUS_TEXT.get(chat.status, chat.status)
+            self._status.set_text(text)
+            self._status.set_visibility(bool(text))
+        if chat.alive != self._controls_shown:
+            self._draw_controls(chat)
+            self._controls_shown = chat.alive
         if self._title is not None and chat.conversation is not None:
             self._title.set_text(chat.conversation.name)
         if self._list is None:
@@ -368,7 +420,15 @@ class ChatEditor(BaseEditor):
                     text = self._render(entry, holder)
                 self._views[entry.id] = (entry.rev, holder, text)
                 added = True
-        footer = (chat.status, chat.cancelling)
+        footer = (
+            chat.status,
+            chat.cancelling,
+            chat.model,
+            chat.model_refusals,  # a refused model: the menu shows the agent's model again
+            chat.starts,
+            len(chat.start_notes),
+            self._notes_dismissed.get(chat.id),
+        )
         if footer != self._footer_shown:
             self._draw_footer(chat)
             self._footer_shown = footer
@@ -401,9 +461,9 @@ class ChatEditor(BaseEditor):
             return None
         if entry.kind == THOUGHT:
             hui.hint("Thinking")
-            return ui.markdown(entry.text).classes("w-full text-xs hw-text-dim").mark("chat-thought")
+            return _markdown(entry.text, "text-xs hw-text-dim").mark("chat-thought")
         assert entry.kind == AGENT
-        return ui.markdown(entry.text).classes("w-full text-sm").mark("chat-agent")
+        return _markdown(entry.text, "text-sm").mark("chat-agent")
 
     def _render_tool(self, entry: ToolEntry) -> None:
         with ui.column().classes("w-full gap-0").mark("chat-tool"):
@@ -457,12 +517,31 @@ class ChatEditor(BaseEditor):
             with hui.expansion_section("The agent's log", default_open=False):
                 hui.code_snippet(entry.detail, copyable=True)
 
+    def _draw_notes(self, chat: Chat) -> None:
+        """What the agent's last start found, above the prompt until this session dismisses it."""
+        with hui.box(gap="gap-0").mark("chat-notes"):
+            with ui.row().classes("w-full items-start no-wrap gap-1"):
+                with ui.column().classes("flex-1 min-w-0 gap-0.5"):
+                    for note in chat.start_notes:
+                        hui.subject(note.text, tone=_NOTICE_TONES.get(note.tone)).classes(
+                            "text-xs whitespace-normal break-words"
+                        ).mark(f"chat-note-{note.tone}")
+                hui.icon_action(
+                    hui.icon.close, tooltip="Dismiss", on_click=lambda: self._dismiss_notes(chat)
+                ).mark("chat-notes-dismiss")
+
+    def _dismiss_notes(self, chat: Chat) -> None:
+        self._notes_dismissed[chat.id] = chat.starts
+        self._sync()
+
     def _draw_footer(self, chat: Chat) -> None:
         if self._footer is None:
             return
         draft = self._prompt.value if self._prompt is not None else ""
         self._footer.clear()
         with self._footer:
+            if chat.start_notes and self._notes_dismissed.get(chat.id) != chat.starts:
+                self._draw_notes(chat)
             if self._can_write:
                 self._prompt = (
                     ui.textarea(placeholder="Ask the agent… (Ctrl+Enter sends)", value=draft)
@@ -477,13 +556,18 @@ class ChatEditor(BaseEditor):
                 hui.hint(LOCAL_ONLY_TEXT).mark("chat-local-only")
             with ui.row().classes("w-full items-center gap-1"):
                 if self._is_admin():
-                    if chat.alive:
-                        ui.button("Stop agent", on_click=self._stop).props("flat dense no-caps").mark(
-                            "chat-stop"
-                        ).tooltip("End the agent's process")
-                    else:
-                        ui.button("Start again", on_click=self._restart).props("flat dense no-caps").mark(
-                            "chat-restart"
+                    model = chat.model
+                    if model is not None and chat.status in (READY, RUNNING):
+                        options = dict(model.choices)
+                        if model.current not in options:  # an agent may run a model it does not list
+                            options[model.current] = model.label(model.current)
+                        hui.select_field(
+                            options=options,
+                            value=model.current,
+                            label="Model",
+                            on_change=lambda e: self._choose_model(str(e.value)),
+                        ).mark("chat-model").tooltip(
+                            "The agent's model, from its next turn on; remembered for this agent"
                         )
                 ui.element("div").classes("flex-1")
                 if not self._can_write:
@@ -580,6 +664,17 @@ class ChatEditor(BaseEditor):
     def _stop(self) -> None:
         if self._chat is not None and self._is_admin():
             self._chat.stop()
+
+    def _choose_model(self, value: str) -> None:
+        chat = self._chat
+        if chat is None or self._context is None or not self._is_admin():
+            return
+        if chat.model is not None and value == chat.model.current:
+            return
+        try:
+            self._state(self._context).choose_model(chat.id, value, by=self._principal())
+        except (ChatBusy, KeyError) as exc:
+            ui.notify(f"The model was not changed: {exc}", type="warning")
 
     def _restart(self) -> None:
         if self._chat is None or self._context is None or not self._is_admin():
@@ -719,3 +814,13 @@ class ChatEditor(BaseEditor):
     def cleanup(self) -> None:
         self._context = None
         self._reset()
+
+
+def _markdown(text: str, classes: str) -> ui.markdown:
+    """An agent's Markdown, sized for the aside.
+
+    ``hw-doc`` (core's shell, after haywire-core 0.6.8) keeps headings near body size and
+    gives code blocks a surface that scrolls sideways; ``overflow-x`` keeps any other wide
+    element, a table for one, inside the message.
+    """
+    return ui.markdown(text).classes(f"w-full {classes} hw-doc").style("overflow-x: auto; min-width: 0;")

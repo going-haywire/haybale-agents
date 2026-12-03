@@ -1,6 +1,6 @@
-# Haybale Agents
+# Agents
 
-Local library for haybale-agents project
+Chat with AI agents that work in the studio, and LLM nodes for your graphs
 
 ## Nodes
 ### Agents
@@ -14,8 +14,10 @@ Local library for haybale-agents project
 ## States
 - **Chat** — The chats with agents: each agent process, its session and its transcript
 - **Chat view** — The chat this session's chat editor shows
+- **Guide view** — The page of the agents guide this session's Guide editor shows
 - **LLM endpoints** — The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
 
 ## Editors
 - **Agents** — The agents this studio can start, and as whom
+- **Agents guide** — How to set this machine up for agents in the studio, step by step.
 - **Chat** — Chat with the agents an admin started; they reach the studio through the Farmhand bridge.

@@ -13,9 +13,16 @@ from nicegui.testing import User
 
 from chat_support import until
 from haybale_agents.chat.session import READY, Chat
-from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
+from haybale_agents.chat.signals import (
+    ChatChanged,
+    ConversationsChanged,
+    ProfilesChanged,
+    ShowChat,
+    ShowGuide,
+)
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
+from haybale_agents.states.guide_view import GuideView
 from haybale_agents.states.llm_state import LlmState
 
 
@@ -54,6 +61,7 @@ def _handler(editor: Any, signal: Any) -> Callable[[Any, Any], None] | None:
         ProfilesChanged: "_on_profiles_changed",
         ConversationsChanged: "_on_conversations_changed",
         ShowChat: "_on_show_chat",
+        ShowGuide: "_on_show_guide",
     }
     name = names.get(type(signal))
     return getattr(editor, name, None) if name else None
@@ -82,7 +90,7 @@ def make_context(
     llm = LlmState()
     llm._profiles_path = state.profiles_path  # one file: agents and LLM endpoints
     context.app_data = {ChatState: state, LlmState: llm}
-    context.data = {ChatView: ChatView()}
+    context.data = {ChatView: ChatView(), GuideView: GuideView()}
     context.principal = principal
     context.from_loopback = local
     context.can_admin = lambda: resolve_tier(principal).satisfies(AccessTier.ADMIN)

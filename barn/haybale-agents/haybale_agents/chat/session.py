@@ -3,13 +3,20 @@
 The studio is the ACP *client*. It starts the profile's harness in the profile's
 volume, hands it the Farmhand bridge as its only MCP server, and advertises no file
 or terminal capability, so whatever the agent does in the studio goes through the
-bridge, capped by the profile's agent principal. Permission requests become cards
-in the transcript and wait for a person; nothing answers them automatically.
+bridge, capped by the profile's agent principal. A profile locked by a recipe
+(``chat.recipes``) also gets the recipe's variables and session options, which turn
+the harness's own tools off. Permission requests become cards in the transcript and
+wait for a person; nothing answers them automatically.
 
 A chat holds one conversation (``chat.history``) at a time. Started on a stored one,
 it picks up the agent's session: ``session/resume`` when the agent offers it, else
 ``session/load`` (its replay is dropped: the transcript is already shown), else a
 fresh session, which the transcript marks.
+
+An agent that offers a model choice (an ACP session config option of category
+``model``) gets the profile's model once its session is open, and an admin can choose
+another (:meth:`Chat.choose_model`). The agent's other options, its modes above all,
+are never offered: a mode such as Codex's *full access* would undo a recipe.
 
 Every method that changes the chat runs on the event loop that started it (the
 studio's). Only :meth:`Chat.kill` may be called from any thread.
@@ -28,6 +35,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any, cast
@@ -49,7 +57,8 @@ from acp.schema import (
 
 from haybale_agents.chat.access import principal_problem, read_principals
 from haybale_agents.chat.history import Conversation, now
-from haybale_agents.chat.profiles import AgentProfile, volume_key
+from haybale_agents.chat.profiles import AgentProfile, own_folder
+from haybale_agents.chat.recipes import BRIDGE_SERVER_NAME, SESSION_TITLE, recipe_for, start_notice
 from haybale_agents.chat.transcript import (
     AGENT,
     ANSWERED,
@@ -64,7 +73,7 @@ from haybale_agents.chat.transcript import (
     TextEntry,
     ToolEntry,
 )
-from haywire.api import VolumeError, ensure_volume, library_storage_dir, volume_location
+from haywire.api import VolumeError, library_storage_dir, volume_location
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +84,6 @@ READY = "ready"
 RUNNING = "running"
 FAILED = "failed"
 
-BRIDGE_SERVER_NAME = "farmhand"
 PRINCIPAL_VARIABLE = "FARMHAND_PRINCIPAL"
 AUTH_REQUIRED = -32000
 """ACP's error code for an agent that wants its user to sign in first."""
@@ -91,6 +99,69 @@ _LOG_TAIL_LINES = 20
 _LOG_TAIL_CHARS = 4000
 _KILL_GRACE_S = 2.0
 _BRIDGE_CHECK_S = 60.0
+CANCEL_GRACE_S = 5.0
+"""How long a turn the chat cancelled itself may take to end."""
+
+RELIST_BRIDGE = {
+    "@agentclientprotocol/claude-agent-acp": f"/mcp reconnect {BRIDGE_SERVER_NAME}",
+}
+"""Agents that read the bridge's tools once, as the session opens, by the name they give
+in ``initialize``; and the prompt that makes them connect again.
+
+The bridge may answer that first read before it has reached the studio, with its own two
+tools only (going-haywire/haywire#328). It then announces the studio's tools with
+``list_changed``, which these agents ignore for the servers of a new session, but follow
+after a reconnect. The chat sends the prompt once a session is open and shows nothing of
+it; the adapter handles it itself, without the model."""
+
+MODEL_CATEGORY = "model"
+
+
+@dataclass(frozen=True)
+class StartNote:
+    """A line about the agent's last start: shown above the prompt, never stored.
+
+    What a start found (the recipe, the version, the folder, a model it no longer
+    offers) is about the agent, not the conversation, so it stays out of the transcript.
+    A break in what the agent knows of the conversation goes into the transcript instead.
+    """
+
+    text: str
+    tone: str = "info"
+
+
+@dataclass(frozen=True)
+class ModelChoice:
+    """The models an agent offers for its session, and the one it uses."""
+
+    config_id: str
+    """The id of the agent's config option."""
+    current: str
+    choices: tuple[tuple[str, str], ...]
+    """``(value, label)`` pairs, as the agent offers them."""
+
+    def label(self, value: str) -> str:
+        """Return the label of ``value``, or ``value`` itself when the agent offers no such model."""
+        return next((name for v, name in self.choices if v == value), value)
+
+    def offers(self, value: str) -> bool:
+        """Return whether ``value`` is one of the choices."""
+        return any(v == value for v, _ in self.choices)
+
+
+def model_choice(options: Any) -> ModelChoice | None:
+    """Return the model choice among an agent's session config options, or ``None``."""
+    for option in options or ():
+        if getattr(option, "type", None) != "select" or getattr(option, "category", None) != MODEL_CATEGORY:
+            continue
+        choices: list[tuple[str, str]] = []
+        for item in option.options or ():
+            if hasattr(item, "group"):
+                choices += [(o.value, f"{item.name} · {o.name}") for o in item.options]
+            else:
+                choices.append((item.value, item.name))
+        return ModelChoice(config_id=option.id, current=option.current_value, choices=tuple(choices))
+    return None
 
 
 class ChatBusy(RuntimeError):
@@ -170,21 +241,6 @@ def bridge_command(project_root: Path, principal: str) -> list[str]:
     )
 
 
-def default_volume_location(profile: AgentProfile) -> Path:
-    """Return where a profile's volume lives unless an admin moved it."""
-    return library_storage_dir(__name__) / "volumes" / profile.name
-
-
-def ensure_profile_volume(profile: AgentProfile) -> None:
-    """Add the profile's own volume unless it exists; never moves one an admin moved."""
-    ensure_volume(
-        volume_key(profile.name),
-        label=f"Agent: {profile.label}",
-        description=f"The folder the agent {profile.label} starts in",
-        location=default_volume_location(profile),
-    )
-
-
 def _content_text(content: Any) -> str:
     """Return the text of a content block, or a short placeholder for other kinds."""
     kind = getattr(content, "type", None)
@@ -232,6 +288,8 @@ class Chat:
         conversation: The conversation it shows; ``None`` makes a new one on start.
         checkpoint: Called with ``chat_id`` when the conversation should be stored now
             (a turn ended, the agent stopped).
+        model_chosen: Called with ``chat_id`` and the model's value once the agent took
+            a model an admin chose; may raise ``ValueError`` (a ``ProfileError``).
         log_dir: Where the agent's stderr goes, one file per profile.
         start_timeout: Seconds ``initialize`` and ``session/new`` may take each.
         check_bridge: Check that the bridge's command runs before starting the agent.
@@ -246,6 +304,7 @@ class Chat:
         notify: Callable[[str], None],
         conversation: Conversation | None = None,
         checkpoint: Callable[[str], None] | None = None,
+        model_chosen: Callable[[str, str], None] | None = None,
         log_dir: Path | None = None,
         start_timeout: float = 120.0,
         check_bridge: bool = True,
@@ -267,6 +326,14 @@ class Chat:
         """The folder the agent started in."""
         self.started_by: str | None = None
         self.session_id: str | None = None
+        self.model: ModelChoice | None = None
+        """The models the agent offers for its session; ``None`` when it offers no choice."""
+        self.model_refusals = 0
+        """How often the agent refused a model an admin chose: the menu shows its model again."""
+        self.start_notes: list[StartNote] = []
+        """What the last start found, while the agent runs or after it failed to start."""
+        self.starts = 0
+        """How often the agent started: a session that dismissed one start's notes sees the next's."""
         self._notify_cb = notify
         self._log_dir = log_dir
         self._start_timeout = start_timeout
@@ -279,8 +346,11 @@ class Chat:
         self._last_text: TextEntry | None = None
         self._disposed = False
         self._checkpoint_cb = checkpoint
+        self._model_chosen_cb = model_chosen
         self._drop_replay = False
         """After ``session/load``: drop the agent's replay until the next prompt."""
+        self._quiet = False
+        """While the chat's own prompt runs (:data:`RELIST_BRIDGE`): show none of its updates."""
         if conversation is not None:
             self._use(conversation)
 
@@ -400,6 +470,21 @@ class Chat:
             future.set_result(option_id)
         self._changed()
 
+    def choose_model(self, value: str, *, by: str | None = None) -> None:
+        """Ask the agent to use model ``value`` (``session/set_config_option``) from its next turn.
+
+        Raises:
+            ChatBusy: If no session is open.
+            KeyError: If the agent offers no such model.
+        """
+        model = self.model
+        if self.status not in (READY, RUNNING) or self._conn is None or self.session_id is None:
+            raise ChatBusy("The agent is not started.")
+        if model is None or not model.offers(value):
+            raise KeyError(value)
+        if value != model.current:
+            self._spawn(self._run_choose_model(value, by))
+
     def stop(self) -> None:
         """Stop the agent: close its input, then terminate its process group if it lingers."""
         if self._proc is None and not self.alive:
@@ -437,8 +522,10 @@ class Chat:
         self.agent_name = None
         self.session_id = None
         self.picked_up = None
-        by_text = f" (by {by})" if by else ""
-        self._notice(f"Starting {self.profile.label}{by_text}…")
+        self.model = None
+        self.start_notes = []
+        self.starts += 1
+        self._changed()
         try:
             await self._start()
             if then_send and self.status == READY:
@@ -463,7 +550,7 @@ class Chat:
         bridge = self._bridge_server()
         env, missing = self._environment()
         if missing:
-            self._notice(
+            self._note(
                 f"Not set in the studio's environment, so not passed: {', '.join(missing)}", "warning"
             )
         if self._check_bridge_first:
@@ -484,7 +571,14 @@ class Chat:
         self.cwd = cwd
         _LIVE_GROUPS.add(proc.pid)
         self._spawn(self._watch_exit(proc))
-        conn = connect_to_agent(cast(Client, _ChatClient(self)), proc.stdin, proc.stdout)
+        recipe = recipe_for(self.profile)
+        names_session = recipe is not None and recipe.names_session
+        conn = connect_to_agent(
+            cast(Client, _ChatClient(self)),
+            proc.stdin,
+            proc.stdout,
+            use_unstable_protocol=names_session,  # session/set_title is not stable ACP yet
+        )
         self._conn = conn
         init = await asyncio.wait_for(
             conn.initialize(
@@ -506,11 +600,19 @@ class Chat:
         if info is not None:
             self.agent_name = " ".join(part for part in (info.title or info.name, info.version) if part)
         identity = info.name if info is not None else None
+        if recipe is not None and not recipe.locks(identity):
+            started = f"{info.title or info.name}" if info is not None else "an agent that gives no name"
+            raise _StartError(
+                f"This command started {started}, not {recipe.label}: Haywire's {recipe.label} "
+                f"recipe would turn nothing off. Change the command to {recipe.label}'s, or switch "
+                "Lock its own tools off."
+            )
         session_id, why_not = await self._pick_up(conn, init, identity, cwd, bridge)
         if session_id is None:
             try:
                 session = await asyncio.wait_for(
-                    conn.new_session(cwd=str(cwd), mcp_servers=[bridge]), self._start_timeout
+                    conn.new_session(cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()),
+                    self._start_timeout,
                 )
             except RequestError as exc:
                 if exc.code == AUTH_REQUIRED:
@@ -521,6 +623,16 @@ class Chat:
                     ) from exc
                 raise _StartError(f"The agent refused to open a session: {exc}") from exc
             session_id = session.session_id
+            self.model = model_choice(session.config_options)
+        if names_session and not await self._name_session(conn, session_id):
+            raise _StartError(
+                f"{self.profile.label} did not take a title for the conversation, so it would name "
+                "it itself, in a side thread with your own settings for it, shell included: the "
+                "recipe does not reach that thread. Update it, or switch Lock its own tools off."
+            )
+        relist = RELIST_BRIDGE.get(identity or "")
+        unlisted = relist is not None and not await self._relist_bridge(conn, session_id, relist)
+        model_notice = await self._ask_for_model(conn, session_id)
         self.session_id = session_id
         self.picked_up = why_not is None and self._has_history()
         conversation = self.conversation
@@ -535,9 +647,106 @@ class Chat:
                 f"The agent starts fresh and does not know the conversation above: {why_not}.", "warning"
             )
         elif self.picked_up:
-            self._notice("The agent picked up the conversation where it left off.")
-        self._notice(f"{self.agent_name or self.profile.label} is ready, in {cwd}.")
+            self._note("The agent picked up the conversation where it left off.")
+        notice, tone = start_notice(
+            self.profile, info.name if info is not None else None, info.version if info is not None else None
+        )
+        self._note(notice, tone)
+        if unlisted:
+            self._note(
+                f"{self.profile.label} may not see the studio's tools: reconnecting it to the Farmhand "
+                f"bridge failed. Send {relist} to try again.",
+                "warning",
+            )
+        if model_notice is not None:
+            self._note(*model_notice)
+        by_text = f" (started by {self.started_by})" if self.started_by else ""
+        self._note(f"{self.agent_name or self.profile.label} is ready, in {cwd}{by_text}.")
         self._checkpoint()
+
+    async def _relist_bridge(self, conn: Any, session_id: str, command: str) -> bool:
+        """Send ``command`` and show nothing of it; return whether the agent took it.
+
+        See :data:`RELIST_BRIDGE`.
+        """
+        self._quiet = True
+        turn = asyncio.ensure_future(
+            conn.prompt(session_id=session_id, prompt=[TextContentBlock(type="text", text=command)])
+        )
+        try:
+            await asyncio.wait_for(asyncio.shield(turn), self._start_timeout)
+        except (RequestError, TimeoutError) as exc:
+            logger.info("chat %s: the agent did not reconnect the bridge: %s", self.id, exc)
+            if not turn.done():
+                # The turn goes on in the agent: end it before the chat counts as ready.
+                with contextlib.suppress(Exception):
+                    await conn.cancel(session_id=session_id)
+                    await asyncio.wait_for(turn, CANCEL_GRACE_S)
+                turn.cancel()
+            return False
+        finally:
+            self._quiet = False
+        return True
+
+    async def _ask_for_model(self, conn: Any, session_id: str) -> tuple[str, str] | None:
+        """Ask the agent for the profile's model; return a notice about it, if any."""
+        wanted, model = self.profile.model, self.model
+        if wanted is None or model is None or wanted == model.current:
+            return None
+        if not model.offers(wanted):
+            return (
+                f"{self.profile.label} no longer offers the model {wanted}; it uses "
+                f"{model.label(model.current)}.",
+                "warning",
+            )
+        try:
+            response = await asyncio.wait_for(
+                conn.set_config_option(config_id=model.config_id, session_id=session_id, value=wanted),
+                self._start_timeout,
+            )
+        except (RequestError, TimeoutError) as exc:
+            return (f"{self.profile.label} did not switch to the model {wanted}: {exc}", "warning")
+        self.model = model_choice(response.config_options) or replace(model, current=wanted)
+        return None
+
+    async def _run_choose_model(self, value: str, by: str | None) -> None:
+        model, conn, session_id = self.model, self._conn, self.session_id
+        if model is None or conn is None or session_id is None:
+            return
+        try:
+            response = await conn.set_config_option(
+                config_id=model.config_id, session_id=session_id, value=value
+            )
+        except (RequestError, ConnectionError, OSError) as exc:
+            self.model_refusals += 1
+            self._notice(f"The agent did not switch to the model {model.label(value)}: {exc}", "warning")
+            return
+        self.model = model_choice(response.config_options) or replace(model, current=value)
+        by_text = f" (by {by})" if by else ""
+        self._notice(f"The model is now {self.model.label(self.model.current)}{by_text}.")
+        if self._model_chosen_cb is not None and not self._disposed:
+            try:
+                self._model_chosen_cb(self.id, value)
+            except ValueError as exc:  # ProfileError
+                self._notice(
+                    f"The agent switched, but its profile could not remember the model: {exc}", "warning"
+                )
+        self._checkpoint()
+
+    async def _name_session(self, conn: Any, session_id: str) -> bool:
+        """Give the session its title; return whether the agent took it.
+
+        Codex names an untitled session in a side thread that runs with the user's own
+        Codex settings, not the recipe's: with a title it starts none.
+        """
+        try:
+            await asyncio.wait_for(
+                conn.set_session_title(session_id=session_id, title=SESSION_TITLE), self._start_timeout
+            )
+        except (RequestError, TimeoutError) as exc:
+            logger.info("chat %s: the agent took no title: %s", self.id, exc)
+            return False
+        return True
 
     async def _pick_up(
         self, conn: Any, init: Any, identity: str | None, cwd: Path, bridge: McpServerStdio
@@ -558,17 +767,23 @@ class Chat:
         sessions = caps.session_capabilities if caps is not None else None
         try:
             if sessions is not None and sessions.resume is not None:
-                await asyncio.wait_for(
-                    conn.resume_session(session_id=session_id, cwd=str(cwd), mcp_servers=[bridge]),
+                resumed = await asyncio.wait_for(
+                    conn.resume_session(
+                        session_id=session_id, cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()
+                    ),
                     self._start_timeout,
                 )
+                self.model = model_choice(getattr(resumed, "config_options", None))
                 return session_id, None
             if caps is not None and caps.load_session:
                 self._drop_replay = True
-                await asyncio.wait_for(
-                    conn.load_session(session_id=session_id, cwd=str(cwd), mcp_servers=[bridge]),
+                loaded = await asyncio.wait_for(
+                    conn.load_session(
+                        session_id=session_id, cwd=str(cwd), mcp_servers=[bridge], **self._session_meta()
+                    ),
                     self._start_timeout,
                 )
+                self.model = model_choice(getattr(loaded, "config_options", None))
                 return session_id, None
         except RequestError as exc:
             self._drop_replay = False
@@ -591,18 +806,23 @@ class Chat:
         return command
 
     def _starting_folder(self) -> Path:
+        """Return the folder the agent starts in: its own, made if missing, or its volume's."""
+        key = self.profile.volume_key
+        if key is None:
+            folder = own_folder(self.profile.name)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)  # again, if someone removed it
+            except OSError as exc:
+                raise _StartError(f"The agent's own folder {folder} cannot be made: {exc}") from exc
+            return folder
         try:
-            if self.profile.uses_own_volume:
-                ensure_profile_volume(self.profile)
-            location = volume_location(self.profile.volume)
+            location = volume_location(key)
         except (VolumeError, ValueError) as exc:
-            raise _StartError(f"The agent's volume {self.profile.volume} has a problem: {exc}") from exc
-        if self.profile.uses_own_volume and location == default_volume_location(self.profile):
-            location.mkdir(parents=True, exist_ok=True)
+            raise _StartError(f"The agent's volume {key} has a problem: {exc}") from exc
         if not location.is_dir():
-            raise _StartError(
-                f"The agent's volume {self.profile.volume} points to {location}, which is missing."
-            )
+            # A volume's folder is a person's choice: on a drive that is not mounted, making it
+            # would leave a stray folder on the mount point.
+            raise _StartError(f"The agent's volume {key} points to {location}, which is missing.")
         return location
 
     def _bridge_server(self) -> McpServerStdio:
@@ -666,8 +886,23 @@ class Chat:
                 missing.append(name)
             else:
                 env[name] = value
+        recipe = recipe_for(self.profile)
+        if recipe is not None:
+            try:
+                env.update(recipe.environment(self.profile))
+            except OSError as exc:
+                raise _StartError(f"Haywire's {recipe.label} recipe could not be prepared: {exc}") from exc
         env[PRINCIPAL_VARIABLE] = self.profile.principal
         return env, missing
+
+    def _session_meta(self) -> dict[str, Any]:
+        """Return the ``_meta`` of every request that opens a session: the recipe's, if any.
+
+        Repeated on ``session/resume`` and ``session/load``: an agent may read it only
+        from the request that opens the session it serves.
+        """
+        recipe = recipe_for(self.profile)
+        return dict(recipe.meta) if recipe is not None else {}
 
     async def _fail(self, message: str) -> None:
         if self.status == STOPPED:
@@ -715,9 +950,17 @@ class Chat:
 
     def _apply_update(self, update: Any) -> None:
         kind = getattr(update, "session_update", None)
+        if kind == "config_option_update":
+            self.model = model_choice(update.config_options)
+            self._changed()
+            return
+        if self._quiet:
+            return  # the chat's own prompt: nothing of it is shown
         if kind == "session_info_update":
             title = getattr(update, "title", None)
             conversation = self.conversation
+            if title == SESSION_TITLE:
+                return  # the echo of the title a recipe gave it: the conversation keeps its name
             if conversation is not None and isinstance(title, str) and title.strip():
                 conversation.agent_title = title.strip()[:120]
                 self._changed()
@@ -820,6 +1063,7 @@ class Chat:
     async def _run_stop(self) -> None:
         was_alive = self.alive
         self.status = STOPPED
+        self.start_notes = []
         await self._shutdown()
         if was_alive:
             self._notice("Stopped.")
@@ -880,6 +1124,7 @@ class Chat:
             self._proc = None
         if self.status in (READY, RUNNING):
             self.status = STOPPED
+            self.start_notes = []
             await self._shutdown()
             self._notice(f"The agent exited (code {code}).", "warning", detail=self._log_tail())
             self._checkpoint()
@@ -897,6 +1142,11 @@ class Chat:
             return None
         tail = "\n".join(lines[-_LOG_TAIL_LINES:])[-_LOG_TAIL_CHARS:]
         return tail or None
+
+    def _note(self, text: str, tone: str = "info") -> None:
+        """Add a line to the last start's notes (:class:`StartNote`)."""
+        self.start_notes.append(StartNote(text=text, tone=tone))
+        self._changed()
 
     def _notice(self, text: str, tone: str = "info", *, detail: str | None = None) -> None:
         self._append(NoticeEntry(kind=NOTICE, text=text, tone=tone, detail=detail))

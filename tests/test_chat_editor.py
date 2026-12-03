@@ -13,6 +13,7 @@ from nicegui.testing.user_simulation import user_simulation
 from chat_support import FakeRoster, last_text, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, started, stop_all
 from haybale_agents.chat.session import READY, RUNNING
+from haybale_agents.chat.transcript import NoticeEntry
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haywire.api.workbench import AccessTier, OpenBehavior, SlotName, hui
@@ -64,26 +65,103 @@ async def test_with_no_agent_running_it_says_who_starts_one(user: User, state: C
 
 
 @pytest.mark.anyio
-async def test_with_authentication_off_it_warns_that_the_agent_is_unbounded(
+async def test_with_authentication_off_the_header_tags_the_agent_admin_and_says_why(
     user: User, state: ChatState
 ) -> None:
     await started(state, "scripted")
     try:
         await _open(user, state, principal=None)
-        await user.should_see(marker="chat-auth-off")
+        await user.should_see("admin", marker="chat-tier")
+        await user.should_see(
+            content="Authentication is off: everyone sees this agent, and in the studio it acts as admin."
+        )
     finally:
         await stop_all(state)
 
 
 @pytest.mark.anyio
-async def test_with_authentication_on_there_is_no_warning(user: User, state: ChatState) -> None:
-    await started(state, "scripted")
+async def test_with_authentication_on_the_header_tags_the_agent_with_its_principals_tier(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    state.profiles_path.write_text(TWO, encoding="utf-8")
+    await started(state, "viewer")
     try:
-        await _open(user, state, principal="admin")
-        await user.should_see("as chat-test")
-        await user.should_not_see(marker="chat-auth-off")
+        await _open(user, state, principal="ada")
+        await user.should_see("view", marker="chat-tier")
+        await user.should_see(content="In the studio it acts as its principal chat-view, with view.")
+        await user.should_see("as chat-view", marker="chat-where")
     finally:
         await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_the_header_names_the_conversation_and_the_sub_tab_the_agent(
+    user: User, state: ChatState
+) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state)
+        user.find(marker="chat-prompt").type("hello agent")
+        user.find(marker="chat-send").click()
+        await until(lambda: chat.status == READY and "hello agent" in last_text(chat))
+        await user.should_see("hello agent", marker="chat-title")
+        assert "Scripted" in _texts(user, "chat-tab-scripted")
+        assert "Scripted" not in _texts(user, "chat-header")
+        assert {"chat-menu", "chat-rename", "chat-copy"} <= _marks(user, "chat-header")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_an_admin_stops_and_starts_the_agent_from_the_header(user: User, state: ChatState) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state)
+        assert "chat-stop" in _marks(user, "chat-header")
+        assert "chat-stop" not in _marks(user, "chat-footer")
+        user.find(marker="chat-stop").click()
+        await until(lambda: not chat.alive)
+        await chat.wait_idle()  # the stop has shut the process down and said so
+        await user.should_see(marker="chat-restart")
+        await user.should_not_see(marker="chat-stop")
+        user.find(marker="chat-restart").click()
+        await until(lambda: chat.status == READY)
+        await user.should_see(marker="chat-stop")
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_what_a_start_found_shows_above_the_prompt_until_dismissed_never_in_the_transcript(
+    user: User, state: ChatState
+) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await _open(user, state)
+        await user.should_see("is ready, in", marker="chat-notes")
+        assert not [e for e in chat.entries if isinstance(e, NoticeEntry)]  # the transcript stays clean
+        user.find(marker="chat-notes-dismiss").click()
+        await user.should_not_see(marker="chat-notes")
+        user.find(marker="chat-stop").click()
+        await until(lambda: not chat.alive)
+        await chat.wait_idle()  # the stop has shut the process down and said so
+        user.find(marker="chat-restart").click()
+        await until(lambda: chat.status == READY)
+        await user.should_see("is ready, in", marker="chat-notes")  # a new start, new notes
+    finally:
+        await stop_all(state)
+
+
+def _within(user: User, marker: str) -> list[ui.element]:
+    return [e for root in user.find(marker=marker).elements for e in root.descendants()]
+
+
+def _texts(user: User, marker: str) -> list[str]:
+    return [str(getattr(e, "text", "")) for e in _within(user, marker)]
+
+
+def _marks(user: User, marker: str) -> set[str]:
+    return {m for e in _within(user, marker) for m in e._markers}
 
 
 @pytest.mark.anyio
@@ -98,7 +176,7 @@ async def test_send_shows_the_agents_answer(
         await until(lambda: chat.status == READY and "hello agent" in last_text(chat))
         await user.should_see(marker="chat-agent", content="hello agent")
         await user.should_see(marker="chat-user")
-        await user.should_see("Ready")
+        await user.should_not_see("Ready")  # the usual state says nothing
         assert editor._prompt is not None and editor._prompt.value == ""
         copied: list[str] = []
 
@@ -274,6 +352,8 @@ async def test_the_picker_lists_the_stored_conversations_and_continues_one(
     try:
         await _open(user, state)
         await user.should_see(marker="chat-picker")
+        await user.should_see(marker="chat-restart")  # the header keeps its buttons while picking
+        await user.should_see(marker="chat-history")
         await user.should_see(marker=f"chat-pick-{conversation_id}")
         await user.should_see("first words")
         await user.should_not_see(marker="chat-prompt")
@@ -344,6 +424,8 @@ async def test_switching_while_a_turn_runs_asks_first(user: User, state: ChatSta
         await until(lambda: last_text(chat) == "working")
         user.find(marker="chat-history").click()
         await user.should_see(marker="chat-picker")
+        await user.should_see(marker="chat-stop")
+        await user.should_see(marker="chat-history")
         user.find(marker="chat-pick-new").click()
         await user.should_see("A turn is running; it stops.")
         assert chat.status == RUNNING  # nothing happens before the answer

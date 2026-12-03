@@ -4,8 +4,8 @@ Read live on every call, from core's roster read (``agent_principals()``), so a
 demoted user or agent principal takes effect at the next redraw:
 
 - An agent counts as its principal's tier; one whose harness keeps its own tools
-  (``own_tools = "open"``) counts as at least ``edit``, since a shell holds the
-  authority of the machine.
+  (``own_tools = "open"``, or any start outside its own folder, where the folder
+  decides) counts as at least ``edit``, since a shell holds the authority of the machine.
 - A user sees an agent when their tier is at least the agent's.
 - Everyone who sees it may write to it, unless the profile is ``local_only`` and the
   session is not on the studio's machine.
@@ -85,3 +85,19 @@ def is_local_session(context: SessionContext) -> bool:
     it cannot read counts as remote.
     """
     return context.from_loopback is True
+
+
+def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -> str:
+    """Return the tier tag's tooltip: who sees the agent, and what it may do in the studio.
+
+    The tag shows the tier the agent counts as (:func:`agent_tier`), which decides who
+    sees it. In the studio the bridge still caps it at its principal's own tier.
+    """
+    if principals is None:
+        return "Authentication is off: everyone sees this agent, and in the studio it acts as admin."
+    own = next((p.tier for p in principals if p.name == profile.principal), None)
+    acts = f"In the studio it acts as its principal {profile.principal}"
+    acts += f", with {own.value}." if own is not None else "."
+    if own is not None and own != tier:
+        return f"{acts} Its own tools are open, so it counts as {tier.value}: only users with {tier.value} or more see it."
+    return f"{acts} Users with {tier.value} or more see it."

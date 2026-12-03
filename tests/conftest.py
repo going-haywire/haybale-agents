@@ -44,6 +44,8 @@ def chat_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    for name in ("XDG_CONFIG_HOME", "CODEX_HOME", "APPDATA"):  # the harnesses' settings: in this home
+        monkeypatch.delenv(name, raising=False)
     set_volume_store(VolumeStore(home / ".haywire" / "volumes.toml"))
     yield home
     set_volume_store(None)

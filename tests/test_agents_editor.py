@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,14 +14,22 @@ from nicegui.testing.user_simulation import user_simulation
 from chat_support import FakeRoster, process_gone, scripted_profile, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, stop_all
 from harness_support import Bin, fake_bin
-from haybale_agents.chat.profiles import LOCAL_MODEL, LOCKED, PROJECT_VOLUME, PROVIDER_MODEL, load_profiles
+from haybale_agents.chat.profiles import (
+    LOCAL_MODEL,
+    LOCKED,
+    OPEN,
+    PROJECT_VOLUME,
+    PROVIDER_MODEL,
+    load_profiles,
+)
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
-from haybale_agents.editors.agents_editor import AgentsEditor
+from haybale_agents.chat.access import tier_text
+from haybale_agents.editors.agents_editor import INSTALL_PAGE, AgentsEditor, guide_headings, heading_id
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
-from haywire.api.workbench import AccessTier, Reveal, SlotName
+from haywire.api.workbench import AccessTier, AgentPrincipal, Reveal, SlotName
 from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
@@ -119,8 +128,8 @@ async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: F
     user.find(marker="agent-dialog-env").type("GOOSE_PROVIDER, OLLAMA_HOST")
     user.find(marker="agent-dialog-volume").click()
     user.find(f"Project ({PROJECT_VOLUME})").click()
-    user.find(marker="agent-dialog-own-tools").click()
-    user.find("Locked: the harness's own tools are turned off").click()
+    await user.should_see("Haywire adds no lock there", marker="agent-dialog-rights")
+    await user.should_not_see(marker="agent-dialog-lock")  # in another volume the folder decides
     user.find(marker="agent-dialog-save").click()
     await user.should_see(marker="agent-row-goose")
     goose = next(p for p in load_profiles(state.profiles_path) if p.name == "goose")
@@ -128,9 +137,33 @@ async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: F
     assert goose.command == ("goose", "acp", "--with-builtin", "developer, memory")
     assert goose.principal == "chat-edit"
     assert goose.env == ("GOOSE_PROVIDER", "OLLAMA_HOST")
-    assert goose.volume == PROJECT_VOLUME
-    assert goose.own_tools == LOCKED
+    assert goose.volume_key == PROJECT_VOLUME
+    assert goose.own_tools == OPEN and goose.recipe is None
     assert goose.local_only is True
+    await user.should_see("tools from folder", marker="agent-tools-goose")
+    await user.should_see("model default", marker="agent-model-goose")
+
+
+@pytest.mark.anyio
+async def test_the_dialog_locks_an_agent_in_its_own_folder_with_a_recipe(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    user.find(marker="agent-add").click()
+    user.find(marker="agent-dialog-name").type("oc")
+    user.find(marker="agent-dialog-command").type("opencode acp")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-view (view)").click()
+    await user.should_see("tools stay on", marker="agent-dialog-rights")  # no recipe: open by default
+    user.find(marker="agent-dialog-recipe").click()
+    user.find("OpenCode").click()
+    await user.should_see("Haywire's recipe turns off every built-in tool", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(marker="agent-row-oc")
+    oc = next(p for p in load_profiles(state.profiles_path) if p.name == "oc")
+    assert oc.recipe == "opencode" and oc.own_tools == LOCKED and oc.uses_own_folder
+    await user.should_see("tools locked", marker="agent-tools-oc")
+    await user.should_see(marker="agent-tier-oc", content="view")
 
 
 @pytest.mark.anyio
@@ -182,6 +215,37 @@ async def test_with_authentication_off_the_principal_is_typed(user: User, state:
 
 
 @pytest.mark.anyio
+async def test_the_dialog_says_who_may_write_to_the_agent(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see("Only for local users")
+    await user.should_see("Only a browser on the studio's machine", marker="agent-dialog-local-text")
+    user.find(marker="agent-dialog-local-only").click()
+    await user.should_see("Everyone who sees the agent", marker="agent-dialog-local-text")
+
+
+@pytest.mark.anyio
+async def test_editing_keeps_the_model_chosen_in_the_chat_while_the_command_stays(
+    user: User, state: ChatState
+) -> None:
+    viewer = state.profile("viewer")
+    assert viewer is not None
+    state.save_profile(replace(viewer, model="large"))
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-dialog-local-only").click()
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: load_profiles(state.profiles_path)[0].local_only is False)
+    assert load_profiles(state.profiles_path)[0].model == "large"
+
+    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-dialog-command").clear().type("other-agent acp")
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: load_profiles(state.profiles_path)[0].command == ("other-agent", "acp"))
+    assert load_profiles(state.profiles_path)[0].model is None  # another harness, its own models
+
+
+@pytest.mark.anyio
 async def test_deleting_a_profile_closes_its_chat(user: User, state: ChatState) -> None:
     editor = (await open_editors(user, state, make_context(state, None), AgentsEditor))[1][0]
     try:
@@ -207,6 +271,14 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bin:
     return fake_bin(tmp_path, monkeypatch)
 
 
+def test_the_install_page_has_a_section_for_each_harness_with_a_recipe() -> None:
+    from haybale_agents.chat.recipes import RECIPES
+
+    assert {heading_id(recipe.label) for recipe in RECIPES.values()} <= guide_headings(INSTALL_PAGE)
+    assert heading_id("Gemini CLI") not in guide_headings(INSTALL_PAGE)
+    assert guide_headings("no-such-page") == set()
+
+
 @pytest.mark.anyio
 async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
     user: User, state: ChatState, fake: Bin
@@ -227,6 +299,8 @@ async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
     await user.should_see(marker="find-problem-codex")  # its ACP adapter is missing
     await user.should_not_see(marker="find-use-codex")
     await user.should_see(marker="find-state-goose", content="not installed")
+    await user.should_see(marker="find-guide-goose")  # the guide says how to install goose
+    await user.should_not_see(marker="find-guide-gemini")  # but has no section for Gemini CLI
     user.find(marker="find-use-opencode").click()
     await user.should_see(marker="agent-dialog")
     user.find(marker="agent-dialog-save").click()
@@ -354,3 +428,66 @@ async def test_start_shows_the_picker_when_the_agent_has_stored_conversations(
         await user.should_see(marker="chat-picker")
     finally:
         await stop_all(state)
+
+
+# -- the row: two lines, a menu, the running edge, and the agent's folder as a volume ---------
+
+
+def _element(user: User, marker: str) -> ui.element:
+    return next(iter(user.find(marker=marker).elements))
+
+
+@pytest.mark.anyio
+async def test_a_row_shows_its_model_and_tools_and_explains_the_rest_in_tooltips(
+    user: User, state: ChatState, roster: FakeRoster
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    await user.should_see("model default", marker="agent-model-viewer")
+    await user.should_see("tools locked, not enforced", marker="agent-tools-viewer")  # no recipe
+    await user.should_see("tools open", marker="agent-tools-admin")
+    await user.should_not_see("as chat-view")  # the command and principal are the name's tooltip
+    await user.should_see(content="as the principal chat-view")
+    await user.should_see(
+        content="In the studio it acts as its principal chat-view, with view. Users with view or more see it."
+    )
+
+
+def test_the_tier_tooltip_says_where_the_tier_comes_from() -> None:
+    profile = scripted_profile(principal="p")
+    assert "Authentication is off" in tier_text(profile, AccessTier.ADMIN, None)
+    roster = [AgentPrincipal(name="p", tier=AccessTier.VIEW)]
+    assert tier_text(profile, AccessTier.EDIT, roster) == (
+        "In the studio it acts as its principal p, with view. Its own tools are open, so it "
+        "counts as edit: only users with edit or more see it."
+    )
+
+
+@pytest.mark.anyio
+async def test_a_running_agents_row_is_marked_at_its_left_edge(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    try:
+        assert "box-shadow" not in _element(user, "agent-row-viewer")._style
+        user.find(marker="agent-start-viewer").click()
+        chat = state.chat("viewer")
+        assert chat is not None
+        await until(lambda: chat.status == READY)
+        await user.should_see(marker="agent-stop-viewer")
+        assert "var(--hw-success)" in _element(user, "agent-row-viewer")._style["box-shadow"]
+        assert not [e for e in user.find(content="running").elements if getattr(e, "text", "") == "running"]
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_a_menu_closes_after_its_command(user: User, state: ChatState) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    menu = _menu(user, "agent-menu-viewer")
+    menu.open()
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see(marker="agent-dialog")
+    assert menu.value is False
+
+
+def _menu(user: User, mark: str) -> ui.menu:
+    """Return the menu of the ⋮ button marked ``mark``."""
+    return next(e for e in _element(user, mark).descendants() if isinstance(e, ui.menu))

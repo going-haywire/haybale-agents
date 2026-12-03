@@ -42,7 +42,8 @@ from urllib.parse import urlsplit
 
 from acp.transports import default_environment
 
-from haybale_agents.chat.profiles import LOCAL_MODEL, MODEL_BY_MAX, PROVIDER_MODEL, AgentProfile
+from haybale_agents.chat.profiles import LOCAL_MODEL, MODEL_BY_MAX, OPEN, PROVIDER_MODEL, AgentProfile
+from haybale_agents.chat.recipes import RECIPES
 from haybale_agents.chat.session import _SIGKILL, _signal_group, _spawn_kwargs
 
 logger = logging.getLogger(__name__)
@@ -233,17 +234,23 @@ class Finding:
         return self.adapter_reason
 
     def profile(self, taken: Collection[str] = ()) -> AgentProfile:
-        """Return the profile this finding suggests, under a name not in ``taken``."""
+        """Return the profile this finding suggests, under a name not in ``taken``.
+
+        A harness Haywire has a recipe for is proposed with its own tools locked by it.
+        """
         name = _free_name(self.harness.id, taken)
         model = self.model or ModelPlace(None, "")
+        recipe = RECIPES.get(self.harness.id)
         return AgentProfile(
             name=name,
             label=self.harness.label,
             command=self.harness.acp,
             principal=f"chat-{name}",
             env=self.keys_set,
+            own_tools=recipe.level if recipe is not None else OPEN,
             model_runs=model.runs,
             model_by=model.by[:MODEL_BY_MAX] if model.runs is not None else "",
+            recipe=recipe.id if recipe is not None else None,
         )
 
 

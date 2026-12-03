@@ -6,6 +6,7 @@ import asyncio
 import atexit
 import itertools
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +21,12 @@ from haybale_agents.chat.history import (
 )
 from haybale_agents.chat.profiles import (
     AgentProfile,
-    ProfileError,
     delete_profile,
     load_profiles,
     profiles_path,
     save_profile,
 )
-from haybale_agents.chat.session import Chat, ensure_profile_volume
+from haybale_agents.chat.session import Chat
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged
 from haywire.api import get_workspace_root
 from haywire.api.workbench import AccessTier, AppState, resolve_tier, state
@@ -100,22 +100,8 @@ class ChatState(AppState):
         return self._store
 
     def on_enable(self) -> None:
-        """Add the own volume of every profile, so the Volumes editor shows where each agent starts.
-
-        Also stores the conversations when the studio exits: it does not disable its states then.
-        """
+        """Store the conversations when the studio exits: it does not disable its states then."""
         atexit.register(self.flush)
-        try:
-            profiles = load_profiles(self.profiles_path)
-        except ProfileError:
-            return  # the Agents editor shows the problem
-        for profile in profiles:
-            if not profile.uses_own_volume:
-                continue
-            try:
-                ensure_profile_volume(profile)
-            except Exception:
-                logger.exception("could not add the volume of agent profile %s", profile.name)
 
     def on_disable(self) -> None:
         """Store what changed, then kill every agent process; a reload must not leave one behind."""
@@ -275,6 +261,32 @@ class ChatState(AppState):
         chat.mute()
         self._notify(chat_id)
 
+    def choose_model(self, chat_id: str, value: str, *, by: str | None = None) -> None:
+        """Ask chat ``chat_id``'s agent for model ``value``; its profile remembers it once taken.
+
+        The profile's ``model`` is asked for again each time the agent opens a session. A
+        model the agent refuses is not remembered: the chat says so.
+
+        Raises:
+            ChatBusy: If the agent has no session open.
+            KeyError: If there is no such chat, or its agent offers no such model.
+        """
+        self.chats[chat_id].choose_model(value, by=by)
+
+    def _remember_model(self, chat_id: str, value: str) -> None:
+        """Write ``value``, the model chat ``chat_id``'s agent took, into its profile.
+
+        Raises:
+            ProfileError: If the profiles file cannot be written; the agent switched anyway.
+        """
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            return
+        profile = self.profile(chat.profile.name)
+        if profile is not None and profile.model != value:
+            self.save_profile(replace(profile, model=value))
+        chat.profile = replace(chat.profile, model=value)
+
     def rename(self, conversation_id: str, title: str | None) -> None:
         """Give conversation ``conversation_id`` an admin's name; ``None`` or empty: the automatic one.
 
@@ -325,7 +337,7 @@ class ChatState(AppState):
         return len(self.conversations(name).conversations)
 
     def save_profile(self, profile: AgentProfile, *, new: bool = False) -> None:
-        """Write ``profile`` into the profiles file and add its own volume if it uses it.
+        """Write ``profile`` into the profiles file.
 
         A running agent keeps the version it started with until it starts again.
 
@@ -334,17 +346,13 @@ class ChatState(AppState):
                 the name is taken.
         """
         save_profile(profile, self.profiles_path, new=new)
-        if profile.uses_own_volume:
-            try:
-                ensure_profile_volume(profile)
-            except Exception:
-                logger.exception("could not add the volume of agent profile %s", profile.name)
         self._emit_profiles()
 
     def delete_profile(self, name: str) -> None:
         """Remove profile ``name`` from the file, close its chat and delete its stored conversations.
 
-        Its volume stays: the Volumes editor shows it, and its folder may hold the agent's work.
+        Its own folder stays: it may hold the agent's work. A volume made for that folder is
+        the user's, and stays too.
 
         Raises:
             ProfileError: If the file has an error.
@@ -433,6 +441,7 @@ class ChatState(AppState):
             notify=self._notify,
             conversation=conversation,
             checkpoint=self._checkpoint,
+            model_chosen=self._remember_model,
         )
         self.chats[name] = chat
         return chat
