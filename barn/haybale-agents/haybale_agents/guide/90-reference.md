@@ -37,8 +37,9 @@ The same file holds the LLM endpoints that nodes use, `[endpoints.<name>]`.
 
 - **Its environment:** `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TERM`, the variables the
   profile names, `FARMHAND_PRINCIPAL`, and those its recipe sets.
-- **Its MCP servers:** the Farmhand bridge, and nothing else. More tools or servers go into
-  the harness's own settings.
+- **Its MCP servers:** the Farmhand bridge, and nothing else. With its own tools locked,
+  not those of your own harness settings either. Open, more servers go into the harness's
+  own settings.
 - **Its log:** its stderr goes to `~/.haywire/db/haybale_agents/logs/<name>.log`.
 - **Recipe files:** goose's locked configuration lives in
   `~/.haywire/db/haybale_agents/recipes/<name>/`.

@@ -99,6 +99,8 @@ _LOG_TAIL_LINES = 20
 _LOG_TAIL_CHARS = 4000
 _KILL_GRACE_S = 2.0
 _BRIDGE_CHECK_S = 60.0
+CANCEL_GRACE_S = 5.0
+"""How long a turn the chat cancelled itself may take to end."""
 
 RELIST_BRIDGE = {
     "@agentclientprotocol/claude-agent-acp": f"/mcp reconnect {BRIDGE_SERVER_NAME}",
@@ -286,6 +288,8 @@ class Chat:
         conversation: The conversation it shows; ``None`` makes a new one on start.
         checkpoint: Called with ``chat_id`` when the conversation should be stored now
             (a turn ended, the agent stopped).
+        model_chosen: Called with ``chat_id`` and the model's value once the agent took
+            a model an admin chose; may raise ``ValueError`` (a ``ProfileError``).
         log_dir: Where the agent's stderr goes, one file per profile.
         start_timeout: Seconds ``initialize`` and ``session/new`` may take each.
         check_bridge: Check that the bridge's command runs before starting the agent.
@@ -300,6 +304,7 @@ class Chat:
         notify: Callable[[str], None],
         conversation: Conversation | None = None,
         checkpoint: Callable[[str], None] | None = None,
+        model_chosen: Callable[[str, str], None] | None = None,
         log_dir: Path | None = None,
         start_timeout: float = 120.0,
         check_bridge: bool = True,
@@ -323,6 +328,8 @@ class Chat:
         self.session_id: str | None = None
         self.model: ModelChoice | None = None
         """The models the agent offers for its session; ``None`` when it offers no choice."""
+        self.model_refusals = 0
+        """How often the agent refused a model an admin chose: the menu shows its model again."""
         self.start_notes: list[StartNote] = []
         """What the last start found, while the agent runs or after it failed to start."""
         self.starts = 0
@@ -339,6 +346,7 @@ class Chat:
         self._last_text: TextEntry | None = None
         self._disposed = False
         self._checkpoint_cb = checkpoint
+        self._model_chosen_cb = model_chosen
         self._drop_replay = False
         """After ``session/load``: drop the agent's replay until the next prompt."""
         self._quiet = False
@@ -592,6 +600,13 @@ class Chat:
         if info is not None:
             self.agent_name = " ".join(part for part in (info.title or info.name, info.version) if part)
         identity = info.name if info is not None else None
+        if recipe is not None and not recipe.locks(identity):
+            started = f"{info.title or info.name}" if info is not None else "an agent that gives no name"
+            raise _StartError(
+                f"This command started {started}, not {recipe.label}: Haywire's {recipe.label} "
+                f"recipe would turn nothing off. Change the command to {recipe.label}'s, or switch "
+                "Lock its own tools off."
+            )
         session_id, why_not = await self._pick_up(conn, init, identity, cwd, bridge)
         if session_id is None:
             try:
@@ -609,7 +624,12 @@ class Chat:
                 raise _StartError(f"The agent refused to open a session: {exc}") from exc
             session_id = session.session_id
             self.model = model_choice(session.config_options)
-        untitled = names_session and not await self._name_session(conn, session_id)
+        if names_session and not await self._name_session(conn, session_id):
+            raise _StartError(
+                f"{self.profile.label} did not take a title for the conversation, so it would name "
+                "it itself, in a side thread with your own settings for it, shell included: the "
+                "recipe does not reach that thread. Update it, or switch Lock its own tools off."
+            )
         relist = RELIST_BRIDGE.get(identity or "")
         unlisted = relist is not None and not await self._relist_bridge(conn, session_id, relist)
         model_notice = await self._ask_for_model(conn, session_id)
@@ -632,12 +652,6 @@ class Chat:
             self.profile, info.name if info is not None else None, info.version if info is not None else None
         )
         self._note(notice, tone)
-        if untitled:
-            self._note(
-                f"{self.profile.label} could not be given a title, so it may name the conversation "
-                "itself, with your own settings for it rather than the recipe's.",
-                "warning",
-            )
         if unlisted:
             self._note(
                 f"{self.profile.label} may not see the studio's tools: reconnecting it to the Farmhand "
@@ -656,13 +670,19 @@ class Chat:
         See :data:`RELIST_BRIDGE`.
         """
         self._quiet = True
+        turn = asyncio.ensure_future(
+            conn.prompt(session_id=session_id, prompt=[TextContentBlock(type="text", text=command)])
+        )
         try:
-            await asyncio.wait_for(
-                conn.prompt(session_id=session_id, prompt=[TextContentBlock(type="text", text=command)]),
-                self._start_timeout,
-            )
+            await asyncio.wait_for(asyncio.shield(turn), self._start_timeout)
         except (RequestError, TimeoutError) as exc:
             logger.info("chat %s: the agent did not reconnect the bridge: %s", self.id, exc)
+            if not turn.done():
+                # The turn goes on in the agent: end it before the chat counts as ready.
+                with contextlib.suppress(Exception):
+                    await conn.cancel(session_id=session_id)
+                    await asyncio.wait_for(turn, CANCEL_GRACE_S)
+                turn.cancel()
             return False
         finally:
             self._quiet = False
@@ -698,11 +718,19 @@ class Chat:
                 config_id=model.config_id, session_id=session_id, value=value
             )
         except (RequestError, ConnectionError, OSError) as exc:
+            self.model_refusals += 1
             self._notice(f"The agent did not switch to the model {model.label(value)}: {exc}", "warning")
             return
         self.model = model_choice(response.config_options) or replace(model, current=value)
         by_text = f" (by {by})" if by else ""
         self._notice(f"The model is now {self.model.label(self.model.current)}{by_text}.")
+        if self._model_chosen_cb is not None and not self._disposed:
+            try:
+                self._model_chosen_cb(self.id, value)
+            except ValueError as exc:  # ProfileError
+                self._notice(
+                    f"The agent switched, but its profile could not remember the model: {exc}", "warning"
+                )
         self._checkpoint()
 
     async def _name_session(self, conn: Any, session_id: str) -> bool:

@@ -27,9 +27,17 @@ it back; it reaches the harness through the agent's process.
 | Harness | What the recipe turns off | How |
 |---|---|---|
 | OpenCode | every built-in tool: shell, files, web, subagents | the permission rules in `OPENCODE_CONFIG_CONTENT`: deny everything, allow the studio's tools and Code Mode, whose web access stays denied |
-| Claude Code | every built-in tool: shell, files, web, subagents | the session's options: no built-in tools, and those tools named as disallowed |
-| Codex | its shell and web search; file edits run in a read-only sandbox and ask you first (*sandboxed*) | `CODEX_CONFIG`, the adapter's read-only mode, and a title for each conversation: Codex names an untitled one in a side thread that runs with your own Codex settings, shell included |
+| Claude Code | every built-in tool: shell, files, web, subagents | the session's options: no built-in tools, those tools named as disallowed, and only the session's MCP servers (`strictMcpConfig`) |
+| Codex | its shell and web search; file edits run in a read-only sandbox and ask you first (*sandboxed*) | `CODEX_CONFIG`, with each MCP server of your own Codex settings switched off; the adapter's read-only mode; and a title for each conversation: Codex names an untitled one in a side thread that runs with your own Codex settings, shell included |
 | goose | every extension of its own: shell, files, code analysis, subagents, and the extension manager that could switch them back on | a goose configuration of its own in Haywire's storage (`GOOSE_PATH_ROOT`), with your provider and model copied in |
+
+**Only the studio's MCP server.** MCP servers you added to a harness's own settings (a
+filesystem server, say) would give the agent their tools back, so a recipe keeps them away
+too: the agent gets the Farmhand bridge and nothing else.
+
+**The command has to start that harness.** A recipe means nothing to another program: when
+the agent that answers is not the recipe's harness, the start stops and says so. Codex has to
+take the conversation's title too; when it does not, the start stops as well.
 
 Harnesses change their settings between releases, so each recipe names the versions it was
 checked with. When the agent reports another version, the chat says the recipe is applied

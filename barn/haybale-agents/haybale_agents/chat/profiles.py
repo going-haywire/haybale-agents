@@ -411,7 +411,8 @@ def _profile(name: str, table: object) -> AgentProfile:
 
         if not isinstance(recipe, str) or recipe not in RECIPES:
             raise ProfileError(f"{where}: 'recipe' must be one of {', '.join(RECIPES)}")
-        reserved = sorted(set(env) & set(RECIPES[recipe].env_names))
+        applies = own_tools != OPEN and (volume is None or volume == volume_key(name))
+        reserved = sorted(set(env) & set(RECIPES[recipe].env_names)) if applies else []
         if reserved:
             raise ProfileError(
                 f"{where}: the {RECIPES[recipe].label} recipe sets {', '.join(reserved)} itself; "

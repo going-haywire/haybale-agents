@@ -16,11 +16,11 @@ import pytest
 from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 
-from chat_support import FakeRoster, last_text, make_chat, scripted_profile_toml, until
+from chat_support import FakeRoster, last_text, make_chat, scripted_profile, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, started, stop_all
 from haybale_agents.chat import session as session_module
 from haybale_agents.chat.profiles import ProfileError, load_profiles, save_profile
-from haybale_agents.chat.session import FAILED, READY, RUNNING, ChatBusy, ModelChoice, model_choice
+from haybale_agents.chat.session import FAILED, READY, RUNNING, Chat, ChatBusy, ModelChoice, model_choice
 from haybale_agents.chat.transcript import NoticeEntry, TextEntry
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
@@ -190,6 +190,32 @@ def test_an_agent_that_reads_the_bridge_once_is_reconnected_quietly(
     asyncio.run(run(), loop_factory=loop_factory)
 
 
+def test_a_reconnect_that_does_not_end_is_cancelled_before_the_chat_is_ready(
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(session_module.RELIST_BRIDGE, "scripted-agent", "/mcp reconnect farmhand")
+    monkeypatch.setenv("SCRIPTED_AGENT_SLOW_RECONNECT", "1")
+
+    async def run() -> None:
+        profile = scripted_profile(env=("SCRIPTED_AGENT_SLOW_RECONNECT",))
+        chat = Chat(
+            "test",
+            profile,
+            project_root=chat_project,
+            notify=lambda _: None,
+            check_bridge=False,
+            start_timeout=3.0,
+        )
+        await _ready(chat)
+        assert any("reconnecting it to the Farmhand bridge failed" in n.text for n in chat.start_notes)
+        report = await _report(chat)  # the agent's turn ended: the next one runs
+        assert report["reconnected"] == 1 and report["reconnect_cancelled"] is True
+        chat.stop()
+        await chat.wait_idle()
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
 # -- the state remembers, the editor offers ---------------------------------------------------------
 
 
@@ -228,6 +254,41 @@ async def test_an_admin_chooses_the_model_and_the_agent_keeps_it_next_time(
         again = state.start("scripted", by="admin")
         await until(lambda: again.status == READY)
         assert again.model is not None and again.model.current == "large"
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_the_model_menu_shows_a_model_the_agent_runs_but_does_not_list(
+    user: User, state: ChatState
+) -> None:
+    chat = await started(state, "scripted")
+    try:
+        await open_editors(user, state, make_context(state, "admin"), ChatEditor)
+        await user.should_see(marker="chat-model")
+        chat.model = ModelChoice("model", "unlisted", (("small", "Model small"),))
+        chat._changed()
+        await user.should_see("unlisted")
+        await user.should_see(marker="chat-prompt")  # the footer is drawn whole
+    finally:
+        await stop_all(state)
+
+
+@pytest.mark.anyio
+async def test_a_model_the_agent_refuses_is_not_remembered(
+    chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_MODELS", MODELS)
+    monkeypatch.setenv("SCRIPTED_AGENT_REFUSE_MODEL", "large")
+    env = '["SCRIPTED_AGENT_MODELS", "SCRIPTED_AGENT_REFUSE_MODEL"]'
+    state = make_state(tmp_path, scripted_profile_toml("scripted", "chat-test", env=env), monkeypatch)
+    chat = await started(state, "scripted")
+    try:
+        state.choose_model(chat.id, "large", by="admin")
+        await until(lambda: chat.model_refusals == 1)
+        assert chat.model is not None and chat.model.current == "small"
+        assert state.profile("scripted").model is None
+        assert any("did not switch to the model Model large" in n for n in _notices(chat))
     finally:
         await stop_all(state)
 

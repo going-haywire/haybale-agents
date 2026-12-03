@@ -44,7 +44,7 @@ from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
-from haybale_agents.editors.guide_editor import open_guide
+from haybale_agents.editors.guide_editor import guide_pages, open_guide
 from haybale_agents.editors.row_menu import row_menu
 from haybale_agents.states.chat_state import ChatRefused, ChatState
 from haybale_agents.states.chat_view import ChatView
@@ -516,9 +516,7 @@ class AgentsEditor(BaseEditor):
                 ).classes(remove="w-full").classes("shrink-0 w-auto").mark(f"find-use-{harness.id}")
         if finding.state == MISSING:
             hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
-            self._guide_link(
-                f"How to install {harness.label}", INSTALL_PAGE, heading_id(harness.label)
-            ).mark(f"find-guide-{harness.id}")
+            self._install_link(harness)
             return
         details = [finding.version or harness.executable]
         if finding.state == FOUND:
@@ -532,9 +530,7 @@ class AgentsEditor(BaseEditor):
             )
         if not finding.ready and finding.why_not_ready:
             _warning(finding.why_not_ready).mark(f"find-problem-{harness.id}")
-            self._guide_link(
-                f"How to install {harness.label}", INSTALL_PAGE, heading_id(harness.label)
-            ).mark(f"find-guide-{harness.id}")
+            self._install_link(harness)
         if harness.note:
             hui.hint(harness.note).classes("w-full").mark(f"find-note-{harness.id}")
         hui.hint(f"ran: {' · '.join(finding.ran)}" if finding.ran else "ran nothing").classes("w-full")
@@ -560,6 +556,14 @@ class AgentsEditor(BaseEditor):
         """Open the agents guide beside this editor, at ``page`` and heading ``anchor``."""
         if self._context is not None:
             open_guide(self._context, page, anchor)
+
+    def _install_link(self, harness: Harness) -> None:
+        """The guide's install section for ``harness``, when the guide has one."""
+        anchor = heading_id(harness.label)
+        if anchor in guide_headings(INSTALL_PAGE):
+            self._guide_link(f"How to install {harness.label}", INSTALL_PAGE, anchor).mark(
+                f"find-guide-{harness.id}"
+            )
 
     def _guide_link(self, text: str, page: str, anchor: str = "") -> ui.element:
         """A small link under a warning to the guide's page that fixes it."""
@@ -740,6 +744,15 @@ def rights_text(recipe_id: str, volume: str, locked: bool) -> str:
         )
     passes = f"sets {', '.join(recipe.env_names)}" if recipe.env_names else "adds options to its session"
     return f"Haywire's recipe turns off {recipe.turns_off}. It {passes}; {recipe.checked_text}."
+
+
+def guide_headings(slug: str) -> set[str]:
+    """Return the ids of the headings on the guide's page ``slug``; empty without that page."""
+    page = next((p for p in guide_pages() if p.slug == slug), None)
+    if page is None:
+        return set()
+    text = page.path.read_text(encoding="utf-8")
+    return {heading_id(found.group(1)) for found in re.finditer(r"(?m)^#{1,6}\s+(.+?)\s*$", text)}
 
 
 def heading_id(text: str) -> str:

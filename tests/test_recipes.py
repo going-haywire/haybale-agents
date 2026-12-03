@@ -30,8 +30,10 @@ from haybale_agents.chat.recipes import (
     RECIPES,
     SESSION_TITLE,
     Recipe,
+    codex_servers,
     folder_settings_in,
     goose_config,
+    goose_user_config,
     own_tools_text,
     recipe_folder,
     recipe_for,
@@ -109,9 +111,10 @@ def test_claude_code_asks_for_no_built_in_tools_and_disallows_them_by_name() -> 
     assert {"Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch", "Agent"} <= set(
         options["disallowedTools"]
     )
+    assert options["strictMcpConfig"] is True  # the servers of the user's own settings stay away
 
 
-def test_codex_turns_its_shell_and_web_search_off_in_a_read_only_sandbox() -> None:
+def test_codex_turns_its_shell_and_web_search_off_in_a_read_only_sandbox(chat_home: Path) -> None:
     recipe = RECIPES["codex"]
     env = recipe.environment(_profile(recipe="codex", own_tools=SANDBOXED))
     config = json.loads(env["CODEX_CONFIG"])
@@ -121,6 +124,39 @@ def test_codex_turns_its_shell_and_web_search_off_in_a_read_only_sandbox() -> No
     assert env["INITIAL_AGENT_MODE"] == "read-only"
     assert recipe.level == SANDBOXED
     assert recipe.names_session  # untitled, Codex names it with the user's own settings, shell included
+    assert "mcp_servers" not in config  # the user has none
+
+
+def _codex_settings(folder: Path, text: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "config.toml").write_text(text, encoding="utf-8")
+
+
+def test_codex_switches_each_mcp_server_of_the_users_settings_off_by_name(chat_home: Path) -> None:
+    _codex_settings(
+        chat_home / ".codex",
+        'model = "o4"\n[mcp_servers.files]\ncommand = "fs"\n[mcp_servers.docs]\nurl = "http://x"\n',
+    )
+    env = RECIPES["codex"].environment(_profile(recipe="codex", own_tools=SANDBOXED))
+    config = json.loads(env["CODEX_CONFIG"])
+    assert config["mcp_servers"] == {"docs": {"enabled": False}, "files": {"enabled": False}}
+    assert config["features"] == {"shell_tool": False}
+
+
+def test_codex_reads_codex_home_only_when_the_profile_passes_it(
+    chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _codex_settings(chat_home / ".codex", "[mcp_servers.home]\ncommand = 'h'\n")
+    _codex_settings(tmp_path / "elsewhere", "[mcp_servers.elsewhere]\ncommand = 'e'\n")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "elsewhere"))
+    assert codex_servers(_profile(recipe="codex")) == ["home"]  # the agent would not get CODEX_HOME
+    assert codex_servers(_profile(recipe="codex", env=("CODEX_HOME",))) == ["elsewhere"]
+
+
+def test_codex_settings_that_cannot_be_read_stop_the_recipe(chat_home: Path) -> None:
+    _codex_settings(chat_home / ".codex", "[mcp_servers\n")
+    with pytest.raises(ValueError, match="config.toml cannot be read"):
+        RECIPES["codex"].environment(_profile(recipe="codex", own_tools=SANDBOXED))
 
 
 def test_goose_gets_a_config_of_its_own_in_haywires_storage(chat_home: Path) -> None:
@@ -145,6 +181,18 @@ def test_goose_gets_a_config_of_its_own_in_haywires_storage(chat_home: Path) -> 
     assert {"developer", "extensionmanager", "summon", "analyze"} <= set(GOOSE_OFF)
     assert "enabled: true" not in written
     assert user.read_text(encoding="utf-8").startswith("GOOSE_PROVIDER")  # the user's file is unchanged
+
+
+def test_goose_reads_the_users_config_where_goose_does(
+    chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert goose_user_config() == chat_home / ".config" / "goose" / "config.yaml"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    if sys.platform != "win32":
+        assert goose_user_config() == tmp_path / "xdg" / "goose" / "config.yaml"
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    assert goose_user_config() == tmp_path / "roaming" / "Block" / "goose" / "config" / "config.yaml"
 
 
 def test_goose_keeps_no_value_that_is_not_a_plain_word() -> None:
@@ -221,6 +269,21 @@ def test_folder_settings_are_found_by_the_harnesss_own_paths(tmp_path: Path) -> 
     assert folder_settings_in(None, tmp_path) == []
 
 
+def test_a_folder_the_studio_may_not_enter_has_no_settings_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "opencode.json").write_text("{}", encoding="utf-8")
+    exists = Path.exists
+
+    def guarded(path: Path, *args: Any, **kwargs: Any) -> bool:
+        if path.name == ".opencode":
+            raise PermissionError(13, "Permission denied", str(path))
+        return exists(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", guarded)
+    assert folder_settings_in("opencode", tmp_path) == ["opencode.json"]
+
+
 # -- the profiles file ---------------------------------------------------------------
 
 
@@ -237,7 +300,10 @@ def test_a_profile_keeps_its_recipe_in_the_file(tmp_path: Path) -> None:
     [
         ('recipe = "nope"', "'recipe' must be one of"),
         ("recipe = 3", "'recipe' must be one of"),
-        ('recipe = "opencode"\nenv = ["OPENCODE_CONFIG_CONTENT"]', "sets OPENCODE_CONFIG_CONTENT itself"),
+        (
+            'recipe = "opencode"\nown_tools = "locked"\nenv = ["OPENCODE_CONFIG_CONTENT"]',
+            "sets OPENCODE_CONFIG_CONTENT itself",
+        ),
     ],
 )
 def test_a_wrong_recipe_is_refused(tmp_path: Path, line: str, message: str) -> None:
@@ -245,6 +311,22 @@ def test_a_wrong_recipe_is_refused(tmp_path: Path, line: str, message: str) -> N
     path.write_text(f'[agents.a]\ncommand = ["a"]\nprincipal = "p"\n{line}\n', encoding="utf-8")
     with pytest.raises(ProfileError, match=message):
         load_profiles(path)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['own_tools = "open"', 'own_tools = "locked"\nvolume = "haywire-core:volume:project"'],
+    ids=["tools open", "another volume"],
+)
+def test_where_the_recipe_does_not_apply_its_variables_pass_through(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "profiles.toml"
+    path.write_text(
+        f'[agents.a]\ncommand = ["a"]\nprincipal = "p"\nrecipe = "opencode"\n{line}\n'
+        'env = ["OPENCODE_CONFIG_CONTENT"]\n',
+        encoding="utf-8",
+    )
+    (profile,) = load_profiles(path)
+    assert profile.env == ("OPENCODE_CONFIG_CONTENT",) and recipe_for(profile) is None
 
 
 def test_find_agents_proposes_the_recipe_with_its_own_tools_locked() -> None:
@@ -312,8 +394,42 @@ def test_the_recipe_reaches_the_agent_through_its_environment_and_session(
     asyncio.run(run(), loop_factory=loop_factory)
 
 
+def test_a_recipe_for_another_harness_stops_the_start(
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(RECIPES, "scripted", dataclasses.replace(SCRIPTED, agent="other-agent"))
+
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, recipe="scripted", own_tools=LOCKED)
+        chat.start(by="ada")
+        await until(lambda: chat.status in (READY, FAILED))
+        assert chat.status == FAILED
+        assert any("This command started Scripted agent, not Scripted" in n.text for n in _notices(chat)), [
+            n.text for n in _notices(chat)
+        ]
+        await chat.wait_idle()
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_with_its_own_tools_open_any_command_starts(
+    loop_factory: Any, chat_home: Path, chat_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(RECIPES, "scripted", dataclasses.replace(SCRIPTED, agent="other-agent"))
+
+    async def run() -> None:
+        chat, _ = make_chat(chat_project, recipe="scripted", own_tools=OPEN)
+        chat.start(by="ada")
+        await until(lambda: chat.status in (READY, FAILED))
+        assert chat.status == READY, [n.text for n in _notices(chat)]
+        chat.stop()
+        await chat.wait_idle()
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
 @pytest.mark.parametrize("takes_title", [True, False], ids=["titled", "refused"])
-def test_a_recipe_that_names_the_session_titles_it_and_the_conversation_keeps_its_name(
+def test_a_recipe_that_names_the_session_titles_it_or_stops_the_start(
     loop_factory: Any,
     chat_home: Path,
     chat_project: Path,
@@ -330,13 +446,14 @@ def test_a_recipe_that_names_the_session_titles_it_and_the_conversation_keeps_it
         )
         chat.start(by="ada")
         await until(lambda: chat.status in (READY, FAILED))
+        if not takes_title:
+            assert chat.status == FAILED
+            assert any("did not take a title for the conversation" in n.text for n in _notices(chat))
+            await chat.wait_idle()
+            return
         assert chat.status == READY, [n.text for n in _notices(chat)]
         report = await _report(chat)
-        warned = any("could not be given a title" in n.text for n in chat.start_notes)
-        if takes_title:
-            assert report["title"] == SESSION_TITLE and not warned
-        else:
-            assert "title" not in report and warned
+        assert report["title"] == SESSION_TITLE
         assert chat.conversation is not None and chat.conversation.agent_title is None
         assert chat.conversation.name == "/report"
         chat.stop()

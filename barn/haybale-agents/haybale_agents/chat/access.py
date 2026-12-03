@@ -88,13 +88,16 @@ def is_local_session(context: SessionContext) -> bool:
 
 
 def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -> str:
-    """Return the tier tag's tooltip: what the tier is and where it comes from."""
+    """Return the tier tag's tooltip: who sees the agent, and what it may do in the studio.
+
+    The tag shows the tier the agent counts as (:func:`agent_tier`), which decides who
+    sees it. In the studio the bridge still caps it at its principal's own tier.
+    """
     if principals is None:
-        return (
-            "The tier the agent acts with in the studio. Authentication is off: every agent acts as admin."
-        )
+        return "Authentication is off: everyone sees this agent, and in the studio it acts as admin."
     own = next((p.tier for p in principals if p.name == profile.principal), None)
-    text = f"The tier the agent acts with in the studio: that of its principal {profile.principal}"
+    acts = f"In the studio it acts as its principal {profile.principal}"
+    acts += f", with {own.value}." if own is not None else "."
     if own is not None and own != tier:
-        text += f" ({own.value}), raised to {tier.value} while its own tools are open"
-    return text + "."
+        return f"{acts} Its own tools are open, so it counts as {tier.value}: only users with {tier.value} or more see it."
+    return f"{acts} Users with {tier.value} or more see it."

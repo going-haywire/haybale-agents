@@ -72,7 +72,9 @@ async def test_with_authentication_off_the_header_tags_the_agent_admin_and_says_
     try:
         await _open(user, state, principal=None)
         await user.should_see("admin", marker="chat-tier")
-        await user.should_see(content="Authentication is off: every agent acts as admin.")
+        await user.should_see(
+            content="Authentication is off: everyone sees this agent, and in the studio it acts as admin."
+        )
     finally:
         await stop_all(state)
 
@@ -86,7 +88,7 @@ async def test_with_authentication_on_the_header_tags_the_agent_with_its_princip
     try:
         await _open(user, state, principal="ada")
         await user.should_see("view", marker="chat-tier")
-        await user.should_see(content="that of its principal chat-view.")
+        await user.should_see(content="In the studio it acts as its principal chat-view, with view.")
         await user.should_see("as chat-view", marker="chat-where")
     finally:
         await stop_all(state)
@@ -350,6 +352,8 @@ async def test_the_picker_lists_the_stored_conversations_and_continues_one(
     try:
         await _open(user, state)
         await user.should_see(marker="chat-picker")
+        await user.should_see(marker="chat-restart")  # the header keeps its buttons while picking
+        await user.should_see(marker="chat-history")
         await user.should_see(marker=f"chat-pick-{conversation_id}")
         await user.should_see("first words")
         await user.should_not_see(marker="chat-prompt")
@@ -420,6 +424,8 @@ async def test_switching_while_a_turn_runs_asks_first(user: User, state: ChatSta
         await until(lambda: last_text(chat) == "working")
         user.find(marker="chat-history").click()
         await user.should_see(marker="chat-picker")
+        await user.should_see(marker="chat-stop")
+        await user.should_see(marker="chat-history")
         user.find(marker="chat-pick-new").click()
         await user.should_see("A turn is running; it stops.")
         assert chat.status == RUNNING  # nothing happens before the answer

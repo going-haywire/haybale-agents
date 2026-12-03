@@ -15,15 +15,25 @@ and the ``_meta`` of ``session/new`` (repeated on ``session/resume`` and
 names the session (``session/set_title``) once it is open: untitled, Codex names it in a
 side thread that runs with the user's own Codex settings, shell included.
 
-Each recipe names the agent versions it was checked with, ``major.minor`` of the version
-the agent reports in ``initialize``. With any other version the chat says the recipe is
-applied but not checked: harnesses change their configuration between releases.
+A recipe also keeps the MCP servers of the user's own settings away from the agent: only
+the bridge stays. Claude Code gets ``strictMcpConfig``; Codex gets each server of the
+user's ``config.toml`` switched off by name. OpenCode's permissions deny every tool but the
+bridge's, and goose runs with a config of Haywire's that has none of the user's extensions.
+
+Each recipe names the agent it locks, by the name the agent reports in ``initialize``:
+started with any other, the chat stops the start, since the recipe would turn nothing off.
+It names the versions it was checked with too, ``major.minor``: with any other version
+the chat says the recipe is applied but not checked, as harnesses change their
+configuration between releases.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,7 +69,7 @@ class Recipe:
     meta: dict[str, Any] = field(default_factory=dict)
     """Sent as ``_meta`` with ``session/new``, ``session/resume`` and ``session/load``."""
     agent: str = ""
-    """The name the agent reports in ``initialize``; empty: not known yet."""
+    """The name the agent reports in ``initialize``; the chat starts no other with this recipe."""
     checked: tuple[str, ...] = ()
     """``major.minor`` versions of the agent it was checked with, live."""
     folder_settings: tuple[str, ...] = ()
@@ -72,6 +82,10 @@ class Recipe:
         if self.prepare is None:
             return {}
         return self.prepare(profile, recipe_folder(profile))
+
+    def locks(self, name: str | None) -> bool:
+        """Return whether the agent that answered ``initialize`` as ``name`` is the one this recipe locks."""
+        return name == self.agent
 
     def checked_with(self, name: str | None, version: str | None) -> bool:
         """Return whether the agent that answered ``initialize`` is one this recipe was checked with."""
@@ -147,8 +161,32 @@ CODEX_CONFIG = {
 }
 
 
+def codex_servers(profile: AgentProfile) -> list[str]:
+    """Return the MCP servers of the user's own Codex settings, by name.
+
+    Codex reads ``config.toml`` in ``$CODEX_HOME``, ``~/.codex`` without it; the agent
+    gets ``CODEX_HOME`` only when its profile passes it through.
+
+    Raises:
+        ValueError: If that file is there but cannot be read.
+    """
+    home = os.environ.get("CODEX_HOME") if "CODEX_HOME" in profile.env else None
+    path = (Path(home) if home else Path.home() / ".codex") / "config.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"{path} cannot be read: {exc}") from exc
+    servers = data.get("mcp_servers")
+    return sorted(servers) if isinstance(servers, dict) else []
+
+
 def _codex(profile: AgentProfile, folder: Path) -> dict[str, str]:
-    return {"CODEX_CONFIG": json.dumps(CODEX_CONFIG), "INITIAL_AGENT_MODE": "read-only"}
+    # An empty mcp_servers table does not clear the user's: each one is switched off by name.
+    off = {name: {"enabled": False} for name in codex_servers(profile)}
+    config = {**CODEX_CONFIG, "mcp_servers": off} if off else CODEX_CONFIG
+    return {"CODEX_CONFIG": json.dumps(config), "INITIAL_AGENT_MODE": "read-only"}
 
 
 # -- goose -----------------------------------------------------------------------
@@ -237,8 +275,18 @@ def goose_config(user_config: str | None, profile: AgentProfile) -> str:
     return "\n".join(lines) + "\n"
 
 
+def goose_user_config() -> Path:
+    """Return where goose keeps the user's ``config.yaml``, as goose finds it."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "Block" / "goose" / "config" / "config.yaml"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".config") / "goose" / "config.yaml"
+
+
 def _goose(profile: AgentProfile, folder: Path) -> dict[str, str]:
-    user = Path.home() / ".config" / "goose" / "config.yaml"
+    user = goose_user_config()
     try:
         text: str | None = user.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -268,7 +316,13 @@ RECIPES: dict[str, Recipe] = {
             "Claude Code",
             LOCKED,
             "every built-in tool (shell, files, web, subagents); only the studio's tools stay",
-            meta={"claudeCode": {"options": {"tools": [], "disallowedTools": list(CLAUDE_TOOLS)}}},
+            meta={
+                "claudeCode": {
+                    # strictMcpConfig: only the session's MCP servers (the bridge), none of
+                    # the user's own (~/.claude.json, plugins).
+                    "options": {"tools": [], "disallowedTools": list(CLAUDE_TOOLS), "strictMcpConfig": True}
+                }
+            },
             agent="@agentclientprotocol/claude-agent-acp",
             checked=("0.113",),
             folder_settings=(".claude/settings.json", ".claude/settings.local.json"),
@@ -312,7 +366,14 @@ def folder_settings_in(recipe_id: str | None, location: Path) -> list[str]:
     recipe = RECIPES.get(recipe_id or "")
     if recipe is None:
         return []
-    return [rel for rel in recipe.folder_settings if (location / rel).exists()]
+    found = []
+    for rel in recipe.folder_settings:
+        try:
+            if (location / rel).exists():
+                found.append(rel)
+        except OSError:  # a folder the studio may not enter: nothing found there
+            continue
+    return found
 
 
 def own_tools_text(profile: AgentProfile) -> str:

@@ -27,11 +27,13 @@ With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 
 ``session/set_title`` (unstable ACP) keeps the title for ``/report`` and echoes it as
 ``session_info_update``, as codex-acp does; with ``SCRIPTED_AGENT_NO_TITLE=1`` it refuses.
+With ``SCRIPTED_AGENT_SLOW_RECONNECT=1``, ``/mcp reconnect farmhand`` runs until cancelled.
 
 With ``SCRIPTED_AGENT_MODELS`` (comma separated, the first is current) every session
 offers those models as a config option of category ``model``, beside a ``mode`` option;
 ``session/set_config_option`` switches it, keeps the choice for ``/report`` and, for
-``/model-update``, announces another one itself (``config_option_update``).
+``/model-update``, announces another one itself (``config_option_update``). It refuses
+the model ``SCRIPTED_AGENT_REFUSE_MODEL`` names, though it offers it.
 ``/mcp reconnect farmhand`` answers ``Reconnected`` and is counted, not stored, as
 claude-agent-acp handles it itself.
 
@@ -229,6 +231,8 @@ class ScriptedAgent(Agent):
     ) -> SetSessionConfigOptionResponse:
         if config_id != "model" or value not in MODELS:
             raise RequestError.invalid_params({"configId": config_id, "value": value})
+        if value == os.environ.get("SCRIPTED_AGENT_REFUSE_MODEL"):
+            raise RequestError.internal_error({"refused": value})
         self.sessions[session_id]["model"] = value
         return SetSessionConfigOptionResponse(config_options=_options(str(value)))
 
@@ -250,6 +254,11 @@ class ScriptedAgent(Agent):
         if text == "/mcp reconnect farmhand":
             session = self.sessions[session_id]
             session["reconnected"] = session.get("reconnected", 0) + 1
+            if os.environ.get("SCRIPTED_AGENT_SLOW_RECONNECT") == "1":  # until the client cancels it
+                self.cancelled[session_id].clear()
+                await self.cancelled[session_id].wait()
+                session["reconnect_cancelled"] = True
+                return PromptResponse(stop_reason="cancelled")
             await self._say(session_id, "Reconnected farmhand")
             return PromptResponse(stop_reason="end_turn")
         cancelled = self.cancelled[session_id]

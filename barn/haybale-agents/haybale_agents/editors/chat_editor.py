@@ -212,6 +212,7 @@ class ChatEditor(BaseEditor):
                 if picking:
                     with self._scroll:
                         self._draw_picker(chat)
+                    self._sync()  # the header's status and buttons; _sync stops before the transcript
                     return
                 with self._scroll:
                     self._list = ui.column().classes("w-full gap-2 p-3").mark("chat-transcript")
@@ -423,6 +424,7 @@ class ChatEditor(BaseEditor):
             chat.status,
             chat.cancelling,
             chat.model,
+            chat.model_refusals,  # a refused model: the menu shows the agent's model again
             chat.starts,
             len(chat.start_notes),
             self._notes_dismissed.get(chat.id),
@@ -556,8 +558,11 @@ class ChatEditor(BaseEditor):
                 if self._is_admin():
                     model = chat.model
                     if model is not None and chat.status in (READY, RUNNING):
+                        options = dict(model.choices)
+                        if model.current not in options:  # an agent may run a model it does not list
+                            options[model.current] = model.label(model.current)
                         hui.select_field(
-                            options=dict(model.choices),
+                            options=options,
                             value=model.current,
                             label="Model",
                             on_change=lambda e: self._choose_model(str(e.value)),
@@ -670,8 +675,6 @@ class ChatEditor(BaseEditor):
             self._state(self._context).choose_model(chat.id, value, by=self._principal())
         except (ChatBusy, KeyError) as exc:
             ui.notify(f"The model was not changed: {exc}", type="warning")
-        except ProfileError as exc:
-            ui.notify(f"The agent switched, but its profile could not remember it: {exc}", type="warning")
 
     def _restart(self) -> None:
         if self._chat is None or self._context is None or not self._is_admin():

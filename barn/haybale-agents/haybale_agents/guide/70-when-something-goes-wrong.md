@@ -14,6 +14,8 @@ fails.
 | *Not set in the studio's environment, so not passed* | The profile names a variable the studio does not have | Set it where you start the studio, then restart the studio |
 | *The Farmhand bridge does not start* | No project is open, or the project's environment is broken | Open a project; run `uv sync` in it |
 | *The recipe is applied but not checked with …* | The harness's version is newer than the recipe | Ask the agent what tools it has; [Where it starts](50-where-it-starts.md) |
+| *This command started …, not …* | The profile's recipe is for another harness than its command starts | Give it that harness's command, or turn *Lock its own tools* off |
+| *… did not take a title for the conversation* | An older or newer codex-acp without `session/set_title` | Update codex-acp, or turn *Lock its own tools* off |
 | *declared locked, but Haywire has no recipe* | The harness has no recipe | Lock it in its own settings, or turn *Lock its own tools* off |
 | The agent says it cannot read or write a file | Its own tools are locked | [A locked agent cannot read or write files](50-where-it-starts.md#its-own-folder) |
 | The agent says it has none of the studio's tools, or only `farmhand_studio_status` and `farmhand_studio_connect` | The harness read the studio's tools before the bridge reached the studio (at the start, or after the studio restarted), and does not read them again ([haywire#328](https://github.com/going-haywire/haywire/issues/328)) | Claude Code: send `/mcp reconnect farmhand`. Others: stop the agent and start it again |

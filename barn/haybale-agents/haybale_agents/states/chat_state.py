@@ -262,17 +262,26 @@ class ChatState(AppState):
         self._notify(chat_id)
 
     def choose_model(self, chat_id: str, value: str, *, by: str | None = None) -> None:
-        """Switch chat ``chat_id``'s agent to model ``value`` and remember it in its profile.
+        """Ask chat ``chat_id``'s agent for model ``value``; its profile remembers it once taken.
 
-        The profile's ``model`` is asked for again each time the agent opens a session.
+        The profile's ``model`` is asked for again each time the agent opens a session. A
+        model the agent refuses is not remembered: the chat says so.
 
         Raises:
             ChatBusy: If the agent has no session open.
             KeyError: If there is no such chat, or its agent offers no such model.
+        """
+        self.chats[chat_id].choose_model(value, by=by)
+
+    def _remember_model(self, chat_id: str, value: str) -> None:
+        """Write ``value``, the model chat ``chat_id``'s agent took, into its profile.
+
+        Raises:
             ProfileError: If the profiles file cannot be written; the agent switched anyway.
         """
-        chat = self.chats[chat_id]
-        chat.choose_model(value, by=by)
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            return
         profile = self.profile(chat.profile.name)
         if profile is not None and profile.model != value:
             self.save_profile(replace(profile, model=value))
@@ -432,6 +441,7 @@ class ChatState(AppState):
             notify=self._notify,
             conversation=conversation,
             checkpoint=self._checkpoint,
+            model_chosen=self._remember_model,
         )
         self.chats[name] = chat
         return chat

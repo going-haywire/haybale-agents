@@ -4,7 +4,7 @@ Read this before you rely on an agent.
 
 - **The principal's tier is the boundary in the studio, and only with authentication on.**
   With authentication off (the default) every caller of the studio is admin, so the agent
-  can use every studio tool; the chat says so.
+  can use every studio tool. Its tier tag then reads *admin*; its tooltip says why.
 - **An agent with its own tools open can do what you can.** It runs as your user and can read
   and write your home folder, `~/.haywire` (with authentication on, `security.json` holds
   every agent principal's token) and run the `haywire` command line. So it can reach

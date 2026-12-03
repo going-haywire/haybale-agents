@@ -25,7 +25,7 @@ from haybale_agents.chat.profiles import (
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
 from haybale_agents.chat.access import tier_text
-from haybale_agents.editors.agents_editor import AgentsEditor
+from haybale_agents.editors.agents_editor import INSTALL_PAGE, AgentsEditor, guide_headings, heading_id
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
@@ -271,6 +271,14 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bin:
     return fake_bin(tmp_path, monkeypatch)
 
 
+def test_the_install_page_has_a_section_for_each_harness_with_a_recipe() -> None:
+    from haybale_agents.chat.recipes import RECIPES
+
+    assert {heading_id(recipe.label) for recipe in RECIPES.values()} <= guide_headings(INSTALL_PAGE)
+    assert heading_id("Gemini CLI") not in guide_headings(INSTALL_PAGE)
+    assert guide_headings("no-such-page") == set()
+
+
 @pytest.mark.anyio
 async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
     user: User, state: ChatState, fake: Bin
@@ -291,6 +299,8 @@ async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
     await user.should_see(marker="find-problem-codex")  # its ACP adapter is missing
     await user.should_not_see(marker="find-use-codex")
     await user.should_see(marker="find-state-goose", content="not installed")
+    await user.should_see(marker="find-guide-goose")  # the guide says how to install goose
+    await user.should_not_see(marker="find-guide-gemini")  # but has no section for Gemini CLI
     user.find(marker="find-use-opencode").click()
     await user.should_see(marker="agent-dialog")
     user.find(marker="agent-dialog-save").click()
@@ -438,7 +448,7 @@ async def test_a_row_shows_its_model_and_tools_and_explains_the_rest_in_tooltips
     await user.should_not_see("as chat-view")  # the command and principal are the name's tooltip
     await user.should_see(content="as the principal chat-view")
     await user.should_see(
-        content="The tier the agent acts with in the studio: that of its principal chat-view."
+        content="In the studio it acts as its principal chat-view, with view. Users with view or more see it."
     )
 
 
@@ -447,8 +457,8 @@ def test_the_tier_tooltip_says_where_the_tier_comes_from() -> None:
     assert "Authentication is off" in tier_text(profile, AccessTier.ADMIN, None)
     roster = [AgentPrincipal(name="p", tier=AccessTier.VIEW)]
     assert tier_text(profile, AccessTier.EDIT, roster) == (
-        "The tier the agent acts with in the studio: that of its principal p (view), "
-        "raised to edit while its own tools are open."
+        "In the studio it acts as its principal p, with view. Its own tools are open, so it "
+        "counts as edit: only users with edit or more see it."
     )
 
 
