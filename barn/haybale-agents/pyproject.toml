@@ -2,8 +2,8 @@
 [project]
 # ── generated from haybale.toml at publish; hand-edits are reported as drift ─
 name = "haybale-agents"  # from haybale.name
-description = "Local library for haybale-agents project"  # from haybale.description
-keywords = ["experimental", "project-local"]  # from haybale.tags
+description = "Chat with AI agents that work in the studio, and LLM nodes for your graphs"  # from haybale.description
+keywords = ["agents", "ai", "llm", "chat", "acp", "experimental"]  # from haybale.tags
 
 # CANON, but owned by the release machinery — synced to haybale.toml
 version = "0.0.3"
@@ -21,6 +21,8 @@ dependencies = ["haywire-core>=0.6.9", "haybale-core>=0.6.8", "agent-client-prot
 haybale-agents = "haybale_agents:Library"
 
 [project.urls]
+Documentation = "https://github.com/going-haywire/haybale-agents/tree/master/barn/haybale-agents/haybale_agents/guide"
+Issues = "https://github.com/going-haywire/haybale-agents/issues"
 Source = "https://github.com/going-haywire/haybale-agents"
 [build-system]
 requires = ["hatchling"]
