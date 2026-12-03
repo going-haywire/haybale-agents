@@ -14,18 +14,18 @@ from nicegui.testing.user_simulation import user_simulation
 from chat_support import FakeRoster, process_gone, scripted_profile, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, stop_all
 from harness_support import Bin, fake_bin
-from haybale_agents.chat.profiles import (
-    LOCAL_MODEL,
-    LOCKED,
-    OPEN,
-    PROJECT_VOLUME,
-    PROVIDER_MODEL,
-    load_profiles,
-)
+from haybale_agents.chat.harnesses import HARNESSES
+from haybale_agents.chat.profiles import OPEN, PROJECT_VOLUME, SANDBOXED, load_profiles
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
 from haybale_agents.chat.access import tier_text
-from haybale_agents.editors.agents_editor import INSTALL_PAGE, AgentsEditor, guide_headings, heading_id
+from haybale_agents.editors.agents_editor import (
+    INSTALL_PAGE,
+    OTHER_PAGE,
+    AgentsEditor,
+    guide_headings,
+    heading_id,
+)
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
@@ -34,7 +34,7 @@ from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
-TWO = scripted_profile_toml("viewer", "chat-view", own_tools='"locked"') + scripted_profile_toml(
+TWO = scripted_profile_toml("viewer", "chat-view", sandboxed=True) + scripted_profile_toml(
     "lost", "chat-missing"
 )
 
@@ -78,7 +78,7 @@ async def test_a_broken_file_is_shown_and_offers_no_writes(user: User, state: Ch
     state.profiles_path.write_text("[agents.x]\nprincipal = 'p'\n", encoding="utf-8")
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
     await user.should_see(marker="agents-file-error")
-    await user.should_see("'command' must be a non-empty list of strings", retries=1)
+    await user.should_see("name a program Haywire has a recipe for", retries=1)
     await user.should_not_see(marker="agent-add")
 
 
@@ -115,69 +115,164 @@ async def test_an_agent_whose_principal_is_missing_cannot_start(
     assert state.chat("lost") is None
 
 
-@pytest.mark.anyio
-async def test_the_dialog_adds_a_profile(user: User, state: ChatState, roster: FakeRoster) -> None:
-    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
-    user.find(marker="agent-add").click()
-    await user.should_see(marker="agent-dialog")
-    user.find(marker="agent-dialog-name").type("goose")
-    user.find(marker="agent-dialog-label").type("Goose")
-    user.find(marker="agent-dialog-command").type("goose acp --with-builtin 'developer, memory'")
-    user.find(marker="agent-dialog-principal").click()
-    user.find("chat-edit (edit)").click()
-    user.find(marker="agent-dialog-env").type("GOOSE_PROVIDER, OLLAMA_HOST")
-    user.find(marker="agent-dialog-volume").click()
-    user.find(f"Project ({PROJECT_VOLUME})").click()
-    await user.should_see("Haywire adds no lock there", marker="agent-dialog-rights")
-    await user.should_not_see(marker="agent-dialog-lock")  # in another volume the folder decides
-    user.find(marker="agent-dialog-save").click()
-    await user.should_see(marker="agent-row-goose")
-    goose = next(p for p in load_profiles(state.profiles_path) if p.name == "goose")
-    assert goose.label == "Goose"
-    assert goose.command == ("goose", "acp", "--with-builtin", "developer, memory")
-    assert goose.principal == "chat-edit"
-    assert goose.env == ("GOOSE_PROVIDER", "OLLAMA_HOST")
-    assert goose.volume_key == PROJECT_VOLUME
-    assert goose.own_tools == OPEN and goose.recipe is None
-    assert goose.local_only is True
-    await user.should_see("tools from folder", marker="agent-tools-goose")
-    await user.should_see("model default", marker="agent-model-goose")
+def _set(user: User, marker: str, value: object) -> None:
+    """Set the value of the element marked ``marker`` (a ``ui.toggle``, which the simulation cannot click)."""
+    with user.client:
+        next(iter(user.find(marker=marker).elements)).value = value
 
 
 @pytest.mark.anyio
-async def test_the_dialog_locks_an_agent_in_its_own_folder_with_a_recipe(
-    user: User, state: ChatState, roster: FakeRoster
+async def test_the_dialog_adds_another_program_which_is_open_only(
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
 ) -> None:
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
     user.find(marker="agent-add").click()
-    user.find(marker="agent-dialog-name").type("oc")
-    user.find(marker="agent-dialog-command").type("opencode acp")
+    await user.should_see(marker="agent-dialog")
+    user.find(marker="program-pick-other").click()
+    await user.should_see(marker="agent-dialog-command")
+    await user.should_see(
+        "Open only: Haywire does not restrict another program", marker="agent-dialog-other"
+    )
+    await user.should_see(marker="agent-dialog-other-guide")
+    await user.should_not_see(marker="agent-dialog-mode")  # no Sandboxed for another program
+    user.find(marker="agent-dialog-name").type("gemini")
+    user.find(marker="agent-dialog-label").type("Gemini")
+    user.find(marker="agent-dialog-command").type("gemini --acp --model 'flash, fast'")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-edit (edit)").click()
+    user.find(marker="agent-dialog-env").type("GEMINI_API_KEY, GOOGLE_API_KEY")
+    await user.should_see("Its own tools, as its own settings allow", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-volume").click()
+    user.find(f"Project ({PROJECT_VOLUME})").click()
+    await user.should_see("That folder decides what the program may do there", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(marker="agent-row-gemini")
+    gemini = next(p for p in load_profiles(state.profiles_path) if p.name == "gemini")
+    assert gemini.label == "Gemini"
+    assert gemini.program is None and not gemini.sandboxed
+    assert gemini.command == ("gemini", "--acp", "--model", "flash, fast")
+    assert gemini.principal == "chat-edit"
+    assert gemini.env == ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    assert gemini.volume_key == PROJECT_VOLUME
+    assert gemini.local_only is True
+    await user.should_see("open · from folder", marker="agent-mode-gemini")
+    await user.should_see("model default", marker="agent-model-gemini")
+
+
+@pytest.mark.anyio
+async def test_another_program_needs_its_command(
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    user.find(marker="agent-add").click()
+    user.find(marker="program-pick-other").click()
+    user.find(marker="agent-dialog-name").type("x")
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(
+        "Give the command that starts the program in ACP mode", marker="agent-dialog-error"
+    )
+
+
+async def _pick_opencode(user: User, fake: Bin) -> None:
+    fake.add("opencode", '[ "$1" = --version ] && echo "2.4.3"\nexit 0')
+    user.find(marker="agent-add").click()
+    await user.should_see(marker="program-pick-opencode", retries=50)
+    user.find(marker="program-pick-opencode").click()
+    await user.should_see(marker="agent-dialog-mode")
+
+
+@pytest.mark.anyio
+async def test_a_program_is_added_sandboxed_by_default(
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    await _pick_opencode(user, fake)
+    await user.should_see("Add OpenCode")
+    await user.should_see("opencode acp", marker="agent-dialog-program")
+    assert next(iter(user.find(marker="agent-dialog-mode").elements)).value == SANDBOXED
+    await user.should_see("Haywire's recipe turns off every built-in tool", marker="agent-dialog-rights")
+    await user.should_see("Users whose tier reaches its principal's see it", marker="agent-dialog-rights")
+    await user.should_not_see(marker="agent-dialog-volume")  # a sandboxed agent starts in its own folder
     user.find(marker="agent-dialog-principal").click()
     user.find("chat-view (view)").click()
-    await user.should_see("tools stay on", marker="agent-dialog-rights")  # no recipe: open by default
-    user.find(marker="agent-dialog-recipe").click()
-    user.find("OpenCode").click()
-    await user.should_see("Haywire's recipe turns off every built-in tool", marker="agent-dialog-rights")
     user.find(marker="agent-dialog-save").click()
-    await user.should_see(marker="agent-row-oc")
-    oc = next(p for p in load_profiles(state.profiles_path) if p.name == "oc")
-    assert oc.recipe == "opencode" and oc.own_tools == LOCKED and oc.uses_own_folder
-    await user.should_see("tools locked", marker="agent-tools-oc")
-    await user.should_see(marker="agent-tier-oc", content="view")
+    await user.should_see(marker="agent-row-opencode")
+    opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
+    assert opencode.program == "opencode" and opencode.sandboxed and opencode.uses_own_folder
+    assert opencode.command == () and opencode.argv == ("opencode", "acp")
+    assert opencode.label == "OpenCode"
+    await user.should_see("sandboxed", marker="agent-mode-opencode")
+    await user.should_see(marker="agent-tier-opencode", content="view")
+
+
+@pytest.mark.anyio
+async def test_an_open_program_may_start_in_the_project_and_counts_as_edit(
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    await _pick_opencode(user, fake)
+    _set(user, "agent-dialog-mode", OPEN)
+    await user.should_see(marker="agent-dialog-volume")
+    await user.should_see("Its own tools too (shell, files, web)", marker="agent-dialog-rights")
+    await user.should_see("Open: only users with edit or more see it", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-volume").click()
+    user.find(f"Project ({PROJECT_VOLUME})").click()
+    await user.should_see("That folder has no settings for OpenCode", marker="agent-dialog-rights")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-view (view)").click()
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(marker="agent-row-opencode")
+    opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
+    assert opencode.program == "opencode" and not opencode.sandboxed
+    assert opencode.volume_key == PROJECT_VOLUME
+    await user.should_see("open · from folder", marker="agent-mode-opencode")
+    await user.should_see(marker="agent-tier-opencode", content="edit")
+
+
+@pytest.mark.anyio
+async def test_back_to_sandboxed_the_starting_folder_is_its_own_again(
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
+) -> None:
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    await _pick_opencode(user, fake)
+    _set(user, "agent-dialog-mode", OPEN)
+    user.find(marker="agent-dialog-volume").click()
+    user.find(f"Project ({PROJECT_VOLUME})").click()
+    _set(user, "agent-dialog-mode", SANDBOXED)
+    await user.should_not_see(marker="agent-dialog-volume")
+    user.find(marker="agent-dialog-principal").click()
+    user.find("chat-view (view)").click()
+    user.find(marker="agent-dialog-save").click()
+    await user.should_see(marker="agent-row-opencode")
+    opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
+    assert opencode.sandboxed and opencode.volume_key is None
 
 
 @pytest.mark.anyio
 async def test_the_dialog_refuses_a_wrong_profile_and_says_why(
-    user: User, state: ChatState, roster: FakeRoster
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
 ) -> None:
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
     user.find(marker="agent-add").click()
+    user.find(marker="program-pick-other").click()
     user.find(marker="agent-dialog-name").type("viewer")
     user.find(marker="agent-dialog-command").type("x")
     user.find(marker="agent-dialog-principal").click()
     user.find("chat-view (view)").click()
     user.find(marker="agent-dialog-save").click()
     await user.should_see("exists already")
+
+
+@pytest.mark.anyio
+async def test_edit_opens_straight_on_the_settings(user: User, state: ChatState, fake: Bin) -> None:
+    editor = (await open_editors(user, state, make_context(state, None), AgentsEditor))[1][0]
+    user.find(marker="agent-edit-viewer").click()
+    await user.should_see(marker="agent-dialog-mode")
+    await user.should_see("Edit Viewer")
+    await user.should_not_see(marker="program-pick-other")
+    await user.should_not_see(marker="agent-dialog-back")
+    assert editor._search is None  # nothing is searched for
+    assert fake.ran() == []
 
 
 @pytest.mark.anyio
@@ -192,11 +287,12 @@ async def test_editing_keeps_a_principal_that_left_the_roster_visible(
 
 @pytest.mark.anyio
 async def test_with_no_agent_principal_the_picker_says_where_to_make_one(
-    user: User, state: ChatState, roster: FakeRoster
+    user: User, state: ChatState, roster: FakeRoster, fake: Bin
 ) -> None:
     roster.agents.clear()
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
     user.find(marker="agent-add").click()
+    user.find(marker="program-pick-other").click()
     await user.should_see(marker="agent-dialog-no-principal")
 
 
@@ -207,42 +303,45 @@ async def test_with_authentication_off_the_principal_is_typed(user: User, state:
     await user.should_see(marker="agent-dialog-auth-off")
     user.find(marker="agent-dialog-principal").clear().type("chat-other")
     user.find(marker="agent-dialog-local-only").click()
+    user.find("Everyone who sees it").click()
     user.find(marker="agent-dialog-save").click()
     await until(lambda: load_profiles(state.profiles_path)[0].principal == "chat-other")
     viewer = load_profiles(state.profiles_path)[0]
     assert viewer.local_only is False
-    assert viewer.own_tools == LOCKED  # unchanged fields stay
+    assert viewer.sandboxed and viewer.program == "scripted"  # unchanged fields stay
 
 
 @pytest.mark.anyio
-async def test_the_dialog_says_who_may_write_to_the_agent(user: User, state: ChatState) -> None:
+async def test_the_dialog_says_who_may_chat_with_the_agent(user: User, state: ChatState) -> None:
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     user.find(marker="agent-edit-viewer").click()
-    await user.should_see("Only for local users")
+    await user.should_see("Who may chat with it")
     await user.should_see("Only a browser on the studio's machine", marker="agent-dialog-local-text")
     user.find(marker="agent-dialog-local-only").click()
+    user.find("Everyone who sees it").click()
     await user.should_see("Everyone who sees the agent", marker="agent-dialog-local-text")
 
 
 @pytest.mark.anyio
-async def test_editing_keeps_the_model_chosen_in_the_chat_while_the_command_stays(
+async def test_editing_keeps_the_model_chosen_in_the_chat_while_the_program_stays(
     user: User, state: ChatState
 ) -> None:
-    viewer = state.profile("viewer")
-    assert viewer is not None
-    state.save_profile(replace(viewer, model="large"))
+    lost = state.profile("lost")
+    assert lost is not None
+    state.save_profile(replace(lost, model="large"))
     await open_editors(user, state, make_context(state, None), AgentsEditor)
-    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-edit-lost").click()
     user.find(marker="agent-dialog-local-only").click()
+    user.find("Everyone who sees it").click()
     user.find(marker="agent-dialog-save").click()
-    await until(lambda: load_profiles(state.profiles_path)[0].local_only is False)
-    assert load_profiles(state.profiles_path)[0].model == "large"
+    await until(lambda: load_profiles(state.profiles_path)[1].local_only is False)
+    assert load_profiles(state.profiles_path)[1].model == "large"
 
-    user.find(marker="agent-edit-viewer").click()
+    user.find(marker="agent-edit-lost").click()
     user.find(marker="agent-dialog-command").clear().type("other-agent acp")
     user.find(marker="agent-dialog-save").click()
-    await until(lambda: load_profiles(state.profiles_path)[0].command == ("other-agent", "acp"))
-    assert load_profiles(state.profiles_path)[0].model is None  # another harness, its own models
+    await until(lambda: load_profiles(state.profiles_path)[1].command == ("other-agent", "acp"))
+    assert load_profiles(state.profiles_path)[1].model is None  # another program, its own models
 
 
 @pytest.mark.anyio
@@ -271,16 +370,21 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bin:
     return fake_bin(tmp_path, monkeypatch)
 
 
-def test_the_install_page_has_a_section_for_each_harness_with_a_recipe() -> None:
-    from haybale_agents.chat.recipes import RECIPES
-
-    assert {heading_id(recipe.label) for recipe in RECIPES.values()} <= guide_headings(INSTALL_PAGE)
+def test_the_guide_has_an_install_section_for_each_program_and_a_page_for_the_others() -> None:
+    assert {heading_id(harness.label) for harness in HARNESSES} <= guide_headings(INSTALL_PAGE)
     assert heading_id("Gemini CLI") not in guide_headings(INSTALL_PAGE)
+    assert heading_id("Gemini CLI") in guide_headings(OTHER_PAGE) or "gemini --acp" in _page_text(OTHER_PAGE)
     assert guide_headings("no-such-page") == set()
 
 
+def _page_text(slug: str) -> str:
+    from haybale_agents.editors.guide_editor import guide_pages
+
+    return next(p for p in guide_pages() if p.slug == slug).path.read_text(encoding="utf-8")
+
+
 @pytest.mark.anyio
-async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
+async def test_the_add_dialog_opens_on_the_programs_with_the_search_running(
     user: User, state: ChatState, fake: Bin
 ) -> None:
     fake.add(
@@ -290,80 +394,87 @@ async def test_find_agents_shows_each_harness_and_uses_one_for_a_new_profile(
     )
     fake.add("codex", '[ "$1" = login ] && { echo "Not logged in"; exit 1; }\necho "codex-cli 0.172.0"')
     await open_editors(user, state, make_context(state, None), AgentsEditor)
-    user.find(marker="agent-find").click()
-    await user.should_see(marker="find-dialog")
-    await user.should_see(marker="find-use-opencode")
-    await user.should_see(marker="find-name-opencode", content="OpenCode")
-    await user.should_see("opencode v2.4.2 · not signed in (no provider login)")
-    await user.should_see("model on a provider's servers: OpenCode Zen (OpenCode's hosted models)")
-    await user.should_see(marker="find-problem-codex")  # its ACP adapter is missing
-    await user.should_not_see(marker="find-use-codex")
-    await user.should_see(marker="find-state-goose", content="not installed")
-    await user.should_see(marker="find-guide-goose")  # the guide says how to install goose
-    await user.should_not_see(marker="find-guide-gemini")  # but has no section for Gemini CLI
-    user.find(marker="find-use-opencode").click()
+    await user.should_not_see(marker="agent-find")  # no separate Find agents
+    user.find(marker="agent-add").click()
     await user.should_see(marker="agent-dialog")
-    user.find(marker="agent-dialog-save").click()
-    await user.should_see(marker="agent-row-opencode")
-    opencode = next(p for p in load_profiles(state.profiles_path) if p.name == "opencode")
-    assert opencode.command == ("opencode", "acp")
-    assert opencode.principal == "chat-opencode"
-    assert opencode.model_runs == PROVIDER_MODEL
-    assert opencode.model_by == "OpenCode Zen (OpenCode's hosted models)"
-    await user.should_see(marker="agent-model-opencode")
+    await user.should_see("Add an agent")
+    await user.should_see(marker="program-pick-opencode", retries=50)
+    await user.should_see(marker="program-name-opencode", content="OpenCode")
+    await user.should_see(
+        "opencode v2.4.2 · not signed in (no provider login)", marker="program-summary-opencode", retries=50
+    )
+    await user.should_see(marker="program-problem-codex", retries=50)  # its ACP adapter is missing
+    await user.should_not_see(marker="program-pick-codex")
+    await user.should_see(retries=50, marker="program-state-goose", content="not installed")
+    await user.should_see(marker="program-guide-goose")  # the guide says how to install goose
+    await user.should_see(marker="program-pick-other")
+    await user.should_see("Checks with: opencode --version · opencode auth list", marker="programs-commands")
+    await until(lambda: len(fake.ran()) == 4)
     assert sorted(fake.ran()) == [
         "codex --version",
         "codex login status",
         "opencode --version",
         "opencode auth list",
     ]
+    user.find(marker="programs-again").click()  # Check again runs the same commands
+    await until(lambda: len(fake.ran()) == 8)
 
 
 @pytest.mark.anyio
-async def test_using_a_harness_twice_gives_the_second_profile_a_free_name(
+async def test_a_version_the_recipe_was_not_checked_with_is_said(
     user: User, state: ChatState, fake: Bin
 ) -> None:
-    fake.add("kimi", "echo 2.8.1")
-    state.save_profile(scripted_profile(name="kimi", label="Kimi", principal="chat-kimi", env=()), new=True)
+    fake.add("goose", "echo 1.62.0")
     await open_editors(user, state, make_context(state, None), AgentsEditor)
-    user.find(marker="agent-find").click()
-    await user.should_see(marker="find-use-kimi")
-    user.find(marker="find-use-kimi").click()
-    await user.should_see(marker="agent-dialog")
-    user.find(marker="agent-dialog-save").click()
-    await until(lambda: any(p.name == "kimi-2" for p in load_profiles(state.profiles_path)))
-    second = next(p for p in load_profiles(state.profiles_path) if p.name == "kimi-2")
-    assert second.command == ("kimi", "acp")
-    assert second.model_by == "Moonshot AI"
+    user.find(marker="agent-add").click()
+    await user.should_see("1.62.0", marker="program-summary-goose", retries=50)
+    await user.should_see("Haywire checked its recipe with 1.61", marker="program-unchecked-goose")
+    await user.should_see(marker="program-pick-goose", retries=50)  # it can still be added
 
 
 @pytest.mark.anyio
-async def test_closing_find_agents_stops_the_search(
+async def test_using_a_program_twice_gives_the_second_agent_a_free_name(
+    user: User, state: ChatState, fake: Bin
+) -> None:
+    fake.add("goose", "echo 1.61.1")
+    state.save_profile(
+        scripted_profile(name="goose", label="Goose", principal="chat-goose", env=()), new=True
+    )
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-add").click()
+    await user.should_see(marker="program-pick-goose", retries=50)
+    user.find(marker="program-pick-goose").click()
+    await user.should_see(marker="agent-dialog-mode")
+    user.find(marker="agent-dialog-save").click()
+    await until(lambda: any(p.name == "goose-2" for p in load_profiles(state.profiles_path)))
+    second = next(p for p in load_profiles(state.profiles_path) if p.name == "goose-2")
+    assert second.program == "goose" and second.sandboxed and second.principal == "chat-goose-2"
+
+
+@pytest.mark.anyio
+async def test_back_returns_to_the_programs(user: User, state: ChatState, fake: Bin) -> None:
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="agent-add").click()
+    user.find(marker="program-pick-other").click()
+    await user.should_see(marker="agent-dialog-command")
+    user.find(marker="agent-dialog-back").click()
+    await user.should_see(marker="program-pick-other")
+    await user.should_not_see(marker="agent-dialog-command")
+
+
+@pytest.mark.anyio
+async def test_closing_the_dialog_stops_the_search(
     user: User, state: ChatState, fake: Bin, tmp_path: Path
 ) -> None:
     pidfile = tmp_path / "child.pid"
     fake.add("goose", f'sleep 30 &\necho $! > "{pidfile}"\nwait')
     editor = (await open_editors(user, state, make_context(state, None), AgentsEditor))[1][0]
-    user.find(marker="agent-find").click()
+    user.find(marker="agent-add").click()
     await until(pidfile.exists, timeout=10)
-    user.find(marker="find-close").click()
+    user.find(marker="agent-dialog-cancel").click()
     pid = int(pidfile.read_text())
     await until(lambda: process_gone(pid), timeout=10)
     assert editor._search is None
-
-
-@pytest.mark.anyio
-async def test_the_dialog_sets_where_the_model_runs(user: User, state: ChatState) -> None:
-    await open_editors(user, state, make_context(state, None), AgentsEditor)
-    user.find(marker="agent-edit-viewer").click()
-    await user.should_see(marker="agent-dialog-model-runs")
-    user.find(marker="agent-dialog-model-runs").click()
-    user.find("This machine").click()
-    user.find(marker="agent-dialog-model-by").type("Ollama (localhost:11434)")
-    user.find(marker="agent-dialog-save").click()
-    await until(lambda: load_profiles(state.profiles_path)[0].model_runs == LOCAL_MODEL)
-    assert load_profiles(state.profiles_path)[0].model_by == "Ollama (localhost:11434)"
-    await user.should_see("model on this machine: Ollama (localhost:11434)")
 
 
 @pytest.mark.anyio
@@ -438,13 +549,14 @@ def _element(user: User, marker: str) -> ui.element:
 
 
 @pytest.mark.anyio
-async def test_a_row_shows_its_model_and_tools_and_explains_the_rest_in_tooltips(
+async def test_a_row_shows_its_model_and_sandboxed_or_open_and_explains_the_rest_in_tooltips(
     user: User, state: ChatState, roster: FakeRoster
 ) -> None:
     await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
     await user.should_see("model default", marker="agent-model-viewer")
-    await user.should_see("tools locked, not enforced", marker="agent-tools-viewer")  # no recipe
-    await user.should_see("tools open", marker="agent-tools-admin")
+    await user.should_see("sandboxed", marker="agent-mode-viewer")
+    await user.should_see("open", marker="agent-mode-lost")
+    await user.should_see(content="Sandboxed: Haywire's Scripted recipe turns off its pretend tools.")
     await user.should_not_see("as chat-view")  # the command and principal are the name's tooltip
     await user.should_see(content="as the principal chat-view")
     await user.should_see(
@@ -457,8 +569,8 @@ def test_the_tier_tooltip_says_where_the_tier_comes_from() -> None:
     assert "Authentication is off" in tier_text(profile, AccessTier.ADMIN, None)
     roster = [AgentPrincipal(name="p", tier=AccessTier.VIEW)]
     assert tier_text(profile, AccessTier.EDIT, roster) == (
-        "In the studio it acts as its principal p, with view. Its own tools are open, so it "
-        "counts as edit: only users with edit or more see it."
+        "In the studio it acts as its principal p, with view. It is open (its own tools are on), so "
+        "it counts as edit: only users with edit or more see it."
     )
 
 

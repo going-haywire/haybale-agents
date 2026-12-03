@@ -1,15 +1,16 @@
-"""Recipes: Haywire's lockdown of a harness's own tools, one per harness.
+"""Recipes: the programs Haywire knows, and how it sandboxes each one.
 
-A recipe turns off a harness's own shell, file and web tools, so that the agent reaches
-only the studio, through the Farmhand bridge. It applies when the profile names it
-(``recipe = "opencode"``), declares its own tools locked or sandboxed, and starts in its
-own folder. In a volume the starting folder decides: the agent's own tools are what
-that folder sets up for its harness (``opencode.json``, ``.claude/settings.json`` …),
-merged with the user's global settings. Haywire adds nothing there, and the agent counts
-as at least ``edit`` (``AgentProfile.tools_open``).
+A recipe names a program's ACP command and turns off its own shell, file and web tools,
+so that a **sandboxed** agent reaches only the studio, through the Farmhand bridge. It
+applies when the profile names the program (``program = "opencode"``) and is sandboxed,
+which also means it starts in its own folder. An **open** agent keeps its own tools, as
+its settings allow; started in a volume, its own tools are what that folder sets up for
+its program (``opencode.json``, ``.claude/settings.json`` …), merged with the user's
+global settings. Haywire adds nothing there, and the agent counts as at least ``edit``
+(``AgentProfile.tools_open``). Another program, without a recipe, is always open.
 
-A recipe changes no file of the user's and writes nothing into the agent's volume, where
-the agent could edit it. It reaches the harness through the agent process's environment
+A recipe changes no file of the user's and writes nothing into the agent's folder, where
+the agent could edit it. It reaches the program through the agent process's environment
 and the ``_meta`` of ``session/new`` (repeated on ``session/resume`` and
 ``session/load``); goose's through a config folder in Haywire's own storage. Codex's also
 names the session (``session/set_title``) once it is open: untitled, Codex names it in a
@@ -20,11 +21,12 @@ the bridge stays. Claude Code gets ``strictMcpConfig``; Codex gets each server o
 user's ``config.toml`` switched off by name. OpenCode's permissions deny every tool but the
 bridge's, and goose runs with a config of Haywire's that has none of the user's extensions.
 
-Each recipe names the agent it locks, by the name the agent reports in ``initialize``:
-started with any other, the chat stops the start, since the recipe would turn nothing off.
-It names the versions it was checked with too, ``major.minor``: with any other version
-the chat says the recipe is applied but not checked, as harnesses change their
-configuration between releases.
+Each recipe names the agent it sandboxes, by the name the agent reports in
+``initialize``: started with any other (a hand-edited file, a ``path`` that starts
+something else), the chat stops the start, since the recipe would turn nothing off. It
+names the versions it was checked with too, ``major.minor``: with any other version the
+chat says the recipe is applied but not checked, as programs change their configuration
+between releases.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from haybale_agents.chat.profiles import LOCKED, OPEN, SANDBOXED, AgentProfile
+from haybale_agents.chat.profiles import AgentProfile
 from haywire.api import library_storage_dir
 
 BRIDGE_SERVER_NAME = "farmhand"
@@ -54,13 +56,13 @@ Prepare = Callable[[AgentProfile, Path], dict[str, str]]
 
 @dataclass(frozen=True)
 class Recipe:
-    """How Haywire locks one harness's own tools."""
+    """A program Haywire knows: its ACP command, and how Haywire sandboxes it."""
 
     id: str
-    """The harness's id in *Find agents*, and the profile's ``recipe`` value."""
+    """The profile's ``program`` value."""
     label: str
-    level: str
-    """``locked`` (its own tools are gone) or ``sandboxed`` (what is left runs in its sandbox)."""
+    command: tuple[str, ...]
+    """The ACP command; its first item is the executable a profile's ``path`` replaces."""
     turns_off: str
     """What it turns off, in words."""
     env_names: tuple[str, ...] = ()
@@ -84,16 +86,20 @@ class Recipe:
         return self.prepare(profile, recipe_folder(profile))
 
     def locks(self, name: str | None) -> bool:
-        """Return whether the agent that answered ``initialize`` as ``name`` is the one this recipe locks."""
+        """Return whether the agent that answered ``initialize`` as ``name`` is the one this recipe sandboxes."""
         return name == self.agent
 
     def checked_with(self, name: str | None, version: str | None) -> bool:
         """Return whether the agent that answered ``initialize`` is one this recipe was checked with."""
-        if not self.checked or not version:
-            return False
         if self.agent and name != self.agent:
             return False
-        found = re.match(r"v?(\d+)\.(\d+)", version.strip())
+        return self.checked_version(version)
+
+    def checked_version(self, version: str | None) -> bool:
+        """Return whether ``version`` (``2.4.3``, ``v0.113.0``) is a ``major.minor`` it was checked with."""
+        if not self.checked or not version:
+            return False
+        found = re.search(r"v?(\d+)\.(\d+)", version.strip())
         return found is not None and f"{found.group(1)}.{found.group(2)}" in self.checked
 
     @property
@@ -192,7 +198,7 @@ def _codex(profile: AgentProfile, folder: Path) -> dict[str, str]:
 # -- goose -----------------------------------------------------------------------
 
 GOOSE_KEPT = ("GOOSE_PROVIDER", "GOOSE_MODEL", "OLLAMA_HOST", "OPENAI_HOST", "OPENAI_BASE_PATH")
-"""Keys of the user's goose config the locked agent keeps: which model, never a secret."""
+"""Keys of the user's goose config the sandboxed agent keeps: which model, never a secret."""
 
 GOOSE_OFF = {
     "developer": "platform",  # its shell, files and images
@@ -253,8 +259,8 @@ def _goose_model(user_config: str) -> dict[str, str]:
 
 
 def goose_config(user_config: str | None, profile: AgentProfile) -> str:
-    """Return the ``config.yaml`` a locked goose runs with: the user's model, no extensions."""
-    lines = [f"# Written by haybale-agents for the agent {profile.name}: goose with its own tools locked."]
+    """Return the ``config.yaml`` a sandboxed goose runs with: the user's model, no extensions."""
+    lines = [f"# Written by haybale-agents for the agent {profile.name}: goose, sandboxed."]
     newer = _goose_model(user_config or "")
     for key in GOOSE_KEPT:
         found = re.search(rf"(?m)^{key}:.*$", user_config or "")
@@ -303,7 +309,7 @@ RECIPES: dict[str, Recipe] = {
         Recipe(
             "opencode",
             "OpenCode",
-            LOCKED,
+            ("opencode", "acp"),
             "every built-in tool (shell, files, web, subagents); only the studio's tools stay",
             env_names=("OPENCODE_CONFIG_CONTENT",),
             prepare=_opencode,
@@ -314,7 +320,7 @@ RECIPES: dict[str, Recipe] = {
         Recipe(
             "claude",
             "Claude Code",
-            LOCKED,
+            ("claude-agent-acp",),
             "every built-in tool (shell, files, web, subagents); only the studio's tools stay",
             meta={
                 "claudeCode": {
@@ -330,7 +336,7 @@ RECIPES: dict[str, Recipe] = {
         Recipe(
             "codex",
             "Codex",
-            SANDBOXED,
+            ("codex-acp",),
             "its shell and web search; file edits run in a read-only sandbox and ask first",
             env_names=("CODEX_CONFIG", "INITIAL_AGENT_MODE"),
             prepare=_codex,
@@ -342,7 +348,7 @@ RECIPES: dict[str, Recipe] = {
         Recipe(
             "goose",
             "goose",
-            LOCKED,
+            ("goose", "acp"),
             "every extension of its own (shell, files, subagents, the extension manager); it keeps your model",
             env_names=("GOOSE_PATH_ROOT",),
             prepare=_goose,
@@ -351,19 +357,19 @@ RECIPES: dict[str, Recipe] = {
         ),
     )
 }
-"""The recipes, by harness id."""
+"""The recipes, by program id, in the order the Add dialog lists them."""
 
 
 def recipe_for(profile: AgentProfile) -> Recipe | None:
-    """Return the recipe that applies to ``profile``: named, its tools not open, in its own folder."""
-    if profile.recipe is None or profile.own_tools == OPEN or not profile.uses_own_folder:
+    """Return the recipe that applies to ``profile``: a program's, while it is sandboxed."""
+    if profile.program is None or not profile.sandboxed or not profile.uses_own_folder:
         return None
-    return RECIPES.get(profile.recipe)
+    return RECIPES.get(profile.program)
 
 
-def folder_settings_in(recipe_id: str | None, location: Path) -> list[str]:
-    """Return the settings for recipe ``recipe_id``'s harness that folder ``location`` holds, as relative paths."""
-    recipe = RECIPES.get(recipe_id or "")
+def folder_settings_in(program: str | None, location: Path) -> list[str]:
+    """Return the settings for ``program`` that folder ``location`` holds, as relative paths."""
+    recipe = RECIPES.get(program or "")
     if recipe is None:
         return []
     found = []
@@ -376,55 +382,56 @@ def folder_settings_in(recipe_id: str | None, location: Path) -> list[str]:
     return found
 
 
-def own_tools_text(profile: AgentProfile) -> str:
-    """Return, in words, what the agent's own tools are."""
-    if not profile.uses_own_folder:
-        return "own tools as its starting folder sets them up"
-    if profile.own_tools == OPEN:
-        return "own tools open"
+def mode_words(profile: AgentProfile) -> str:
+    """Return the Agents editor row's short words: ``sandboxed``, ``open`` or ``open · from folder``."""
+    if profile.sandboxed:
+        return "sandboxed"
+    return "open" if profile.uses_own_folder else "open · from folder"
+
+
+def mode_text(profile: AgentProfile) -> str:
+    """Return, in words, what the agent may do with its own tools (the row's tooltip)."""
     recipe = recipe_for(profile)
     if recipe is not None:
-        return f"own tools {recipe.level} by Haywire's {recipe.label} recipe"
-    return f"own tools {profile.own_tools}: your declaration, not enforced"
-
-
-def tools_text(profile: AgentProfile) -> str:
-    """Return the Agents editor row's short words for the agent's own tools."""
+        return f"Sandboxed: Haywire's {recipe.label} recipe turns off {recipe.turns_off}."
+    if profile.program is None:
+        return (
+            "Open: Haywire does not restrict another program. What it may do on this machine is "
+            "set in its own settings."
+        )
     if not profile.uses_own_folder:
-        return "tools from folder"
-    if profile.own_tools == OPEN:
-        return "tools open"
-    recipe = recipe_for(profile)
-    if recipe is None:
-        return f"tools {profile.own_tools}, not enforced"
-    return f"tools {recipe.level}"
+        return (
+            f"Open, from folder: its own tools are what {profile.volume_key} sets up for it, merged "
+            "with your global settings."
+        )
+    return "Open: its own tools (shell, files, web), as its settings allow."
 
 
 def start_notice(profile: AgentProfile, name: str | None, version: str | None) -> tuple[str, str]:
-    """Return the chat's notice on what the started agent's own tools are, and its tone."""
-    if not profile.uses_own_folder:
-        return (
-            f"It starts in {profile.volume_key}: its own tools are what that folder sets up for its "
-            "harness, merged with your global settings. Haywire adds no lock.",
-            "info",
-        )
-    if profile.own_tools == OPEN:
-        return ("Its own tools (shell, files, web) are open.", "info")
+    """Return the chat's notice on what the started agent may do with its own tools, and its tone."""
     recipe = recipe_for(profile)
     if recipe is None:
-        return (
-            f"Its own tools are declared {profile.own_tools}, but Haywire has no recipe for this "
-            "harness: nothing enforces it.",
-            "warning",
-        )
+        if profile.program is None:
+            return (
+                "Open: Haywire does not restrict this program. What it may do on this machine is set "
+                "in its own settings, and is your responsibility.",
+                "info",
+            )
+        if not profile.uses_own_folder:
+            return (
+                f"Open, from folder: it starts in {profile.volume_key}, and its own tools are what that "
+                "folder sets up for it, merged with your global settings. Haywire adds nothing.",
+                "info",
+            )
+        return ("Open: its own tools (shell, files, web) are on, as its settings allow.", "info")
     if recipe.checked_with(name, version):
         return (
-            f"Haywire's {recipe.label} recipe turned off {recipe.turns_off} ({recipe.checked_text}).",
+            f"Sandboxed: Haywire's {recipe.label} recipe turned off {recipe.turns_off} ({recipe.checked_text}).",
             "info",
         )
     agent = " ".join(part for part in (name, version) if part) or "this agent"
     return (
-        f"Haywire's {recipe.label} recipe is applied to turn off {recipe.turns_off}, but it is "
-        f"not checked with {agent} ({recipe.checked_text}): check what the agent can do.",
+        f"Sandboxed: Haywire's {recipe.label} recipe is applied to turn off {recipe.turns_off}, but it "
+        f"is not checked with {agent} ({recipe.checked_text}): check what the agent can do.",
         "warning",
     )

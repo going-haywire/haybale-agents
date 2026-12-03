@@ -85,7 +85,7 @@ def test_two_agents_run_side_by_side_and_each_user_sees_those_their_tier_reaches
     _project(tmp_path, monkeypatch)
     state = _state(
         tmp_path,
-        scripted_profile_toml("viewer", "chat-view", own_tools='"locked"')
+        scripted_profile_toml("viewer", "chat-view", sandboxed=True)
         + scripted_profile_toml("admin", "chat-admin"),
     )
 

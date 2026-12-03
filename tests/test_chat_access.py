@@ -15,7 +15,6 @@ from haybale_agents.chat.access import (
     principal_problem,
     read_principals,
 )
-from haybale_agents.chat.profiles import LOCKED, OPEN, SANDBOXED
 from haywire.api.workbench import AccessTier
 
 pytestmark = [pytest.mark.unit]
@@ -30,20 +29,19 @@ def test_with_authentication_off_every_agent_is_visible_and_may_start() -> None:
 
 
 @pytest.mark.parametrize(
-    ("principal", "own_tools", "tier"),
+    ("principal", "sandboxed", "tier"),
     [
-        ("chat-view", LOCKED, AccessTier.VIEW),
-        ("chat-view", SANDBOXED, AccessTier.VIEW),
-        ("chat-view", OPEN, AccessTier.EDIT),
-        ("chat-edit", OPEN, AccessTier.EDIT),
-        ("chat-admin", LOCKED, AccessTier.ADMIN),
-        ("chat-admin", OPEN, AccessTier.ADMIN),
+        ("chat-view", True, AccessTier.VIEW),
+        ("chat-view", False, AccessTier.EDIT),
+        ("chat-edit", False, AccessTier.EDIT),
+        ("chat-admin", True, AccessTier.ADMIN),
+        ("chat-admin", False, AccessTier.ADMIN),
     ],
 )
-def test_an_agent_counts_as_its_principal_and_as_at_least_edit_with_open_tools(
-    roster: FakeRoster, principal: str, own_tools: str, tier: AccessTier
+def test_an_agent_counts_as_its_principal_and_as_at_least_edit_when_open(
+    roster: FakeRoster, principal: str, sandboxed: bool, tier: AccessTier
 ) -> None:
-    profile = scripted_profile(principal=principal, own_tools=own_tools)
+    profile = scripted_profile(principal=principal, sandboxed=sandboxed)
     assert agent_tier(profile, read_principals()) is tier
 
 
@@ -60,16 +58,16 @@ def test_a_user_sees_the_agents_whose_tier_theirs_reaches(
     roster: FakeRoster, user: str, sees_view_agent: bool, sees_open_agent: bool, sees_admin_agent: bool
 ) -> None:
     principals = read_principals()
-    view_agent = scripted_profile(principal="chat-view", own_tools=LOCKED)
-    open_agent = scripted_profile(principal="chat-view", own_tools=OPEN)
-    admin_agent = scripted_profile(principal="chat-admin", own_tools=LOCKED)
+    view_agent = scripted_profile(principal="chat-view", sandboxed=True)
+    open_agent = scripted_profile(principal="chat-view", sandboxed=False)
+    admin_agent = scripted_profile(principal="chat-admin", sandboxed=True)
     assert may_see(view_agent, user, principals) is sees_view_agent
     assert may_see(open_agent, user, principals) is sees_open_agent
     assert may_see(admin_agent, user, principals) is sees_admin_agent
 
 
 def test_a_demotion_shows_at_the_next_read(roster: FakeRoster) -> None:
-    profile = scripted_profile(principal="chat-edit", own_tools=LOCKED)
+    profile = scripted_profile(principal="chat-edit", sandboxed=True)
     assert may_see(profile, "eve", read_principals())
     roster.agents["chat-edit"] = AccessTier.ADMIN  # the agent outranks eve now
     assert not may_see(profile, "eve", read_principals())

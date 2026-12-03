@@ -10,20 +10,42 @@ from collections.abc import Callable
 from pathlib import Path
 
 from haybale_agents.chat.profiles import AgentProfile
+from haybale_agents.chat.recipes import Recipe
 from haybale_agents.chat.session import Chat
 
 AGENT = Path(__file__).parent / "fixtures" / "scripted_agent.py"
 
+SCRIPTED_RECIPE = Recipe(
+    "scripted",
+    "Scripted",
+    (sys.executable, str(AGENT)),
+    "its pretend tools",
+    env_names=("SCRIPTED_LOCK",),
+    prepare=lambda profile, folder: {"SCRIPTED_LOCK": f"on for {profile.name}"},
+    meta={"scripted": {"locked": True}},
+    agent="scripted-agent",
+    checked=("1.0",),
+)
+"""A recipe for the scripted agent; the suite registers it (``conftest``), so a profile can
+name ``program = "scripted"`` and be sandboxed."""
 
-def scripted_profile(**changes: object) -> AgentProfile:
-    """Return a profile that starts the scripted agent with this interpreter."""
+
+def scripted_profile(*, sandboxed: bool = False, **changes: object) -> AgentProfile:
+    """Return a profile that starts the scripted agent with this interpreter.
+
+    ``sandboxed``: as the program ``scripted`` (its recipe applies); otherwise as another
+    program, by its command, open.
+    """
     fields: dict[str, object] = {
         "name": "scripted",
         "label": "Scripted",
-        "command": (sys.executable, str(AGENT)),
         "principal": "chat-test",
         "env": ("SCRIPTED_SECRET",),
     }
+    if sandboxed:
+        fields.update(program="scripted", sandboxed=True)
+    else:
+        fields["command"] = (sys.executable, str(AGENT))
     fields.update(changes)
     return AgentProfile(**fields)  # type: ignore[arg-type]
 
@@ -39,7 +61,7 @@ def make_chat(
     seen: list[str] = []
     chat = Chat(
         "test",
-        scripted_profile(**changes),
+        scripted_profile(**changes),  # type: ignore[arg-type]
         project_root=project_root,
         notify=seen.append,
         check_bridge=check_bridge,
@@ -101,13 +123,14 @@ class FakeRoster:
         return [AgentPrincipal(name=n, tier=t) for n, t in sorted(self.agents.items())]
 
 
-def scripted_profile_toml(name: str, principal: str, **extra: str) -> str:
-    """Return a ``[agents.<name>]`` table that starts the scripted agent."""
+def scripted_profile_toml(name: str, principal: str, *, sandboxed: bool = False, **extra: str) -> str:
+    """Return a ``[agents.<name>]`` table that starts the scripted agent; ``sandboxed`` as its program."""
     extra.setdefault("label", f'"{name.capitalize()}"')
-    lines = [
-        f"[agents.{name}]",
-        f"command = [{sys.executable!r}, {str(AGENT)!r}]",
-        f'principal = "{principal}"',
-    ]
+    lines = [f"[agents.{name}]"]
+    if sandboxed:
+        lines += ['program = "scripted"', "sandboxed = true"]
+    else:
+        lines.append(f"command = [{sys.executable!r}, {str(AGENT)!r}]")
+    lines.append(f'principal = "{principal}"')
     lines += [f"{key} = {value}" for key, value in extra.items()]
     return "\n".join(lines) + "\n\n"

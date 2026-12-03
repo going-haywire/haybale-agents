@@ -11,8 +11,9 @@ only through the Farmhand bridge, as an agent principal you create for it.
 
 ## What it adds to the studio
 
-- **Agents** (left bar): the agents this studio can start, and as whom. *Find agents* lists
-  the harnesses on this machine. Each agent's row starts and stops it and lists its
+- **Agents** (left bar): the agents this studio can start, and as whom. *Add an agent* lists
+  the programs Haywire has a recipe for, as found on this machine, and *Other program…*;
+  each agent is sandboxed or open. Each agent's row starts and stops it and lists its
   conversations.
 - **Chat** (aside): one tab per agent, so several can run side by side. It streams the
   agent's answers, its thinking and every tool call, and shows its permission requests as
@@ -50,12 +51,15 @@ the studio, the **Agents** editor (left bar) → the guide button. On GitHub:
 2. [Choose a harness](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/20-choose-a-harness.md).
 3. [Install it and sign in](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/30-install-and-sign-in.md).
 4. [Add the agent in the studio](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/40-add-the-agent.md).
-5. [Where it starts and what it may do](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/50-where-it-starts.md).
-6. [Chatting](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/60-chatting.md).
-7. [When something goes wrong](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/70-when-something-goes-wrong.md).
-8. [What stays unsafe](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/80-what-stays-unsafe.md).
-9. [Reference](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/90-reference.md):
-   the profiles file, what the agent gets, what *Find agents* runs.
+5. [Other programs](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/45-other-programs.md):
+   the commands of programs Haywire has no recipe for.
+6. [Where it starts and what it may do](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/50-where-it-starts.md):
+   sandboxed or open.
+7. [Chatting](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/60-chatting.md).
+8. [When something goes wrong](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/70-when-something-goes-wrong.md).
+9. [What stays unsafe](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/80-what-stays-unsafe.md).
+10. [Reference](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/90-reference.md):
+   the profiles file, what the agent gets, what *Add an agent* runs.
 
 <!-- marketstall:share-url:start -->
 Always the latest (tracks the current branch):

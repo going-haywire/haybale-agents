@@ -3,8 +3,9 @@
 Admin-only, beside the Volumes editor. It writes the per-user profiles file
 (``chat.profiles``), never a setting a workspace can override. Starting an agent
 opens its chat in the Chat editor, as a sub-tab every session that may see the
-agent gets too. *Find agents* (``chat.harnesses``) lists the harnesses on this
-machine and fills in a new profile from one; it installs nothing.
+agent gets too. *Add an agent* opens on the programs Haywire has a recipe for, found
+on this machine as the dialog opens (``chat.harnesses``; it installs nothing), and
+*Other program…*; picking one opens its settings.
 """
 
 from __future__ import annotations
@@ -29,16 +30,8 @@ from haybale_agents.chat.harnesses import (
     Harness,
     find_harnesses,
 )
-from haybale_agents.chat.profiles import (
-    LOCAL_MODEL,
-    LOCKED,
-    OPEN,
-    PROVIDER_MODEL,
-    AgentProfile,
-    ProfileError,
-    own_folder,
-)
-from haybale_agents.chat.recipes import RECIPES, folder_settings_in, own_tools_text, tools_text
+from haybale_agents.chat.profiles import OPEN, SANDBOXED, AgentProfile, ProfileError, own_folder
+from haybale_agents.chat.recipes import RECIPES, Recipe, folder_settings_in, mode_text, mode_words
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.chat.volumes import OWN, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
@@ -72,26 +65,32 @@ logger = logging.getLogger(__name__)
 
 ICON = "smart_toy"
 
-NO_RECIPE = ""
-RECIPE_LABELS = {NO_RECIPE: "None", **{key: recipe.label for key, recipe in RECIPES.items()}}
-
 INSTALL_PAGE = "install-and-sign-in"
 """The guide's page on installing a harness; a harness's own section is its label's heading id."""
 
 NO_PRINCIPAL_HINT = "No agent principal yet: create one in Accounts (account menu), kind agent."
 
-NOT_STATED = ""
-MODEL_RUNS_LABELS = {
-    NOT_STATED: "Not stated",
-    LOCAL_MODEL: "This machine",
-    PROVIDER_MODEL: "A provider's servers",
-}
+OTHER_PAGE = "other-programs"
+"""The guide's page on programs Haywire has no recipe for."""
 
-FIND_HINT = (
-    "Looks for the agent harnesses on this machine, and asks each its version and sign-in with its "
-    "own commands. It installs nothing and sends nothing over the network itself; a harness's own "
+OTHER = "other"
+"""The program list's key for *Other program…*."""
+
+SEARCH_HINT = (
+    "Haywire looks for these programs on this machine and asks each its version and sign-in with its "
+    "own commands. It installs nothing and sends nothing over the network itself; a program's own "
     "status command may."
 )
+
+OTHER_WARNING = (
+    "Open only: Haywire does not restrict another program. What it may do on this machine is your "
+    "responsibility, set in its own settings."
+)
+
+LOCAL = "local"
+ANYONE = "anyone"
+CHAT_CHOICES = {LOCAL: "Users on the studio's machine", ANYONE: "Everyone who sees it"}
+"""*Who may chat with it*: the profile's ``local_only``."""
 
 RUNNING_EDGE = "box-shadow: inset 2px 0 0 var(--hw-success);"
 """A running agent's row, and its open conversation, are marked at their left edge."""
@@ -117,13 +116,15 @@ class AgentsEditor(BaseEditor):
 
     *Start* starts the agent and opens its chat in the Chat editor; users whose tier
     reaches the agent's see it there too. An agent counts as its principal's tier,
-    and as at least ``edit`` while its harness keeps its own tools. A profile whose
-    principal is not in the roster does not start: create the principal in Accounts
-    first. An edit of a running agent's profile takes effect when it starts again.
-    The header's add button adds a profile; its search button, *Find agents*, lists
-    the harnesses on this machine (installed, signed in, where the model runs) and
-    fills in a new profile from one. The search installs nothing: it runs each
-    harness's own version and sign-in commands, with a timeout, off the UI.
+    and as at least ``edit`` while it is open. A profile whose principal is not in the
+    roster does not start: create the principal in Accounts first. An edit of a running
+    agent's profile takes effect when it starts again. The header's add button opens
+    *Add an agent* on the programs Haywire has a recipe for, each found as the dialog
+    opens (installed, version, signed in, whether its recipe was checked with that
+    version), and *Other program…*. The search installs nothing: it runs each program's
+    own version and sign-in commands, with a timeout, off the UI. Picking a program opens
+    its settings: *Sandboxed* or *Open*, *Starts in* (Open only), *Acts as* and *Who may
+    chat with it*. *Edit* opens straight on the settings.
 
     Under each agent's row, ``▸ n conversations`` unfolds its stored conversations, the
     open project's first: continue one, copy its transcript, rename or delete it. A line
@@ -173,9 +174,6 @@ class AgentsEditor(BaseEditor):
                     hui.icon_action(
                         "menu_book", tooltip="The guide: setting agents up", on_click=lambda: self._guide()
                     ).mark("agent-guide")
-                    hui.icon_action("travel_explore", tooltip="Find agents", on_click=self._open_find).mark(
-                        "agent-find"
-                    )
                     hui.icon_action(hui.icon.add, tooltip="Add an agent", on_click=self._open_add).mark(
                         "agent-add"
                     )
@@ -194,8 +192,7 @@ class AgentsEditor(BaseEditor):
                                 icon=ICON,
                                 hint=(
                                     "Start with the guide: it walks you through setting an agent up. Then "
-                                    "find the agents on this machine with the search button, or add one "
-                                    f"with the + button; it is stored in {state.profiles_path}."
+                                    f"add one with the + button; it is stored in {state.profiles_path}."
                                 ),
                             ).mark("agents-none")
                             with ui.row().classes("w-full justify-center"):
@@ -211,7 +208,7 @@ class AgentsEditor(BaseEditor):
         return context.app_data[LlmState]
 
     def _draw_row(self, state: ChatState, profile: AgentProfile, principals: Principals) -> None:
-        """The agent's name, its tier, start or stop and its menu; then its model and its tools.
+        """The agent's name, its tier, start or stop and its menu; then its model, and sandboxed or open.
 
         A running agent's row is marked at its left edge, as its open conversation is.
         The rest (command, principal, where it starts) is the name's tooltip.
@@ -250,8 +247,8 @@ class AgentsEditor(BaseEditor):
             hui.hint(f"model {profile.model or 'default'}").classes("truncate w-full").mark(
                 f"agent-model-{name}"
             )
-            with hui.hint(tools_text(profile)).classes("truncate w-full").mark(f"agent-tools-{name}"):
-                ui.tooltip(own_tools_text(profile))
+            with hui.hint(mode_words(profile)).classes("truncate w-full").mark(f"agent-mode-{name}"):
+                ui.tooltip(mode_text(profile))
             if problem is not None:
                 _warning(problem).mark(f"agent-problem-{profile.name}")
                 self._guide_link(
@@ -285,196 +282,54 @@ class AgentsEditor(BaseEditor):
         return self._dialog
 
     def _open_add(self) -> None:
-        self._open_dialog(None)
+        """Open *Add an agent* on its program list, and start the search."""
+        if self._context is None or not self._context.can_admin():
+            return
+        self._cancel_search()
+        dialog = self._new_dialog().mark("agent-dialog")
+        with dialog, hui.dialog_card("w-[600px] max-w-full"):
+            body = ui.column().classes("w-full gap-2")
+        dialog.on_value_change(lambda e: None if e.value else self._cancel_search())
+        self._draw_programs(dialog, body)
+        dialog.open()
 
     def _open_edit(self, profile: AgentProfile) -> None:
-        self._open_dialog(profile)
-
-    def _open_dialog(self, profile: AgentProfile | None, *, new: bool | None = None) -> None:
-        """Open the profile dialog: for ``profile``, or blank; ``new`` with a profile: filled in, to add."""
+        """Open the dialog straight on ``profile``'s settings."""
         if self._context is None:
             return
         self._cancel_search()
-        new = profile is None if new is None else new
-        chat = self._state(self._context).chat(profile.name) if profile is not None and not new else None
-        principals = read_principals()
         dialog = self._new_dialog().mark("agent-dialog")
-        with dialog, hui.dialog_card("w-[520px] max-w-full"):
-            hui.heading("Add an agent" if new else f"Edit {profile.label if profile else ''}")
-            if new:
-                name = hui.input_field(
-                    label="Name (lower case, digits, - or _)", value=profile.name if profile else ""
-                ).props('autocomplete="off"')
-                name.mark("agent-dialog-name")
-            else:
-                assert profile is not None
-                hui.info_row("Name", profile.name, label_width="w-24")
-                name = None
-            label = hui.input_field(label="Label", value=profile.label if profile else "").mark(
-                "agent-dialog-label"
-            )
-            command = hui.input_field(
-                label="Command, as in a shell (e.g. opencode acp)",
-                value=shlex.join(profile.command) if profile else "",
-            ).props('autocomplete="off"')
-            command.mark("agent-dialog-command")
-            principal = self._principal_field(profile, principals)
-            env = hui.input_field(
-                label="Environment variables passed through (names, comma separated)",
-                value=", ".join(profile.env) if profile else "",
-            ).props('autocomplete="off"')
-            env.mark("agent-dialog-env")
-            current_volume = profile.volume_key if profile else None
-            volume = hui.select_field(
-                options=volume_choices(current_volume), value=current_volume or OWN, label="Starts in"
-            ).classes("w-full")
-            volume.mark("agent-dialog-volume")
-            recipe_options = dict(RECIPE_LABELS)
-            current_recipe = profile.recipe if profile and profile.recipe else NO_RECIPE
-            if current_recipe not in recipe_options:
-                recipe_options[current_recipe] = current_recipe
-            recipe = hui.select_field(
-                options=recipe_options, value=current_recipe, label="Haywire's recipe for this harness"
-            ).classes("w-full")
-            recipe.mark("agent-dialog-recipe")
-            lock = ui.switch(
-                "Lock its own tools (shell, files, web)",
-                value=profile.own_tools != OPEN if profile else bool(current_recipe),
-            ).mark("agent-dialog-lock")
-            rights = hui.hint("").classes("w-full whitespace-pre-line").mark("agent-dialog-rights")
-
-            def show_rights() -> None:
-                own = (volume.value or OWN) == OWN
-                lock.set_visibility(own)
-                rights.set_text(
-                    rights_text(str(recipe.value or NO_RECIPE), volume.value or OWN, bool(lock.value))
-                )
-
-            def pick_recipe() -> None:
-                if recipe.value:
-                    lock.value = True  # a recipe is there to lock; its switch change shows the rights
-                show_rights()
-
-            volume.on_value_change(lambda _e=None: show_rights())
-            recipe.on_value_change(lambda _e=None: pick_recipe())
-            lock.on_value_change(lambda _e=None: show_rights())
-            show_rights()
-            local_only = ui.switch(
-                "Only for local users", value=profile.local_only if profile else True
-            ).mark("agent-dialog-local-only")
-            local = (
-                hui.hint(local_text(bool(local_only.value)))
-                .classes("w-full")
-                .mark("agent-dialog-local-text")
-            )
-            local_only.on_value_change(lambda e: local.set_text(local_text(bool(e.value))))
-            model_runs = hui.select_field(
-                options=MODEL_RUNS_LABELS,
-                value=(profile.model_runs if profile else None) or NOT_STATED,
-                label="Where its model runs",
-            ).classes("w-full")
-            model_runs.mark("agent-dialog-model-runs")
-            model_by = hui.input_field(
-                label="Who runs the model (e.g. Ollama on localhost:11434, Anthropic)",
-                value=profile.model_by if profile else "",
-            ).props('autocomplete="off"')
-            model_by.mark("agent-dialog-model-by")
-            if chat is not None and chat.alive:
-                hui.hint("The agent is running: changes take effect when it starts again.").mark(
-                    "agent-dialog-running"
-                )
-            error = hui.error_label("").classes("whitespace-pre-line").mark("agent-dialog-error")
-            error.set_visibility(False)
-
-            def save() -> None:
-                agent_name = (
-                    (name.value or "").strip() if name is not None else profile.name if profile else ""
-                )
-                try:
-                    parts = tuple(shlex.split(command.value or ""))
-                except ValueError as exc:
-                    _show(error, f"The command cannot be read: {exc}")
-                    return
-                written = AgentProfile(
-                    name=agent_name,
-                    label=(label.value or "").strip() or agent_name,
-                    command=parts,
-                    principal=str(principal.value or "").strip(),
-                    env=tuple(
-                        v for v in (s.strip() for s in (env.value or "").replace(" ", ",").split(",")) if v
-                    ),
-                    volume_key=volume.value or None,
-                    own_tools=_own_tools(
-                        profile, str(recipe.value or NO_RECIPE), volume.value or OWN, lock.value
-                    ),
-                    local_only=bool(local_only.value),
-                    model_runs=model_runs.value or None,
-                    model_by=(model_by.value or "").strip(),
-                    recipe=str(recipe.value) or None,
-                    # The model chosen in the chat stays while the harness does.
-                    model=profile.model if profile is not None and parts == profile.command else None,
-                )
-                self._save(dialog, error, written, new=new)
-
-            with hui.action_row().classes("mt-2"):
-                if profile is not None and not new:
-                    ui.button("Delete", on_click=lambda: self._confirm_delete(dialog, profile)).props(
-                        "flat dense"
-                    ).classes("hw-text-danger mr-auto").mark("agent-dialog-delete")
-                ui.button("Cancel", on_click=dialog.close).props("flat dense")
-                hui.confirm_button("Add" if new else "Save", on_click=save).mark("agent-dialog-save")
+        with dialog, hui.dialog_card("w-[560px] max-w-full"):
+            body = ui.column().classes("w-full gap-2")
+        self._draw_settings(dialog, body, profile, new=False)
         dialog.open()
 
-    def _principal_field(self, profile: AgentProfile | None, principals: Principals) -> ui.element:
-        """The principal picker: the roster's agent principals, or a name while authentication is off."""
-        current = profile.principal if profile else ""
-        if principals is None:
-            field = hui.input_field(label="Principal", value=current).props('autocomplete="off"')
-            hui.hint("Authentication is off: the principal is checked once it is on.").mark(
-                "agent-dialog-auth-off"
-            )
-            return field.mark("agent-dialog-principal")
-        options = {p.name: f"{p.name} ({p.tier.value})" for p in principals}
-        if current and current not in options:
-            options[current] = f"{current} (not in the roster)"
-        if not options:
-            hui.hint(NO_PRINCIPAL_HINT).mark("agent-dialog-no-principal")
-        return (
-            hui.select_field(options=options, value=current or None, label="Principal")
-            .classes("w-full")
-            .mark("agent-dialog-principal")
-        )
-
     # ------------------------------------------------------------------
-    # Find agents
+    # The program list
     # ------------------------------------------------------------------
 
-    def _open_find(self) -> None:
-        """Open the search dialog and start the search; it runs off the UI, one row per harness."""
-        if self._context is None or not self._context.can_admin():
-            return
-        dialog = self._new_dialog().mark("find-dialog")
+    def _draw_programs(self, dialog: ui.dialog, body: ui.element) -> None:
+        """The programs Haywire has a recipe for, searched for now, and *Other program…*."""
+        body.clear()
         rows: dict[str, ui.element] = {}
-        with dialog, hui.dialog_card("w-[640px] max-w-full"):
-            hui.heading("Find agents")
-            hui.hint(FIND_HINT)
+        with body:
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                hui.heading("Add an agent").classes("flex-1")
+                ui.button(
+                    "Check again", icon="refresh", on_click=lambda: self._start_search(dialog, body, rows)
+                ).props("flat dense no-caps").mark("programs-again")
             with ui.column().classes("w-full gap-1 overflow-auto").style("max-height: 60vh"):
                 for harness in HARNESSES:
-                    rows[harness.id] = (
-                        ui.column()
-                        .classes("w-full gap-0 px-2 py-1 rounded hw-list-item-hover")
-                        .mark(f"find-row-{harness.id}")
-                    )
+                    rows[harness.id] = ui.column().classes("w-full gap-0").mark(f"program-{harness.id}")
+                self._draw_other(dialog, body)
+            commands = [command for harness in HARNESSES for command in harness.commands()]
+            hui.hint(f"Checks with: {' · '.join(commands)}").classes("w-full").mark("programs-commands")
+            hui.hint(SEARCH_HINT).classes("w-full")
             with hui.action_row().classes("mt-2"):
-                ui.button("Check again", on_click=lambda: self._start_search(rows)).props("flat dense").mark(
-                    "find-again"
-                )
-                ui.button("Close", on_click=dialog.close).props("flat dense").mark("find-close")
-        dialog.on_value_change(lambda e: None if e.value else self._cancel_search())
-        dialog.open()
-        self._start_search(rows)
+                ui.button("Cancel", on_click=dialog.close).props("flat dense").mark("agent-dialog-cancel")
+        self._start_search(dialog, body, rows)
 
-    def _start_search(self, rows: dict[str, ui.element]) -> None:
+    def _start_search(self, dialog: ui.dialog, body: ui.element, rows: dict[str, ui.element]) -> None:
         self._cancel_search()
         for harness in HARNESSES:
             row = rows[harness.id]
@@ -488,9 +343,9 @@ class AgentsEditor(BaseEditor):
                 return
             row.clear()
             with row:
-                self._draw_finding(finding)
+                self._draw_finding(dialog, body, finding)
 
-        self._search = background_tasks.create(find_harnesses(found), name="haybale-agents find agents")
+        self._search = background_tasks.create(find_harnesses(found), name="haybale-agents find programs")
 
     def _cancel_search(self) -> None:
         """Stop a running search; its commands' process groups are killed."""
@@ -498,52 +353,218 @@ class AgentsEditor(BaseEditor):
             self._search.cancel()
         self._search = None
 
-    def _draw_finding(self, finding: Finding) -> None:
+    def _draw_finding(self, dialog: ui.dialog, body: ui.element, finding: Finding) -> None:
+        """A program's row: installed, version, signed in, checked; picking it opens its settings."""
         harness = finding.harness
-        text, color = STATE_TAGS.get(finding.state, (finding.state, "grey"))
-        with ui.row().classes("w-full items-center no-wrap gap-2"):
-            # The name never shrinks away: hui.button is w-full by default, so Use drops it.
-            hui.subject(harness.label).classes("truncate flex-1 min-w-[6rem]").mark(
-                f"find-name-{harness.id}"
-            )
-            hui.tag(text, color=color).classes("shrink-0").mark(f"find-state-{harness.id}")
+        pid = harness.id
+        row = _program_row()
+        if finding.ready:
+            row.classes("cursor-pointer").on("click", lambda _e=None: self._pick(dialog, body, finding))
+        with row.mark(f"program-pick-{pid}" if finding.ready else f"program-line-{pid}"):
+            with ui.column().classes("flex-1 gap-0 min-w-0"):
+                with ui.row().classes("w-full items-baseline no-wrap gap-2"):
+                    hui.subject(harness.label).classes("shrink-0").mark(f"program-name-{pid}")
+                    hui.hint(summary_text(finding)).classes("truncate").mark(f"program-summary-{pid}")
             if finding.ready:
-                hui.button(
-                    "Use",
-                    icon="add",
-                    tooltip=f"Fill in a new agent from {harness.label}",
-                    on_click=lambda f=finding: self._use(f),
-                ).classes(remove="w-full").classes("shrink-0 w-auto").mark(f"find-use-{harness.id}")
+                hui.hint("Sandboxed or Open").classes("shrink-0")
+                ui.icon("chevron_right").classes("shrink-0 hw-text-dim")
+            else:
+                text, color = STATE_TAGS.get(finding.state, (finding.state, "grey"))
+                hui.tag(text, color=color).classes("shrink-0").mark(f"program-state-{pid}")
         if finding.state == MISSING:
-            hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
+            hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full px-2")
             self._install_link(harness)
             return
-        details = [finding.version or harness.executable]
-        if finding.state == FOUND:
-            details.append(sign_in_text(finding))
-        if finding.keys_set:
-            details.append(f"passes {', '.join(finding.keys_set)}")
-        hui.hint(" · ".join(details)).classes("w-full").mark(f"find-details-{harness.id}")
-        if finding.model is not None:
-            hui.hint(model_text(finding.model.runs, finding.model.by)).classes("w-full").mark(
-                f"find-model-{harness.id}"
-            )
+        if finding.state == FOUND and finding.version and not finding.checked:
+            _warning(
+                f"Haywire checked its recipe with {', '.join(harness.recipe.checked)}, not with this version"
+            ).classes("px-2").mark(f"program-unchecked-{pid}")
         if not finding.ready and finding.why_not_ready:
-            _warning(finding.why_not_ready).mark(f"find-problem-{harness.id}")
+            _warning(finding.why_not_ready).classes("px-2").mark(f"program-problem-{pid}")
             self._install_link(harness)
-        if harness.note:
-            hui.hint(harness.note).classes("w-full").mark(f"find-note-{harness.id}")
-        hui.hint(f"ran: {' · '.join(finding.ran)}" if finding.ran else "ran nothing").classes("w-full")
+        if finding.ready and harness.note:
+            hui.hint(harness.note).classes("w-full px-2").mark(f"program-note-{pid}")
 
-    def _use(self, finding: Finding) -> None:
-        """Open the Add dialog filled in from ``finding``."""
+    def _draw_other(self, dialog: ui.dialog, body: ui.element) -> None:
+        """*Other program…*: a command of the user's own, always Open."""
+        row = _program_row().classes("cursor-pointer")
+        row.on("click", lambda _e=None: self._pick(dialog, body, None))
+        with row.mark("program-pick-other"):
+            with ui.column().classes("flex-1 gap-0 min-w-0"):
+                with ui.row().classes("w-full items-baseline no-wrap gap-2"):
+                    hui.subject("Other program…").classes("shrink-0")
+                    hui.hint("any ACP command").classes("truncate")
+            hui.hint("Open only").classes("shrink-0")
+            ui.icon("chevron_right").classes("shrink-0 hw-text-dim")
+
+    def _pick(self, dialog: ui.dialog, body: ui.element, finding: Finding | None) -> None:
+        """Open the settings of a new agent for ``finding``'s program, or for another program."""
         if self._context is None:
             return
         try:
             taken = {p.name for p in self._state(self._context).profiles()}
         except ProfileError:
             taken = set()
-        self._open_dialog(finding.profile(taken), new=True)
+        profile = (
+            finding.profile(taken) if finding is not None else AgentProfile(name="", label="", principal="")
+        )
+        self._draw_settings(dialog, body, profile, new=True)
+
+    # ------------------------------------------------------------------
+    # The settings
+    # ------------------------------------------------------------------
+
+    def _draw_settings(
+        self, dialog: ui.dialog, body: ui.element, profile: AgentProfile, *, new: bool
+    ) -> None:
+        """Sandboxed or Open, *Starts in* (Open only), *Acts as*, *Who may chat with it*; then the rest.
+
+        ``new``: ``profile`` is the one the pick proposes, to add; the dialog goes back to
+        the program list. Otherwise it edits ``profile``.
+        """
+        if self._context is None:
+            return
+        self._cancel_search()
+        body.clear()
+        recipe = RECIPES.get(profile.program) if profile.program is not None else None
+        chat = None if new else self._state(self._context).chat(profile.name)
+        principals = read_principals()
+        title = profile.label if recipe is not None or not new else "another program"
+        with body:
+            with ui.row().classes("w-full items-center no-wrap gap-1"):
+                if new:
+                    hui.icon_action(
+                        "arrow_back",
+                        tooltip="Back to the programs",
+                        on_click=lambda: self._draw_programs(dialog, body),
+                    ).mark("agent-dialog-back")
+                hui.heading(f"Add {title}" if new else f"Edit {profile.label}")
+            if new:
+                name = hui.input_field(label="Name (lower case, digits, - or _)", value=profile.name).props(
+                    'autocomplete="off"'
+                )
+                name.mark("agent-dialog-name")
+            else:
+                hui.info_row("Name", profile.name, label_width="w-28")
+                name = None
+            command: ui.input | None = None
+            mode: ui.toggle | None = None
+            if recipe is not None:
+                hui.info_row(
+                    "Program", f"{recipe.label}: {' '.join(profile.argv)}", label_width="w-28"
+                ).mark("agent-dialog-program")
+                mode = (
+                    ui.toggle({SANDBOXED: "Sandboxed", OPEN: "Open"}, value=profile.mode)
+                    .props("no-caps dense unelevated toggle-color=primary")
+                    .mark("agent-dialog-mode")
+                )
+            else:
+                command = hui.input_field(
+                    label="Command, as in a shell (e.g. gemini --acp)", value=shlex.join(profile.command)
+                ).props('autocomplete="off"')
+                command.mark("agent-dialog-command")
+                _warning(OTHER_WARNING).mark("agent-dialog-other")
+                self._guide_link("Commands for other programs", OTHER_PAGE).mark("agent-dialog-other-guide")
+            rights = hui.hint("").classes("w-full whitespace-pre-line").mark("agent-dialog-rights")
+            current_volume = profile.volume_key
+            volume = hui.select_field(
+                options=volume_choices(current_volume), value=current_volume or OWN, label="Starts in"
+            ).classes("w-full")
+            volume.mark("agent-dialog-volume")
+
+            def show_rights() -> None:
+                sandboxed = mode is not None and mode.value == SANDBOXED
+                volume.set_visibility(not sandboxed)
+                rights.set_text(rights_text(recipe, sandboxed, OWN if sandboxed else volume.value or OWN))
+
+            if mode is not None:
+                mode.on_value_change(lambda _e=None: show_rights())
+            volume.on_value_change(lambda _e=None: show_rights())
+            show_rights()
+            principal = self._principal_field(profile, principals)
+            local_only = hui.select_field(
+                options=CHAT_CHOICES,
+                value=LOCAL if profile.local_only else ANYONE,
+                label="Who may chat with it",
+            ).classes("w-full")
+            local_only.mark("agent-dialog-local-only")
+            local = (
+                hui.hint(local_text(profile.local_only)).classes("w-full").mark("agent-dialog-local-text")
+            )
+            local_only.on_value_change(lambda e: local.set_text(local_text(e.value != ANYONE)))
+            with hui.expansion_section("Label and environment", default_open=False):
+                label = hui.input_field(label="Label", value=profile.label).mark("agent-dialog-label")
+                env = hui.input_field(
+                    label="Environment variables passed through (names, comma separated)",
+                    value=", ".join(profile.env),
+                ).props('autocomplete="off"')
+                env.mark("agent-dialog-env")
+            if chat is not None and chat.alive:
+                hui.hint("The agent is running: changes take effect when it starts again.").mark(
+                    "agent-dialog-running"
+                )
+            error = hui.error_label("").classes("whitespace-pre-line").mark("agent-dialog-error")
+            error.set_visibility(False)
+
+            def save() -> None:
+                agent_name = (name.value or "").strip() if name is not None else profile.name
+                parts: tuple[str, ...] = ()
+                if command is not None:
+                    try:
+                        parts = tuple(shlex.split(command.value or ""))
+                    except ValueError as exc:
+                        _show(error, f"The command cannot be read: {exc}")
+                        return
+                    if not parts:
+                        _show(error, "Give the command that starts the program in ACP mode.")
+                        return
+                sandboxed = mode is not None and mode.value == SANDBOXED
+                same_program = not new and (command is None or parts == profile.command)
+                written = AgentProfile(
+                    name=agent_name,
+                    label=(label.value or "").strip() or (recipe.label if recipe else agent_name),
+                    principal=str(principal.value or "").strip(),
+                    program=profile.program,
+                    sandboxed=sandboxed,
+                    path=profile.path,
+                    command=parts,
+                    env=tuple(
+                        v for v in (s.strip() for s in (env.value or "").replace(" ", ",").split(",")) if v
+                    ),
+                    volume_key=None if sandboxed else volume.value or None,
+                    local_only=local_only.value != ANYONE,
+                    # The model chosen in the chat stays while the program does.
+                    model=profile.model if same_program else None,
+                )
+                self._save(dialog, error, written, new=new)
+
+            with hui.action_row().classes("mt-2"):
+                if not new:
+                    ui.button("Delete", on_click=lambda: self._confirm_delete(dialog, profile)).props(
+                        "flat dense"
+                    ).classes("hw-text-danger mr-auto").mark("agent-dialog-delete")
+                ui.button("Cancel", on_click=dialog.close).props("flat dense").mark("agent-dialog-cancel")
+                hui.confirm_button("Add" if new else "Save", on_click=save).mark("agent-dialog-save")
+
+    def _principal_field(self, profile: AgentProfile | None, principals: Principals) -> ui.element:
+        """*Acts as*: the roster's agent principals, or a name while authentication is off."""
+        current = profile.principal if profile else ""
+        if principals is None:
+            field = hui.input_field(label="Acts as (principal)", value=current).props('autocomplete="off"')
+            hui.hint("Authentication is off: the principal is checked once it is on.").mark(
+                "agent-dialog-auth-off"
+            )
+            return field.mark("agent-dialog-principal")
+        options = {p.name: f"{p.name} ({p.tier.value})" for p in principals}
+        if current and current not in options:
+            options[current] = f"{current} (not in the roster)"
+        if not options:
+            hui.hint(NO_PRINCIPAL_HINT).mark("agent-dialog-no-principal")
+        return (
+            hui.select_field(options=options, value=current or None, label="Acts as (principal)")
+            .classes("w-full")
+            .mark("agent-dialog-principal")
+        )
 
     # ------------------------------------------------------------------
     # Actions
@@ -558,11 +579,11 @@ class AgentsEditor(BaseEditor):
             open_guide(self._context, page, anchor)
 
     def _install_link(self, harness: Harness) -> None:
-        """The guide's install section for ``harness``, when the guide has one."""
+        """The guide's install section for ``harness``'s program, when the guide has one."""
         anchor = heading_id(harness.label)
         if anchor in guide_headings(INSTALL_PAGE):
             self._guide_link(f"How to install {harness.label}", INSTALL_PAGE, anchor).mark(
-                f"find-guide-{harness.id}"
+                f"program-guide-{harness.id}"
             )
 
     def _guide_link(self, text: str, page: str, anchor: str = "") -> ui.element:
@@ -696,10 +717,9 @@ def about_text(profile: AgentProfile) -> str:
         else f"the volume {profile.volume_key}"
     )
     lines = [
-        f"runs {' '.join(profile.command)}",
+        f"runs {' '.join(profile.argv)}",
         f"as the principal {profile.principal}",
         f"starts in {where}",
-        model_text(profile.model_runs, profile.model_by),
     ]
     if profile.local_only:
         lines.append("only for local users: prompts from this machine only")
@@ -718,32 +738,35 @@ def local_text(local_only: bool) -> str:
     )
 
 
-def rights_text(recipe_id: str, volume: str, locked: bool) -> str:
-    """Return what the dialog's choices give the harness's own tools, in words."""
-    recipe = RECIPES.get(recipe_id)
-    if volume != OWN:
-        harness = recipe.label if recipe is not None else "the harness"
+def rights_text(recipe: Recipe | None, sandboxed: bool, volume: str) -> str:
+    """Return what the dialog's choices let the agent do, and who sees it, in words."""
+    if sandboxed and recipe is not None:
+        passes = f"sets {', '.join(recipe.env_names)}" if recipe.env_names else "adds options to its session"
+        return (
+            f"Haywire's recipe turns off {recipe.turns_off}; the Farmhand bridge is its only MCP server. It "
+            f"starts in its own folder. It {passes}; {recipe.checked_text}.\n"
+            "Users whose tier reaches its principal's see it."
+        )
+    program = recipe.label if recipe is not None else "the program"
+    if volume == OWN:
+        where = (
+            "Its own tools too (shell, files, web), as its settings allow."
+            if recipe is not None
+            else "Its own tools, as its own settings allow."
+        )
+    else:
         try:
             location = volume_location(volume)
         except (VolumeError, ValueError):
             location = None
-        found = folder_settings_in(recipe_id, location) if location is not None else []
+        found = folder_settings_in(recipe.id if recipe else None, location) if location is not None else []
         if recipe is None:
-            where = "That folder decides what the harness may do there, merged with your global settings."
+            where = f"That folder decides what {program} may do there, merged with your global settings."
         elif found:
-            where = f"That folder has settings for {harness}: {', '.join(found)}. They decide what it may do there."
+            where = f"That folder has settings for {program}: {', '.join(found)}. They decide what it may do there."
         else:
-            where = f"That folder has no settings for {harness}: it runs with your global settings."
-        return f"{where}\nHaywire adds no lock there; the agent counts as at least edit."
-    if not locked:
-        return "Its shell, file and web tools stay on; the agent counts as at least edit."
-    if recipe is None:
-        return (
-            "Haywire has no recipe for this harness: locked is your declaration, and nothing enforces it. "
-            "Lock it in the harness's own settings first."
-        )
-    passes = f"sets {', '.join(recipe.env_names)}" if recipe.env_names else "adds options to its session"
-    return f"Haywire's recipe turns off {recipe.turns_off}. It {passes}; {recipe.checked_text}."
+            where = f"That folder has no settings for {program}: it runs with your global settings."
+    return f"{where}\nOpen: only users with edit or more see it."
 
 
 def guide_headings(slug: str) -> set[str]:
@@ -758,22 +781,6 @@ def guide_headings(slug: str) -> set[str]:
 def heading_id(text: str) -> str:
     """Return the id the guide's Markdown gives a heading (markdown2's ``header-ids``)."""
     return re.sub(r"[-\s]+", "-", re.sub(r"[^\w\s-]", "", text).strip().lower())
-
-
-def _own_tools(profile: AgentProfile | None, recipe_id: str, volume: str, locked: object) -> str:
-    """Return the ``own_tools`` the dialog's choices store.
-
-    Outside its own folder the folder decides, stored as ``open``. Locked with a recipe
-    stores the recipe's level; without one, a declaration already in the file is kept.
-    """
-    if volume != OWN or not locked:
-        return OPEN
-    recipe = RECIPES.get(recipe_id)
-    if recipe is not None:
-        return recipe.level
-    if profile is not None and profile.own_tools != OPEN:
-        return profile.own_tools
-    return LOCKED
 
 
 def _show(error: ui.label, message: str) -> None:
@@ -791,13 +798,30 @@ def _warning(text: str) -> ui.label:
     return hui.hint(text).classes("w-full").style("color: var(--hw-warning) !important;")
 
 
+def _program_row() -> ui.row:
+    """A row of the program list."""
+    return ui.row().classes("w-full items-center no-wrap gap-2 px-2 py-1 rounded hw-list-item-hover")
+
+
 def _draw_checking(harness: Harness) -> None:
-    with ui.row().classes("w-full items-center no-wrap gap-1"):
-        hui.subject(harness.label).classes("truncate flex-1 min-w-0")
-        ui.spinner(size="xs").mark(f"find-checking-{harness.id}")
-    commands = harness.commands()
-    may_run = f" · may run: {' · '.join(commands)}" if commands else " · runs nothing"
-    hui.hint(f"looking for {harness.executable}{may_run}").classes("w-full")
+    with _program_row():
+        hui.subject(harness.label).classes("shrink-0")
+        hui.hint(f"looking for {harness.executable}…").classes("truncate flex-1 min-w-0")
+        ui.spinner(size="xs").mark(f"program-checking-{harness.id}")
+
+
+def summary_text(finding: Finding) -> str:
+    """Return a found program's version and sign-in, in short (``2.4.3 · signed in``)."""
+    if finding.state == MISSING:
+        return ""
+    if finding.state != FOUND:
+        return finding.reason
+    parts = [finding.checked_version or finding.version or "version unknown"]
+    if finding.harness.status is not None:
+        parts.append(sign_in_text(finding))
+    if finding.keys_set:
+        parts.append(f"passes {', '.join(finding.keys_set)}")
+    return " · ".join(parts)
 
 
 def sign_in_text(finding: Finding) -> str:
@@ -812,12 +836,3 @@ def sign_in_text(finding: Finding) -> str:
     if sign_in.signed_in is False:
         return f"not signed in ({sign_in.how})" if sign_in.how else "not signed in"
     return f"sign-in unknown: {sign_in.how}" if sign_in.how else "sign-in unknown"
-
-
-def model_text(runs: str | None, by: str) -> str:
-    """Return where a model runs, in words."""
-    if runs == LOCAL_MODEL:
-        return f"model on this machine: {by}" if by else "model on this machine"
-    if runs == PROVIDER_MODEL:
-        return f"model on a provider's servers: {by}" if by else "model on a provider's servers"
-    return f"model: not determined ({by})" if by else "model: not stated"

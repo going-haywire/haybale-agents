@@ -399,7 +399,7 @@ class ChatEditor(BaseEditor):
         if self._list is None:
             return
         if self._where is not None:
-            parts = [chat.agent_name or " ".join(chat.profile.command), f"as {chat.profile.principal}"]
+            parts = [chat.agent_name or " ".join(chat.profile.argv), f"as {chat.profile.principal}"]
             if chat.cwd is not None:
                 parts.append(f"in {chat.cwd}")
             self._where.set_text(" · ".join(parts))

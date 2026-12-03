@@ -5,8 +5,8 @@ returns a :class:`TextBackend`. A node never knows which kind it got.
 
 S4 has one kind: an LLM endpoint (``llm.endpoints``), answered over HTTP by
 :class:`~haybale_agents.llm.client.HttpEndpointBackend`. S5 adds the second: an
-agent profile marked for node use, started over ACP with no MCP servers and its own
-tools locked, so a Claude or Codex subscription answers a node. It plugs in here,
+agent profile marked for node use, started over ACP with no MCP servers and
+sandboxed, so a Claude or Codex subscription answers a node. It plugs in here,
 in :func:`open_backend`, as another class with the same ``complete``; the nodes,
 their ports and the graphs that use them stay as they are. Its ``on_text`` is fed
 from the agent's streamed message chunks, its ``cancel`` sends ``session/cancel``.

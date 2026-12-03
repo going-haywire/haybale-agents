@@ -6,6 +6,16 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def scripted_recipe(monkeypatch: pytest.MonkeyPatch) -> object:
+    """The scripted agent's recipe, registered for every test: ``program = "scripted"``."""
+    from chat_support import SCRIPTED_RECIPE
+    from haybale_agents.chat.recipes import RECIPES
+
+    monkeypatch.setitem(RECIPES, "scripted", SCRIPTED_RECIPE)
+    return SCRIPTED_RECIPE
+
+
 @pytest.fixture(scope="session")
 def project_root() -> Path:
     """The repo root (the directory holding ``barn/``)."""

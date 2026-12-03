@@ -21,7 +21,7 @@ from llm_support import Reply
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
-ONE_AGENT = scripted_profile_toml("viewer", "chat-view", own_tools='"locked"')
+ONE_AGENT = scripted_profile_toml("viewer", "chat-view", sandboxed=True)
 
 
 @pytest.fixture(params=backends())

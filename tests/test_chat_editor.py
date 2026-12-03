@@ -21,7 +21,7 @@ from haywire.api.workbench import AccessTier, OpenBehavior, SlotName, hui
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
 PROFILE = scripted_profile_toml("scripted", "chat-test", label='"Scripted"')
-TWO = scripted_profile_toml("viewer", "chat-view", own_tools='"locked"') + scripted_profile_toml(
+TWO = scripted_profile_toml("viewer", "chat-view", sandboxed=True) + scripted_profile_toml(
     "admin", "chat-admin"
 )
 

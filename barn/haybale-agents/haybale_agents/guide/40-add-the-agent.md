@@ -15,23 +15,43 @@ Start with the lowest tier that does the job: `view` to look, `operate` to start
 graphs, `edit` to change them. While authentication is off (the default), every caller of
 the studio is admin, the agent included, and the principal is only checked once it is on.
 
-## Find it and add it
+## Pick the program
 
-1. In the Agents editor, press **Find agents** (the search button). It lists the harnesses it
-   knows: whether each is installed and signed in, whether it can start, and where its model
-   runs. It installs nothing and changes nothing.
-2. Press **Use** on the harness you want. *Add an agent* opens, filled in: its command, a
-   principal named `chat-<name>`, the key variables the studio has, where its model runs,
-   and, for OpenCode, Claude Code, Codex and goose, Haywire's recipe with its own tools
-   locked.
-3. Check the principal (pick the one you created) and press **Add**.
+1. In the Agents editor, press **+** (*Add an agent*). It opens on the programs Haywire has
+   a recipe for, OpenCode, Claude Code, Codex and goose, and looks for each on this machine
+   as it opens: whether it is installed, its version, whether it is signed in, and whether
+   Haywire checked its recipe with that version. The list says which commands it runs for
+   that; it installs nothing and changes nothing. **Check again** runs them again, after
+   you installed or signed in to something.
+2. Pick the program. One that is not installed links to its install section in this guide.
+   **Other program…**, at the end, takes a command of your own
+   ([Other programs](45-other-programs.md)).
 
-You can also add an agent by hand with the **+** button, for a harness *Find agents* does
-not know: give the command that starts it in ACP mode (its documentation says which).
+## Its settings
+
+Picking a program opens its settings:
+
+- **Sandboxed** or **Open** (the default is Sandboxed). Sandboxed, the agent reaches only
+  the studio; Open, it keeps its own shell, file and web tools too
+  ([Where it starts and what it may do](50-where-it-starts.md)). *Other program…* is always
+  Open.
+- **Starts in**, only under Open: its own folder, or a volume such as the project.
+- **Acts as**: the principal you created. A new agent proposes one named `chat-<name>`.
+- **Who may chat with it**: users on the studio's machine only (the default), or everyone
+  who sees it.
+
+*Label and environment*, folded below them, holds the name shown in the chat and the
+environment variables the agent gets from the studio's environment (a program's sign-in
+keys the studio has are filled in). Press **Add**.
+
+To change an agent later, choose **Edit** in the ⋮ menu on its row: the dialog opens
+straight on its settings.
 
 ## Start it
 
 Press **Start** (▶) on its row. The chat opens in the aside, on a new conversation, and says
-what its own tools are. The agent is ready when the chat says so; type your first message.
+whether the agent is sandboxed or open. The agent is ready when the chat says so; type your
+first message.
 
-Next: [Where it starts and what it may do](50-where-it-starts.md).
+Next: [Other programs](45-other-programs.md), or straight on to
+[Where it starts and what it may do](50-where-it-starts.md).

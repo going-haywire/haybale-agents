@@ -1,11 +1,11 @@
 """A chat: one agent process, its ACP session and its transcript.
 
-The studio is the ACP *client*. It starts the profile's harness in the profile's
-volume, hands it the Farmhand bridge as its only MCP server, and advertises no file
+The studio is the ACP *client*. It starts the profile's program in the profile's
+folder, hands it the Farmhand bridge as its only MCP server, and advertises no file
 or terminal capability, so whatever the agent does in the studio goes through the
-bridge, capped by the profile's agent principal. A profile locked by a recipe
-(``chat.recipes``) also gets the recipe's variables and session options, which turn
-the harness's own tools off. Permission requests become cards in the transcript and
+bridge, capped by the profile's agent principal. A sandboxed profile (``chat.recipes``)
+also gets the recipe's variables and session options, which turn the program's own
+tools off. Permission requests become cards in the transcript and
 wait for a person; nothing answers them automatically.
 
 A chat holds one conversation (``chat.history``) at a time. Started on a stored one,
@@ -604,8 +604,8 @@ class Chat:
             started = f"{info.title or info.name}" if info is not None else "an agent that gives no name"
             raise _StartError(
                 f"This command started {started}, not {recipe.label}: Haywire's {recipe.label} "
-                f"recipe would turn nothing off. Change the command to {recipe.label}'s, or switch "
-                "Lock its own tools off."
+                f"recipe would turn nothing off, so it cannot be sandboxed. Point its path at "
+                f"{recipe.label}'s {recipe.command[0]}, or make the agent Open."
             )
         session_id, why_not = await self._pick_up(conn, init, identity, cwd, bridge)
         if session_id is None:
@@ -628,7 +628,7 @@ class Chat:
             raise _StartError(
                 f"{self.profile.label} did not take a title for the conversation, so it would name "
                 "it itself, in a side thread with your own settings for it, shell included: the "
-                "recipe does not reach that thread. Update it, or switch Lock its own tools off."
+                "recipe does not reach that thread. Update it, or make the agent Open."
             )
         relist = RELIST_BRIDGE.get(identity or "")
         unlisted = relist is not None and not await self._relist_bridge(conn, session_id, relist)
@@ -798,7 +798,9 @@ class Chat:
         return conversation is not None and conversation.said_anything
 
     def _command(self) -> list[str]:
-        command = list(self.profile.command)
+        command = list(self.profile.argv)
+        if not command:
+            raise _StartError(f"Haywire has no recipe for the program {self.profile.program!r}.")
         found = shutil.which(command[0])
         if found is None:
             raise _StartError(f"{command[0]!r} is not on the studio's PATH.")

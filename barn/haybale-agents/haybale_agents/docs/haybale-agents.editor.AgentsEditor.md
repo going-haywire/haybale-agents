@@ -16,13 +16,15 @@ One row per agent profile: what it runs, as which principal, and where it starts
 
 *Start* starts the agent and opens its chat in the Chat editor; users whose tier
 reaches the agent's see it there too. An agent counts as its principal's tier,
-and as at least ``edit`` while its harness keeps its own tools. A profile whose
-principal is not in the roster does not start: create the principal in Accounts
-first. An edit of a running agent's profile takes effect when it starts again.
-The header's add button adds a profile; its search button, *Find agents*, lists
-the harnesses on this machine (installed, signed in, where the model runs) and
-fills in a new profile from one. The search installs nothing: it runs each
-harness's own version and sign-in commands, with a timeout, off the UI.
+and as at least ``edit`` while it is open. A profile whose principal is not in the
+roster does not start: create the principal in Accounts first. An edit of a running
+agent's profile takes effect when it starts again. The header's add button opens
+*Add an agent* on the programs Haywire has a recipe for, each found as the dialog
+opens (installed, version, signed in, whether its recipe was checked with that
+version), and *Other program…*. The search installs nothing: it runs each program's
+own version and sign-in commands, with a timeout, off the UI. Picking a program opens
+its settings: *Sandboxed* or *Open*, *Starts in* (Open only), *Acts as* and *Who may
+chat with it*. *Edit* opens straight on the settings.
 
 Under each agent's row, ``▸ n conversations`` unfolds its stored conversations, the
 open project's first: continue one, copy its transcript, rename or delete it. A line

@@ -3,9 +3,9 @@
 Read live on every call, from core's roster read (``agent_principals()``), so a
 demoted user or agent principal takes effect at the next redraw:
 
-- An agent counts as its principal's tier; one whose harness keeps its own tools
-  (``own_tools = "open"``, or any start outside its own folder, where the folder
-  decides) counts as at least ``edit``, since a shell holds the authority of the machine.
+- An agent counts as its principal's tier; an open one, which keeps its own tools
+  (every agent that is not sandboxed), counts as at least ``edit``, since a shell holds
+  the authority of the machine.
 - A user sees an agent when their tier is at least the agent's.
 - Everyone who sees it may write to it, unless the profile is ``local_only`` and the
   session is not on the studio's machine.
@@ -99,5 +99,5 @@ def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -
     acts = f"In the studio it acts as its principal {profile.principal}"
     acts += f", with {own.value}." if own is not None else "."
     if own is not None and own != tier:
-        return f"{acts} Its own tools are open, so it counts as {tier.value}: only users with {tier.value} or more see it."
+        return f"{acts} It is open (its own tools are on), so it counts as {tier.value}: only users with {tier.value} or more see it."
     return f"{acts} Users with {tier.value} or more see it."
