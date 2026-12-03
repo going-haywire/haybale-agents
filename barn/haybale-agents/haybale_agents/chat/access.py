@@ -43,13 +43,13 @@ def principal_problem(profile: AgentProfile, principals: Principals) -> str | No
     """Return why ``profile``'s agent may not start, or ``None`` when it may."""
     if principals is None:
         return None
-    found = next((p for p in principals if p.name == profile.principal), None)
-    if found is None:
+    tier = principal_tier(profile.principal, principals)
+    if tier is None:
         return f"The principal {profile.principal!r} is not in the roster; create it in Accounts."
-    if profile.tools_open and not found.tier.satisfies(OPEN_TIER):
+    if profile.tools_open and not tier.satisfies(OPEN_TIER):
         return (
             f"An open agent needs a principal with {OPEN_TIER.value}; {profile.principal} has "
-            f"{found.tier.value}. Choose another in Edit, or make the agent Sandboxed."
+            f"{tier.value}. Choose another in Edit, or make the agent Sandboxed."
         )
     return None
 
@@ -69,13 +69,9 @@ def agent_tier(profile: AgentProfile, principals: Principals) -> AccessTier | No
 
     With authentication off every principal holds ``admin``.
     """
-    if principals is None:
-        tier = AccessTier.ADMIN
-    else:
-        found = next((p for p in principals if p.name == profile.principal), None)
-        if found is None:
-            return None
-        tier = found.tier
+    tier = principal_tier(profile.principal, principals)
+    if tier is None:
+        return None
     if profile.tools_open and not tier.satisfies(OPEN_TIER):
         return OPEN_TIER
     return tier
@@ -115,7 +111,7 @@ def tier_text(profile: AgentProfile, tier: AccessTier, principals: Principals) -
     """
     if principals is None:
         return "Authentication is off: everyone sees this agent, and in the studio it acts as admin."
-    own = next((p.tier for p in principals if p.name == profile.principal), None)
+    own = principal_tier(profile.principal, principals)
     acts = f"In the studio it acts as its principal {profile.principal}"
     acts += f", with {own.value}." if own is not None else "."
     if own is not None and own != tier:

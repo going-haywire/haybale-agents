@@ -6,8 +6,8 @@ applies when the profile names the program (``program = "opencode"``) and is san
 which also means it starts in its own folder. An **open** agent keeps its own tools, as
 its settings allow; started in a volume, its own tools are what that folder sets up for
 its program (``opencode.json``, ``.claude/settings.json`` …), merged with the user's
-global settings. Haywire adds nothing there, and the agent counts as at least ``edit``
-(``AgentProfile.tools_open``). Another program, without a recipe, is always open.
+global settings. Haywire adds nothing there, and the agent needs a principal with
+``admin`` (``access.OPEN_TIER``). Another program, without a recipe, is always open.
 
 A recipe changes no file of the user's and writes nothing into the agent's folder, where
 the agent could edit it. It reaches the program through the agent process's environment

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from nicegui import background_tasks, ui
 
 from haybale_agents.chat.profiles import ProfileError
+from haybale_agents.editors.scroll import filling_scroll_area
 from haybale_agents.llm.backend import LlmError
 from haybale_agents.llm.endpoints import DEFAULT_TIMEOUT_S, LlmEndpoint
 from haybale_agents.states.llm_state import LlmState
@@ -63,12 +64,7 @@ class EndpointsSection:
         for name in list(self._tries):
             if name not in names:
                 del self._tries[name]
-        with (
-            ui.scroll_area()
-            .classes("flex-1 w-full min-h-0")
-            .props('content-style="width: 100%" content-active-style="width: 100%"'),
-            ui.column().classes("w-full gap-0 p-1"),
-        ):
+        with filling_scroll_area(), ui.column().classes("w-full gap-0 p-1"):
             if not endpoints:
                 hui.hint(ENDPOINTS_HINT).classes("w-full px-2").mark("endpoints-none")
             for endpoint in endpoints:

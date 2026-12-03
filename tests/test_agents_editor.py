@@ -107,6 +107,18 @@ async def test_start_opens_the_chat_and_stop_ends_the_agent(user: User, state: C
 
 
 @pytest.mark.anyio
+async def test_an_open_agent_with_too_low_a_principal_points_to_edit(
+    user: User, chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, roster: FakeRoster
+) -> None:
+    state = make_state(tmp_path, scripted_profile_toml("low", "chat-edit"), monkeypatch)
+    await open_editors(user, state, make_context(state, "ada"), AgentsEditor)
+    await user.should_see("An open agent needs a principal with admin", marker="agent-problem-low")
+    await user.should_not_see(marker="agent-problem-guide-low")  # no principal to create
+    user.find(marker="agent-problem-edit-low").click()
+    await user.should_see("Edit Low")
+
+
+@pytest.mark.anyio
 async def test_an_agent_whose_principal_is_missing_cannot_start(
     user: User, state: ChatState, roster: FakeRoster
 ) -> None:
@@ -423,6 +435,8 @@ async def test_the_add_dialog_opens_on_the_programs_with_the_search_running(
     )
     await user.should_see(marker="program-problem-codex", retries=50)  # its ACP adapter is missing
     await user.should_not_see(marker="program-pick-codex")
+    await user.should_see(marker="program-state-codex", content="not ready")  # installed, but cannot start
+    await user.should_not_see(marker="program-unchecked-codex")  # no adapter version: nothing to compare
     await user.should_see(retries=50, marker="program-state-goose", content="not installed")
     await user.should_see(marker="program-guide-goose")  # the guide says how to install goose
     await user.should_see(marker="program-pick-other")

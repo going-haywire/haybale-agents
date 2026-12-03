@@ -149,7 +149,7 @@ class AgentProfile:
 
     @property
     def tools_open(self) -> bool:
-        """Return whether the agent keeps its own tools, so counts as at least ``edit``: it is Open."""
+        """Return whether the agent keeps its own tools: it is Open, so needs an ``admin`` principal."""
         return not self.sandboxed
 
     @property

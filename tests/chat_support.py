@@ -61,6 +61,7 @@ def make_chat(
     seen: list[str] = []
     chat = Chat(
         "test",
+        # the changes are AgentProfile fields, each of its own type, which **object cannot say
         scripted_profile(**changes),  # type: ignore[arg-type]
         project_root=project_root,
         notify=seen.append,
