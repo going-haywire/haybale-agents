@@ -16,7 +16,7 @@ agent profile may not pass it through, ``chat.profiles``), and a key is never se
 plain ``http`` to another machine.
 
 Endpoint and agent names are one name space: a graph names an endpoint by its name, and
-S5 lets that name be an agent profile too, so a name means one thing.
+an agent profile answers a node by its name too (``llm.agent_backend``), so a name means one thing.
 """
 
 from __future__ import annotations

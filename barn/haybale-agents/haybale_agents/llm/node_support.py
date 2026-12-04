@@ -1,4 +1,4 @@
-"""What Ask LLM and Stream LLM share: the call settings, the endpoint picker, and the call."""
+"""What Ask LLM and Stream LLM share: the call settings, the endpoint and agent picker, and the call."""
 
 from __future__ import annotations
 
@@ -21,9 +21,10 @@ from haywire.api import (
     setting,
 )
 
-from haybale_agents.chat.profiles import ProfileError
+from haybale_agents.chat.profiles import ProfileError, agents_from, load_data, profiles_path
+from haybale_agents.llm.agent_backend import serves_nodes
 from haybale_agents.llm.backend import ADD_HINT, TextBackend, TextRequest, TextResult, open_backend
-from haybale_agents.llm.endpoints import load_endpoints
+from haybale_agents.llm.endpoints import endpoints_from
 
 KIND = "llm"
 """Warning kind of the notes the LLM nodes put on their card."""
@@ -32,22 +33,31 @@ PROGRESS_INTERVAL_S = 0.5
 
 
 def endpoint_options(bag: Any = None) -> list[str]:
-    """Return the names of this machine's LLM endpoints, for the picker; a broken file offers none."""
+    """Return the names a node may pick on this machine: its LLM endpoints, then its sandboxed agents.
+
+    A broken profiles file offers none.
+    """
+    path = profiles_path()
     try:
-        return [endpoint.name for endpoint in load_endpoints()]
+        data = load_data(path)
+        agents = agents_from(data, path)
+        endpoints = endpoints_from(data, path)
     except ProfileError:
         return []
+    return [endpoint.name for endpoint in endpoints] + [
+        agent.name for agent in agents if serves_nodes(agent)
+    ]
 
 
 class LlmCallSettings(NodeSettings):
-    """Which endpoint answers, and how."""
+    """Which endpoint or agent answers, and how."""
 
     endpoint = setting[STRING](
         "",
         label="Endpoint",
         description=(
-            "The LLM endpoint that answers, by its name in the Agents editor; resolved on each "
-            "machine, so a graph from another machine keeps the name"
+            "The LLM endpoint or sandboxed agent that answers, by its name in the Agents editor; "
+            "resolved on each machine, so a graph from another machine keeps the name"
         ),
         widget=MenuWidget.config(properties={"options": endpoint_options, "new_value_mode": "add-unique"}),
         promotable=Promotable.CONFIG,
@@ -92,7 +102,7 @@ def endpoint_name(settings: Any) -> str:
     """
     name = str(settings.endpoint or "").strip()
     if not name:
-        raise ValueError(f"pick an LLM endpoint in the node's settings, or {ADD_HINT}")
+        raise ValueError(f"pick an LLM endpoint or agent in the node's settings, or {ADD_HINT}")
     return name
 
 
@@ -104,11 +114,11 @@ def call(
     on_text: Callable[[str], None] | None = None,
     backend: TextBackend | None = None,
 ) -> TextResult:
-    """Answer ``request`` through endpoint ``name`` with ``node``'s progress bar and warnings.
+    """Answer ``request`` through endpoint or agent ``name`` with ``node``'s progress bar and warnings.
 
     Raises:
         Cancelled: The graph is stopping.
-        LlmError: The endpoint is missing or the call failed; the node shows why.
+        LlmError: The endpoint or agent is missing or the call failed; the node shows why.
     """
     backend = backend if backend is not None else open_backend(name)
     received = 0
@@ -127,7 +137,7 @@ def call(
                 on_text(piece)
 
         result = backend.complete(request, cancel=getattr(context, "cancel", None), on_text=take)
-    notes = []
+    notes = [NodeWarning(note, source_version=None, kind=KIND) for note in result.notes]
     if result.cut_off:
         notes.append(NodeWarning("The answer was cut off at Max tokens", source_version=None, kind=KIND))
     node.wrapper.replace_warnings(KIND, notes)

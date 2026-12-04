@@ -1,4 +1,4 @@
-"""Ask LLM — a prompt in, the model's whole answer out, through an LLM endpoint."""
+"""Ask LLM — a prompt in, the model's whole answer out, through an LLM endpoint or a sandboxed agent."""
 
 from __future__ import annotations
 
@@ -20,30 +20,53 @@ from haybale_agents.llm.node_support import (
 
 @node(
     label="Ask LLM",
-    description="Sends a prompt to an LLM endpoint and gives out the whole answer",
+    description="Sends a prompt to an LLM endpoint or agent and gives out the whole answer",
     menu="agents",
-    search_tags=["llm", "ai", "prompt", "model", "chat", "completion", "openai", "ollama", "text"],
+    search_tags=[
+        "llm",
+        "ai",
+        "prompt",
+        "model",
+        "chat",
+        "completion",
+        "openai",
+        "ollama",
+        "text",
+        "agent",
+        "claude",
+        "codex",
+    ],
     node_type=NodeType.DATA,
 )
 class AskLlmNode(BaseNode):
-    """Sends a prompt to an LLM endpoint and gives out the whole answer as `Text`.
+    """Sends a prompt to an LLM endpoint or a sandboxed agent and gives out the whole answer as `Text`.
 
-    Pick the `Endpoint` in the node's settings: an LLM endpoint made in the Agents editor
-    (an OpenAI-compatible server such as Ollama, llama-server, LM Studio or a hosted API, and
-    a model on it). The graph stores only its name, which each machine resolves to its own
-    endpoint; a name this machine lacks is an error on the node, never another endpoint.
+    Pick the `Endpoint` in the node's settings, by its name in the Agents editor:
+
+    - an **LLM endpoint**: an OpenAI-compatible server such as Ollama, llama-server, LM
+      Studio or a hosted API, and a model on it;
+    - a **sandboxed agent**: a program such as Claude Code or Codex, so your subscription
+      answers. Each call starts the program with no MCP servers and its own tools off, sends
+      the prompt and stops it again; the agent cannot reach the studio or the machine. A
+      call takes the program's start-up time on top of the answer. An Open agent keeps its
+      own tools and cannot answer a node.
+
+    The graph stores only the name, which each machine resolves to its own endpoint or
+    agent; a name this machine lacks is an error on the node, never another one.
 
     - `Prompt`: what to ask. An empty prompt asks nothing and gives an empty `Text`.
     - `System`: instructions the model reads first (under *Advanced*).
     - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
-      at `Max tokens` shows a warning on the card.
+      at `Max tokens` shows a warning on the card. An agent takes neither (the card says so
+      when one is set); it gets `System` as the first part of the prompt.
 
     The node asks again only when the prompt, the instructions, a setting or the endpoint's
-    server or model changes: the last answer is kept with the graph, so opening or running a
+    server or model (an agent's program or model) changes: the last answer is kept with the graph, so opening or running a
     graph again makes no new call. The answer streams in while the card counts its
     characters; stopping the graph ends the call once the graph's stop grace (2 s) is over. A server that cannot be
     reached, an error answer, a missing key and no new text for the endpoint's timeout are
-    errors on the node, with the reason. To get the answer in chunks while it arrives, use
+    errors on the node, with the reason; so are an agent that is not installed, not signed
+    in, or silent for ten minutes. To get the answer in chunks while it arrives, use
     Stream LLM.
     """
 

@@ -42,6 +42,24 @@ principal = "chat-gemini"
 
 The same file holds the LLM endpoints that nodes use, `[endpoints.<name>]`.
 
+## An agent that answers a node
+
+*Ask LLM* and *Stream LLM* take the name of an LLM endpoint or of a **sandboxed** agent, so
+a Claude Code or Codex subscription can answer a graph. Each call starts the agent's
+program, opens one session, sends the prompt and stops the program again:
+
+- **No MCP servers**, not even the Farmhand bridge: the agent cannot reach the studio, and
+  its principal plays no part.
+- **Its own tools off**, by its recipe, in its own folder, as in the chat. A permission
+  request it sends anyway is refused: a node has nobody to ask.
+- **The profile's model**, when the profile names one.
+- **No temperature or token limit**: ACP has none, so the node's *Temperature* and *Max
+  tokens* do not reach the agent. *System* goes first in the prompt.
+- **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
+
+An Open agent, or another program, keeps its own tools and cannot answer a node: the node
+shows an error, and never falls back to another endpoint or agent.
+
 ## What the agent gets
 
 - **Its environment:** `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TERM`, the variables the

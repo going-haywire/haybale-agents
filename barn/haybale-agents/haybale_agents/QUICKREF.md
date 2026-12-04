@@ -1,9 +1,9 @@
 # haybale-agents — component index (v0.0.5)
 
 ## node
-- `haybale-agents:node:AskLlmNode` — Ask LLM — Sends a prompt to an LLM endpoint and gives out the whole answer  _tags: llm, ai, prompt, model, chat, completion, openai, ollama, text_
+- `haybale-agents:node:AskLlmNode` — Ask LLM — Sends a prompt to an LLM endpoint or agent and gives out the whole answer  _tags: llm, ai, prompt, model, chat, completion, openai, ollama, text, agent, claude, codex_
 - `haybale-agents:node:LlmChunkEventNode` — LLM Chunk Event — Triggered for each chunk of an answer Stream LLM sends, cut by its Split  _tags: llm, stream, chunk, sentence, word, event, callback, text_
-- `haybale-agents:node:StreamLlmNode` — Stream LLM — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives  _tags: llm, ai, prompt, stream, chunk, sentence, model, openai, ollama_
+- `haybale-agents:node:StreamLlmNode` — Stream LLM — Sends a prompt to an LLM endpoint or agent and gives out the answer in chunks while it arrives  _tags: llm, ai, prompt, stream, chunk, sentence, model, openai, ollama_
 
 ## type
 - `haybale-agents:type:LLM_CHUNK_CALLBACK` — LLM Chunk Callback — Subscription for the chunks of a streamed LLM answer

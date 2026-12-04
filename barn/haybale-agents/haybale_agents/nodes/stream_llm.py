@@ -20,13 +20,13 @@ from haybale_agents.llm.split import SENTENCE, UNITS, Splitter
 
 @node(
     label="Stream LLM",
-    description="Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives",
+    description="Sends a prompt to an LLM endpoint or agent and gives out the answer in chunks while it arrives",
     menu="agents",
     search_tags=["llm", "ai", "prompt", "stream", "chunk", "sentence", "model", "openai", "ollama"],
     node_type=NodeType.CONTROL,
 )
 class StreamLlmNode(BaseNode):
-    """Sends a prompt to an LLM endpoint when `Ask` fires, and sends the answer in chunks
+    """Sends a prompt to an LLM endpoint or a sandboxed agent when `Ask` fires, and sends the answer in chunks
     to LLM Chunk Events while it arrives.
 
     Connect the `Listen` of one or more LLM Chunk Events to `Chunks`. Each event says what
@@ -35,8 +35,8 @@ class StreamLlmNode(BaseNode):
     voice by sentences and a display by words at once.
 
     `Done` fires once the answer is complete, with the whole answer on `Text`. The
-    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM; a
-    missing endpoint or a failed call is an error on the node, with the reason, and
+    `Endpoint` (an LLM endpoint or a sandboxed agent), `Prompt`, `System`, `Temperature` and
+    `Max tokens` are as on Ask LLM; a missing endpoint or agent, an Open agent, or a failed call is an error on the node, with the reason, and
     stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask`
     makes a new call.
 

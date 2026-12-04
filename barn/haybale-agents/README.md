@@ -24,7 +24,9 @@ only through the Farmhand bridge, as an agent principal you create for it.
   editor.
 - **LLM endpoints and nodes**: *Ask LLM*, *Stream LLM* and *LLM Chunk Event* call any
   OpenAI-compatible endpoint from a graph, a hosted API or a local server such as Ollama.
-  The endpoints are set in the Agents editor.
+  The endpoints are set in the Agents editor. A *sandboxed* agent can answer the nodes too,
+  so a Claude Code or Codex subscription serves a graph: it starts with no MCP servers and
+  its own tools off, and cannot reach the studio.
 
 ## What an agent may do
 
@@ -79,9 +81,9 @@ Chat with AI agents that work in the studio, and LLM nodes for your graphs
 
 ## Nodes
 ### Agents
-- **Ask LLM** — Sends a prompt to an LLM endpoint and gives out the whole answer
+- **Ask LLM** — Sends a prompt to an LLM endpoint or agent and gives out the whole answer
 - **LLM Chunk Event** — Triggered for each chunk of an answer Stream LLM sends, cut by its Split
-- **Stream LLM** — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives
+- **Stream LLM** — Sends a prompt to an LLM endpoint or agent and gives out the answer in chunks while it arrives
 
 ## Types
 - **LLM Chunk Callback** — Subscription for the chunks of a streamed LLM answer

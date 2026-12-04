@@ -1,15 +1,17 @@
 """The seam between the LLM nodes and what answers them.
 
 A node names a profile; :func:`open_backend` resolves the name on this machine and
-returns a :class:`TextBackend`. A node never knows which kind it got.
+returns a :class:`TextBackend`. A node never knows which kind it got:
 
-S4 has one kind: an LLM endpoint (``llm.endpoints``), answered over HTTP by
-:class:`~haybale_agents.llm.client.HttpEndpointBackend`. S5 adds the second: an
-agent profile marked for node use, started over ACP with no MCP servers and
-sandboxed, so a Claude or Codex subscription answers a node. It plugs in here,
-in :func:`open_backend`, as another class with the same ``complete``; the nodes,
-their ports and the graphs that use them stay as they are. Its ``on_text`` is fed
-from the agent's streamed message chunks, its ``cancel`` sends ``session/cancel``.
+- an **LLM endpoint** (``llm.endpoints``), answered over HTTP by
+  :class:`~haybale_agents.llm.client.HttpEndpointBackend`;
+- a **sandboxed agent profile** (``chat.profiles``), started over ACP with no MCP
+  servers and its own tools locked by its recipe, by
+  :class:`~haybale_agents.llm.agent_backend.AgentBackend`: so a Claude Code or Codex
+  subscription answers a node.
+
+Endpoints and agents share one name space, so a name means one thing. A name this
+machine lacks, or an agent that is Open, is an error, never a fallback to another.
 """
 
 from __future__ import annotations
@@ -20,10 +22,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from haybale_agents.chat import profiles
 from haybale_agents.chat.profiles import ProfileError
-from haybale_agents.llm.endpoints import load_endpoints
+from haybale_agents.llm.endpoints import endpoints_from
 
-ADD_HINT = "add it in the Agents editor (LLM endpoints)"
+ADD_HINT = "add it in the Agents editor (an LLM endpoint, or a sandboxed agent)"
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,8 @@ class TextResult:
     text: str
     finish_reason: str | None = None
     """Why the model stopped, as the server says: ``stop``, ``length`` (cut off), …"""
+    notes: tuple[str, ...] = ()
+    """What the node should show on its card about this answer, beside a cut-off."""
 
     @property
     def cut_off(self) -> bool:
@@ -58,7 +63,7 @@ class LlmError(RuntimeError):
 
 
 class EndpointMissing(LlmError):
-    """No profile of that name on this machine."""
+    """No LLM endpoint or agent profile of that name on this machine."""
 
 
 class Cancelled(LlmError):
@@ -93,20 +98,26 @@ class TextBackend(Protocol):
 
 
 def open_backend(name: str, path: Path | None = None) -> TextBackend:
-    """Return the backend of profile ``name`` on this machine.
+    """Return the backend of profile ``name`` on this machine: an LLM endpoint or a sandboxed agent.
 
     Raises:
-        EndpointMissing: No LLM endpoint has that name; never a fallback to another.
-        LlmError: The profiles file has an error.
+        EndpointMissing: No endpoint or agent has that name; never a fallback to another.
+        LlmError: The profiles file has an error, or the agent of that name is Open.
     """
+    from haybale_agents.llm.agent_backend import AgentBackend
     from haybale_agents.llm.client import HttpEndpointBackend
 
+    path = path if path is not None else profiles.profiles_path()
     try:
-        endpoints = load_endpoints(path)
+        data = profiles.load_data(path)
+        agents = profiles.agents_from(data, path)
+        endpoints = endpoints_from(data, path)
     except ProfileError as exc:
         raise LlmError(f"the profiles file has an error: {exc}") from exc
     for endpoint in endpoints:
         if endpoint.name == name:
             return HttpEndpointBackend(endpoint)
-    # S5: an agent profile marked for node use resolves here, before the error.
-    raise EndpointMissing(f"no LLM endpoint named {name!r} on this machine: {ADD_HINT}")
+    for agent in agents:
+        if agent.name == name:
+            return AgentBackend(agent)
+    raise EndpointMissing(f"no LLM endpoint or agent named {name!r} on this machine: {ADD_HINT}")

@@ -112,7 +112,38 @@ def test_a_missing_endpoint_is_an_error_never_another_endpoint(graph: Any, endpo
     node = _node(graph, *ASK)
     node.settings.endpoint = "gpt-at-work"
 
-    with pytest.raises(EndpointMissing, match="no LLM endpoint named 'gpt-at-work' on this machine"):
+    with pytest.raises(
+        EndpointMissing, match="no LLM endpoint or agent named 'gpt-at-work' on this machine"
+    ):
+        node.worker(_context(), prompt="Q")
+
+
+def test_ask_through_a_sandboxed_agent(graph: Any, chat_home: Path) -> None:
+    from chat_support import scripted_profile
+
+    from haybale_agents.chat.profiles import save_profile
+
+    save_profile(scripted_profile(sandboxed=True, name="sub", env=()), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "sub"
+    node.settings.max_tokens = 50
+
+    node.worker(_context(), prompt="the prompt", system="SYSTEM ")
+
+    assert node.ports["text"].get_value() == "SYSTEM the prompt"
+    assert _warnings(node) == ["Temperature and Max tokens do not reach an agent; it answers with its own"]
+
+
+def test_an_open_agent_is_a_node_error_never_a_fallback(graph: Any, chat_home: Path) -> None:
+    from chat_support import scripted_profile
+
+    from haybale_agents.chat.profiles import save_profile
+
+    save_profile(scripted_profile(name="open-one"), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "open-one"
+
+    with pytest.raises(LlmError, match="'open-one' is Open"):
         node.worker(_context(), prompt="Q")
 
 

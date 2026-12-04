@@ -174,7 +174,7 @@ def test_open_backend_resolves_a_name_or_fails(tmp_path: Path) -> None:
     save_endpoint(LOCAL, path)
 
     assert open_backend("qwen-local", path).identity == ("endpoint", LOCAL.base_url, LOCAL.model)
-    with pytest.raises(EndpointMissing, match="no LLM endpoint named 'gpt' on this machine"):
+    with pytest.raises(EndpointMissing, match="no LLM endpoint or agent named 'gpt' on this machine"):
         open_backend("gpt", path)
 
 
