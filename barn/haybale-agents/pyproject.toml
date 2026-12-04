@@ -6,7 +6,7 @@ description = "Chat with AI agents that work in the studio, and LLM nodes for yo
 keywords = ["agents", "ai", "llm", "chat", "acp", "experimental"]  # from haybale.tags
 
 # CANON, but owned by the release machinery — synced to haybale.toml
-version = "0.0.4"
+version = "0.0.5"
 
 # ── authored here ────────────────────────────────────────────────────────────
 requires-python = ">=3.12"
