@@ -15,9 +15,10 @@ from chat_support import FakeRoster, process_gone, scripted_profile, scripted_pr
 from editor_support import backends, make_context, make_state, open_editors, stop_all
 from harness_support import Bin, fake_bin
 from haybale_agents.chat.harnesses import HARNESSES
-from haybale_agents.chat.profiles import OPEN, PROJECT_VOLUME, SANDBOXED, load_profiles
+from haybale_agents.chat.profiles import OPEN, PROJECT_VOLUME, SANDBOXED, load_profiles, own_folder
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
+from haybale_agents.chat.volumes import folder_volume
 from haybale_agents.chat.access import tier_text
 from haybale_agents.editors.agents_editor import (
     INSTALL_PAGE,
@@ -31,7 +32,16 @@ from haybale_agents.editors.agents_editor import (
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
-from haywire.api.workbench import AccessTier, AgentPrincipal, Reveal, SlotName
+from haywire.api import list_volumes
+from haywire.api.workbench import (
+    AccessTier,
+    AgentPrincipal,
+    Reveal,
+    RevealAddVolume,
+    SlotName,
+    VolumesChanged,
+)
+from haywire.core.volumes.store import get_volume_store
 from haywire.ui.components.popup.popup import Popup
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
@@ -647,6 +657,67 @@ async def test_a_menu_closes_after_its_command(user: User, state: ChatState) -> 
     user.find(marker="agent-edit-viewer").click()
     await user.should_see(marker="agent-dialog")
     assert menu.value is False
+
+
+@pytest.mark.anyio
+async def test_the_menu_asks_the_volumes_editor_for_the_agents_folder_and_writes_no_volume(
+    user: User, state: ChatState, chat_home: Path
+) -> None:
+    bus, _ = await open_editors(user, state, make_context(state, None), AgentsEditor)
+    volumes_file = get_volume_store().path
+    _menu(user, "agent-menu-viewer").open()
+    user.find(marker="agent-make-volume-viewer").click()
+    folder = own_folder("viewer")
+    assert folder.is_dir()  # made, so the Volumes editor accepts it as a location
+    assert bus.published[-1] == RevealAddVolume(
+        name="agent-viewer",
+        volume_label="Agent Viewer",
+        description="The folder the agent Viewer starts in",
+        location=str(folder),
+    )
+    assert not volumes_file.exists()
+    assert not [v for v in list_volumes() if v.location == folder]
+
+
+@pytest.mark.anyio
+async def test_the_menu_names_a_volume_at_the_folder_and_offers_the_item_again_once_it_is_removed(
+    user: User, state: ChatState, chat_home: Path
+) -> None:
+    folder = own_folder("viewer")
+    folder.mkdir(parents=True)
+    get_volume_store().add(
+        "user:volume:mine", label="My viewer folder", description="", location=folder
+    )  # the user, in the Volumes editor
+    bus, _ = await open_editors(user, state, make_context(state, None), AgentsEditor)
+    _menu(user, "agent-menu-viewer").open()
+    await user.should_see(marker="agent-volume-viewer")
+    await user.should_see("Its folder is the volume My viewer folder")
+    await user.should_not_see(marker="agent-make-volume-viewer")
+    get_volume_store().remove("user:volume:mine")
+    await user.should_see(marker="agent-volume-viewer")  # nothing redraws without the signal
+    bus.broadcast(VolumesChanged())
+    _menu(user, "agent-menu-viewer").open()  # the redraw drew a new menu
+    await user.should_see(marker="agent-make-volume-viewer")
+    await user.should_not_see(marker="agent-volume-viewer")
+    state.delete_profile("viewer")
+    assert folder.is_dir()  # deleting the agent leaves its folder
+
+
+def test_a_folder_volume_is_found_by_its_location_its_suggested_name_first(chat_home: Path) -> None:
+    profile = scripted_profile(name="viewer")
+    folder = own_folder("viewer")
+    folder.mkdir(parents=True)
+    assert folder_volume(profile) is None
+    store = get_volume_store()
+    store.add("user:volume:other", label="Other", description="", location=folder)
+    store.add("user:volume:agent-viewer", label="Agent", description="", location=folder)
+    found = folder_volume(profile)
+    assert found is not None and found.key == "user:volume:agent-viewer"
+    store.update("user:volume:agent-viewer", location=chat_home / "elsewhere")
+    found = folder_volume(profile)
+    assert found is not None and found.key == "user:volume:other"
+    store.remove("user:volume:other")
+    assert folder_volume(profile) is None  # moved away or deleted: no longer the agent's folder
 
 
 def _menu(user: User, mark: str) -> ui.menu:

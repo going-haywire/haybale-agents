@@ -17,7 +17,10 @@ each program's own version and sign-in commands, with a timeout, off the UI. Pic
 program opens its settings: *Sandboxed* or *Open*, *Starts in* (Open only), the
 principal (*Studio tools access level*) and *Who may chat with it*. An Open agent is
 added or saved only with an `admin` principal. *Edit* in a row's ⋮ menu opens straight
-on the settings; *Delete* there asks first.
+on the settings; *Delete* there asks first. For an agent that starts in its own folder,
+*Make its folder a volume* there opens the Volumes editor's *Add a volume* dialog filled
+in (``RevealAddVolume``); the user adds the volume or cancels. Once a volume points at
+the folder the menu names it instead, and redraws on ``VolumesChanged``.
 
 The LLM endpoints sit below the agents, under a header bar of their own; the line
 between them can be dragged. Their *Add* is a wizard: a server (an OpenAI-compatible

@@ -18,10 +18,14 @@ The studio's own tools are the same everywhere: the bridge, capped by the princi
 Each agent has a folder of its own, `~/.haywire/db/haybale_agents/volumes/<name>`, made when
 it starts (again, if someone removed it). A sandboxed agent always starts there. It is a
 plain folder, not a volume: the Volumes editor does not show it. To see it there, or to
-point something else at it, add a volume in the Volumes editor with the folder as its
-location. That volume is yours: you rename, move or delete it like any other, and deleting
-the agent leaves it alone. The agent keeps starting in its own folder; to start an Open
-agent in the volume instead, choose the volume in *Starts in*.
+point something else at it, choose **Make its folder a volume** in the agent's menu (⋮ on its
+row). The Volumes editor comes to the front with its *Add a volume* dialog filled in (the
+name `agent-<name>`, a label and the folder as its location); change what you like, then
+press *Add*, or *Cancel*. You can also add the volume by hand in the Volumes editor, with the
+folder as its location. Once a volume points at the folder, the menu says *Its folder is the
+volume …* instead. That volume is yours: you rename, move or delete it like any other, and
+deleting the agent leaves it alone. The agent keeps starting in its own folder; to start an
+Open agent in the volume instead, choose the volume in *Starts in*.
 
 ## Sandboxed
 
