@@ -146,7 +146,7 @@ def test_ask_through_an_agent_program(graph: Any, chat_home: Path) -> None:
     node.worker(_context(), prompt="the prompt")
 
     assert node.ports["text"].get_value() == "SYSTEM the prompt"
-    assert _warnings(node) == ["Temperature and Max tokens do not reach an agent; it answers with its own"]
+    assert _warnings(node) == ["Max tokens: Sub does not support it, so it is not sent"]
 
 
 def test_a_chat_agent_is_a_node_error_never_a_fallback(graph: Any, chat_home: Path) -> None:
@@ -349,3 +349,93 @@ def test_a_chunk_event_connects_only_to_stream_llm(graph: Any) -> None:
 
     edge = graph.create_edge_wrapper(event.node_id, "listen_callback", ask.node_id, "prompt")
     assert edge is None or not edge.state.is_valid()
+
+
+# --- What the endpoint supports ------------------------------------------------------------------
+
+
+def _with_features(fake_openai: Any, *features: tuple[str, bool]) -> None:
+    save_endpoint(
+        LlmEndpoint("fake", "Fake", fake_openai.base_url, "fake-model", timeout_s=5, features=features),
+        profiles_path(),
+    )
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_a_setting_the_endpoint_does_not_support_is_left_out_with_a_warning(
+    graph: Any, chat_home: Path, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    _with_features(fake_openai, ("temperature", False), ("max_tokens", True))
+    node = _node(graph, *module)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.settings.max_tokens = 40
+
+    node.worker(_context(), prompt="Q")
+
+    body = fake_openai.requests[-1]["body"]
+    assert "temperature" not in body and body["max_tokens"] == 40  # the call still runs
+    assert node.ports["text"].get_value() == "Hello"
+    assert _warnings(node) == ["Temperature: Fake does not support it, so it is not sent"]
+
+
+def test_a_refused_unknown_setting_is_named_with_where_to_mark_it(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.settings.max_tokens = 40
+    fake_openai.reply = Reply(
+        status=400, body={"error": {"message": "Unsupported parameter: 'temperature'"}}
+    )
+
+    with pytest.raises(LlmError) as raised:
+        node.worker(_context(), prompt="Q")
+
+    message = str(raised.value)
+    assert message.startswith("Temperature: Fake refused the request (Unsupported parameter: 'temperature')")
+    assert "Agents editor → LLM endpoints → Fake → Edit → Features" in message
+
+
+def test_a_refusal_that_names_nothing_names_every_unknown_setting_sent(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("temperature", True))
+    node = _node(graph, *STREAM)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.settings.max_tokens = 40
+    fake_openai.reply = Reply(status=422, body={"detail": "bad request"})
+
+    with pytest.raises(LlmError, match=r"^Max tokens: Fake refused the request \(bad request\)\. If it"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_a_refusal_without_an_unknown_setting_stays_the_servers_error(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("temperature", True))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    fake_openai.reply = Reply(status=400, body={"error": {"message": "prompt too long"}})
+
+    with pytest.raises(LlmError, match=r"^fake: .*HTTP 400.*prompt too long"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_marking_a_setting_not_supported_asks_again_without_it(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.worker(_context(), prompt="Q")
+    assert fake_openai.requests[-1]["body"]["temperature"] == 0.3
+
+    _with_features(fake_openai, ("temperature", False))
+    node.worker(_context(), prompt="Q")
+
+    posts = [r for r in fake_openai.requests if r["method"] == "POST"]
+    assert len(posts) == 2 and "temperature" not in posts[-1]["body"]

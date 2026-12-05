@@ -9,6 +9,7 @@ from typing import Any
 from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget, bag, node
 
 from haybale_agents.llm.backend import Cancelled, open_backend
+from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.node_support import (
     LlmCallSettings,
     LlmProgress,
@@ -61,8 +62,14 @@ class AskLlmNode(BaseNode):
     - `System` (a setting): instructions the model reads first. Promote it to an inlet to
       feed it from the graph, to an outlet to pass it on, or to the card.
     - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
-      at `Max tokens` shows a warning on the card. An agent program takes neither (the card says
-      so when one is set); it gets `System` as the first part of the prompt.
+      at `Max tokens` shows a warning on the card. An agent program gets `System` as the
+      first part of the prompt.
+
+    Each endpoint knows which of these settings it supports (*Features* in its Edit form in
+    the Agents editor). A setting it does not support is left out of the request, with a
+    warning on the card, and the call still runs; an agent program never takes Temperature
+    or Max tokens. A setting whose support is unknown is sent: if the server refuses the
+    request, the error names the setting and where to mark it.
 
     Without an endpoint picked, the node asks nothing and says so on its card.
 
@@ -108,7 +115,7 @@ class AskLlmNode(BaseNode):
             return None
         request = request_of(self.settings, prompt)
         backend = open_backend(name)
-        key = _answer_key(name, backend.identity, request)
+        key = _answer_key(name, backend.identity, check_request(backend.endpoint, request).request)
         if getattr(self.store, "answer_key", None) == key:
             self.out("text", getattr(self.store, "answer", ""))
             return None

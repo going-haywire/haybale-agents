@@ -23,7 +23,16 @@ from haywire.api import (
 )
 
 from haybale_agents.chat.profiles import ProfileError
-from haybale_agents.llm.backend import ADD_HINT, TextBackend, TextRequest, TextResult, open_backend
+from haybale_agents.llm.backend import (
+    ADD_HINT,
+    LlmError,
+    Refused,
+    TextBackend,
+    TextRequest,
+    TextResult,
+    open_backend,
+)
+from haybale_agents.llm.capabilities import check_request, refusal_text
 from haybale_agents.llm.endpoints import load_endpoints
 
 KIND = "llm"
@@ -131,11 +140,16 @@ def call(
 ) -> TextResult:
     """Answer ``request`` through endpoint ``name`` with ``node``'s progress bar and warnings.
 
+    A setting the endpoint does not support is left out, with a warning on the card
+    (``llm.capabilities``); the call still runs.
+
     Raises:
         Cancelled: The graph is stopping.
-        LlmError: The endpoint is missing or the call failed; the node shows why.
+        LlmError: The endpoint is missing or the call failed; the node shows why. A refusal
+            of a request that carried a setting of unknown support names that setting.
     """
     backend = backend if backend is not None else open_backend(name)
+    checked = check_request(backend.endpoint, request)
     received = 0
     shown = 0.0
 
@@ -151,8 +165,15 @@ def call(
             if on_text is not None:
                 on_text(piece)
 
-        result = backend.complete(request, cancel=getattr(context, "cancel", None), on_text=take)
-    notes = [NodeWarning(note, source_version=None, kind=KIND) for note in result.notes]
+        try:
+            result = backend.complete(checked.request, cancel=getattr(context, "cancel", None), on_text=take)
+        except Refused as exc:
+            named = refusal_text(backend.endpoint, checked.unknown, exc.reason)
+            if named is None:
+                raise
+            raise LlmError(named) from exc
+    texts = [*checked.warnings, *result.notes]
+    notes = [NodeWarning(note, source_version=None, kind=KIND) for note in texts]
     if result.cut_off:
         notes.append(NodeWarning("The answer was cut off at Max tokens", source_version=None, kind=KIND))
     node.wrapper.replace_warnings(KIND, notes)

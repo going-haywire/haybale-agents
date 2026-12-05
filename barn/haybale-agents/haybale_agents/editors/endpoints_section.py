@@ -8,6 +8,10 @@ API) goes straight to its form; an **agent program** lists the programs Haywire 
 recipe for, found on this machine as *Add an agent* finds them (``chat.harnesses``), and
 picking one opens its form. That form starts the program once, with no prompt, to offer
 the models it has as a menu (``LlmState.probe_agent``). *Edit* opens a row's form directly.
+
+Both forms end with the endpoint's *Features* (``editors.features_block``): filled from the
+agent's start, or from the server's own API once the model is set (``LlmState.detect_features``),
+and corrected by the owner. Each row shows them in one line.
 """
 
 from __future__ import annotations
@@ -23,8 +27,10 @@ from haybale_agents.chat.harnesses import FOUND, HARNESSES, MISSING, Finding, fi
 from haybale_agents.chat.profiles import AgentProfile, ProfileError
 from haybale_agents.chat.recipes import RECIPES
 from haybale_agents.chat.session import ModelChoice
+from haybale_agents.editors.features_block import FeaturesBlock
 from haybale_agents.editors.scroll import filling_scroll_area
 from haybale_agents.llm.backend import LlmError
+from haybale_agents.llm.capabilities import FEATURES
 from haybale_agents.llm.endpoints import DEFAULT_TIMEOUT_S, LlmEndpoint
 from haybale_agents.states.llm_state import LlmState
 from haywire.api.workbench import confirm_modal, hui
@@ -69,6 +75,7 @@ class EndpointsSection:
         """The endpoints whose *Try* runs now."""
         self._search: asyncio.Task[None] | None = None
         self._probe: asyncio.Task[None] | None = None
+        self._detect: asyncio.Task[None] | None = None
 
     def _state(self) -> LlmState | None:
         context = self.editor._context
@@ -124,6 +131,7 @@ class EndpointsSection:
                 f"endpoint-about-{name}"
             )
             hui.hint(details_text(endpoint)).classes("truncate w-full")
+            hui.hint(features_text(endpoint)).classes("truncate w-full").mark(f"endpoint-features-{name}")
 
     def _try(self, endpoint: LlmEndpoint) -> None:
         """Try the endpoint off the UI; its outcome shows as a notification, not in the row."""
@@ -187,11 +195,12 @@ class EndpointsSection:
 
     def cancel_tasks(self) -> None:
         """Stop a running program search or model read."""
-        for task in (self._search, self._probe):
+        for task in (self._search, self._probe, self._detect):
             if task is not None and not task.done():
                 task.cancel()
         self._search = None
         self._probe = None
+        self._detect = None
 
     def _draw_kinds(self, dialog: ui.dialog, body: ui.element) -> None:
         """Step 1: a server, or an agent program."""
@@ -347,13 +356,49 @@ class EndpointsSection:
             key_env.mark("endpoint-dialog-key-env")
             hui.hint(KEY_HINT)
             timeout = self._timeout_field(endpoint, "Timeout: seconds without new text")
+            features = FeaturesBlock(
+                endpoint if endpoint is not None else LlmEndpoint(name="", label=""), agent=False
+            )
             error = self._error_label()
+            read_for: list[tuple[str, str]] = [(endpoint.base_url, endpoint.model) if endpoint else ("", "")]
+
+            def read_features(force: bool = False) -> None:
+                state = self._state()
+                url, model_name = (base_url.value or "").strip().rstrip("/"), (model.value or "").strip()
+                if state is None or not self._admin() or not url or not model_name:
+                    return
+                if not force and read_for[0] == (url, model_name):
+                    return
+                read_for[0] = (url, model_name)
+                if self._detect is not None and not self._detect.done():
+                    self._detect.cancel()
+                features.say(f"Reading what {model_name} supports …")
+                probe_with = LlmEndpoint(
+                    name=_name_of(name, endpoint) or "new",
+                    label="",
+                    base_url=url,
+                    model=model_name,
+                    key_env=(key_env.value or "").strip() or None,
+                )
+
+                async def run() -> None:
+                    detection = await state.detect_features(probe_with)
+                    if not features.source.is_deleted:
+                        features.detected(detection)
+
+                self._detect = background_tasks.create(run(), name="haybale-agents features")
+
+            base_url.on("blur", lambda: read_features())
+            model.on("blur", lambda: read_features())
+            if features.again is not None:
+                features.again.on("click", lambda: read_features(force=True))
 
             def save() -> None:
                 seconds = _seconds(timeout, error)
                 if seconds is None:
                     return
                 endpoint_name = _name_of(name, endpoint)
+                values, owner = features.result()
                 written = LlmEndpoint(
                     name=endpoint_name,
                     label=(label.value or "").strip() or endpoint_name,
@@ -361,6 +406,8 @@ class EndpointsSection:
                     model=(model.value or "").strip(),
                     key_env=(key_env.value or "").strip() or None,
                     timeout_s=seconds,
+                    features=values,
+                    owner=owner,
                 )
                 self._save(dialog, error, written, new=new)
 
@@ -411,6 +458,7 @@ class EndpointsSection:
                 ).props('autocomplete="off"')
                 env.mark("endpoint-dialog-env")
                 timeout = self._timeout_field(endpoint, "Timeout: seconds without a word from the agent")
+            features = FeaturesBlock(endpoint, agent=True, read_again=False)
             error = self._error_label()
 
             def current(model_value: str = "") -> LlmEndpoint:
@@ -450,6 +498,7 @@ class EndpointsSection:
                     if model.is_deleted:
                         return
                     _offer_models(model, probe.models)
+                    features.detected(probe.features)
                     line = f"{probe.agent}: "
                     line += models_text(probe.models)
                     if not probe.checked:
@@ -462,7 +511,10 @@ class EndpointsSection:
                 seconds = _seconds(timeout, error)
                 if seconds is None:
                     return
-                written = dataclasses.replace(current(str(model.value or "").strip()), timeout_s=seconds)
+                values, owner = features.result()
+                written = dataclasses.replace(
+                    current(str(model.value or "").strip()), timeout_s=seconds, features=values, owner=owner
+                )
                 self._save(dialog, error, written, new=new)
 
             self._actions(dialog, endpoint if not new else None, save, new=new)
@@ -564,6 +616,21 @@ def details_text(endpoint: LlmEndpoint) -> str:
         return f"{endpoint.name} · {passes} · timeout {endpoint.timeout_s:g} s"
     key = f"key from ${endpoint.key_env}" if endpoint.key_env else "no key"
     return f"{endpoint.name} · {key} · timeout {endpoint.timeout_s:g} s"
+
+
+def features_text(endpoint: LlmEndpoint) -> str:
+    """Return a row's third line: what the endpoint supports, what not, and how many are unknown."""
+    supported = [f.label for f in FEATURES if endpoint.supports(f.key) is True]
+    not_supported = [f.label for f in FEATURES if endpoint.supports(f.key) is False]
+    unknown = len(FEATURES) - len(supported) - len(not_supported)
+    parts = []
+    if supported:
+        parts.append(f"Supported: {', '.join(supported)}")
+    if not_supported:
+        parts.append(f"Not supported: {', '.join(not_supported)}")
+    if unknown:
+        parts.append(f"{unknown} unknown" if parts else "Features: all unknown")
+    return " · ".join(parts)
 
 
 def models_text(models: ModelChoice | None) -> str:

@@ -25,6 +25,20 @@ the user's own settings for it (``llm.agent_backend``)::
     env = ["ANTHROPIC_API_KEY"]  # names of variables passed through from the studio
     timeout_s = 120              # seconds without any word from the agent before the call fails
 
+**What it supports**: either kind may carry a feature table (``llm.capabilities``). Each
+feature is ``true`` (supported) or ``false`` (not supported); one left out is unknown, and
+an endpoint without the table has every feature unknown. ``owner`` names the values the
+owner set, which the editor's detection leaves alone::
+
+    [endpoints.qwen-local.features]
+    temperature = true
+    image_input = false
+    owner = ["image_input"]
+
+The features are ``temperature``, ``max_tokens``, ``seed``, ``stop``, ``reasoning_effort``,
+``structured_output``, ``image_input`` and ``embeddings``. A name this version does not know
+is kept and ignored, so a file written by a newer version still loads.
+
 The file holds the *name* of a variable with a key, never the key: the studio reads the
 variable from its own environment at each call. No agent, chat or endpoint, is started
 with a server's key (it may not pass it through), and a key is never sent over plain
@@ -47,14 +61,15 @@ import tomlkit
 
 from haybale_agents.chat import profiles
 from haybale_agents.chat.profiles import ProfileError
+from haybale_agents.llm.capabilities import AGENT_FIXED
 
 DEFAULT_TIMEOUT_S = 120.0
 MAX_TIMEOUT_S = 3600.0
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SERVER_KEYS = {"label", "base_url", "model", "key_env", "timeout_s"}
-_AGENT_KEYS = {"label", "program", "model", "path", "env", "timeout_s"}
+_SERVER_KEYS = {"label", "base_url", "model", "key_env", "timeout_s", "features"}
+_AGENT_KEYS = {"label", "program", "model", "path", "env", "timeout_s", "features"}
 
 
 @dataclass(frozen=True)
@@ -80,6 +95,20 @@ class LlmEndpoint:
     """An agent program's executable, when it is installed outside ``PATH``."""
     env: tuple[str, ...] = ()
     """An agent program's variables, passed from the studio's environment by name."""
+    features: tuple[tuple[str, bool], ...] = ()
+    """The feature table (``llm.capabilities``): a value per feature known, in the file's order.
+    A feature left out is unknown."""
+    owner: tuple[str, ...] = ()
+    """The features whose value the owner set; detection leaves them alone."""
+
+    def supports(self, key: str) -> bool | None:
+        """Return whether the endpoint supports feature ``key``; ``None``: unknown.
+
+        An agent program never supports what the agent protocol cannot carry, whatever its table says.
+        """
+        if self.is_agent and key in AGENT_FIXED:
+            return False
+        return dict(self.features).get(key)
 
     @property
     def is_agent(self) -> bool:
@@ -188,7 +217,9 @@ def save_endpoint(endpoint: LlmEndpoint, path: Path | None = None, *, new: bool 
             if key not in values:
                 del entry[key]
         for key, value in values.items():
-            if entry.get(key) != value:
+            if key == "features":
+                entry[key] = _features_table(value)
+            elif entry.get(key) != value:
                 entry[key] = value
         profiles.replace_checked(path, doc)
 
@@ -229,7 +260,38 @@ def _table(endpoint: LlmEndpoint) -> dict[str, Any]:
     if endpoint.timeout_s != DEFAULT_TIMEOUT_S:
         timeout = endpoint.timeout_s
         table["timeout_s"] = int(timeout) if float(timeout).is_integer() else timeout
+    if endpoint.features or endpoint.owner:
+        features: dict[str, Any] = dict(endpoint.features)
+        if endpoint.owner:
+            features["owner"] = list(endpoint.owner)
+        table["features"] = features
     return table
+
+
+def _features_table(values: dict[str, Any]) -> Any:
+    """Return the feature table as a TOML sub-table: ``[endpoints.<name>.features]``."""
+    table = tomlkit.table()
+    for key, value in values.items():
+        table[key] = value
+    return table
+
+
+def _features(table: dict[str, Any], where: str) -> tuple[tuple[tuple[str, bool], ...], tuple[str, ...]]:
+    """Return the feature table's values and the owner's names, checked."""
+    raw = table.get("features", {})
+    if not isinstance(raw, dict):
+        raise ProfileError(f"{where}: 'features' must be a table of feature = true or false")
+    values: list[tuple[str, bool]] = []
+    for key, value in raw.items():
+        if key == "owner":
+            continue
+        if not isinstance(value, bool):
+            raise ProfileError(f"{where}: features.{key} must be true or false (leave it out for unknown)")
+        values.append((str(key), value))
+    owner = raw.get("owner", [])
+    if not isinstance(owner, list) or not all(isinstance(item, str) for item in owner):
+        raise ProfileError(f"{where}: features.owner must be a list of feature names")
+    return tuple(values), tuple(dict.fromkeys(owner))
 
 
 def _endpoint(name: str, table: object) -> LlmEndpoint:
@@ -269,6 +331,7 @@ def _endpoint(name: str, table: object) -> LlmEndpoint:
             "or leave 'key_env' out for a server that needs no key"
         )
     timeout = _timeout(table, where)
+    features, owner = _features(table, where)
     return LlmEndpoint(
         name=name,
         label=label.strip(),
@@ -276,6 +339,8 @@ def _endpoint(name: str, table: object) -> LlmEndpoint:
         model=model.strip(),
         key_env=key_env or None,
         timeout_s=float(timeout),
+        features=features,
+        owner=owner,
     )
 
 
@@ -320,6 +385,7 @@ def _agent_endpoint(name: str, table: dict[str, Any], where: str) -> LlmEndpoint
             f"{where}: Haywire's {recipe.label} recipe sets {', '.join(reserved)} itself; "
             "the endpoint cannot pass it through"
         )
+    features, owner = _features(table, where)
     return LlmEndpoint(
         name=name,
         label=label.strip(),
@@ -328,4 +394,6 @@ def _agent_endpoint(name: str, table: dict[str, Any], where: str) -> LlmEndpoint
         program=program,
         path=path,
         env=tuple(env),
+        features=features,
+        owner=owner,
     )

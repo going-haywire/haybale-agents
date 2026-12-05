@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 
 from haybale_agents.chat.profiles import profiles_path
 from haybale_agents.chat.signals import ProfilesChanged
 from haybale_agents.llm.agent_backend import AgentBackend, AgentProbe
 from haybale_agents.llm.backend import Cancelled, LlmError
+from haybale_agents.llm.capabilities import Detection, detect_server
 from haybale_agents.llm.client import HttpEndpointBackend
 from haybale_agents.llm.endpoints import (
     LlmEndpoint,
@@ -122,6 +124,15 @@ class LlmState(AppState):
             return await asyncio.to_thread(backend.probe)
         except Cancelled:
             raise LlmError(f"{endpoint.name}: cancelled") from None
+
+    async def detect_features(self, endpoint: LlmEndpoint) -> Detection:
+        """Ask server ``endpoint``'s own API what its model supports, off the event loop; it costs no tokens.
+
+        A server that tells nothing gives an empty detection, never an error. An agent
+        program's features come with :meth:`probe_agent`.
+        """
+        key = os.environ.get(endpoint.key_env, "") if endpoint.key_env else None
+        return await asyncio.to_thread(detect_server, endpoint, key or None)
 
     def _emit(self) -> None:
         # Only a container-built state has a dispatcher; a state built alone (tests) stays silent.
