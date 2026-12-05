@@ -40,6 +40,11 @@ def state(chat_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> C
     return make_state(tmp_path, ONE_AGENT, monkeypatch)
 
 
+async def _notified(user: User, text: str) -> None:
+    """Wait until a notification contains ``text``: *Try* shows its outcome so, not in the row."""
+    await until(lambda: any(text in message for message in user.notify.messages))
+
+
 def _endpoints(state: ChatState) -> list[LlmEndpoint]:
     return load_endpoints(state.profiles_path)
 
@@ -127,9 +132,9 @@ async def test_try_says_whether_the_model_is_listed(user: User, state: ChatState
     await open_editors(user, state, make_context(state, None), AgentsEditor)
 
     user.find(marker="endpoint-try-fake").click()
-    await user.should_see(marker="endpoint-tried-fake", content="reachable; fake-model is listed")
+    await _notified(user, "reachable; fake-model is listed")
     user.find(marker="endpoint-try-typo").click()
-    await user.should_see(marker="endpoint-tried-typo", content="fake-modle is not listed")
+    await _notified(user, "fake-modle is not listed")
 
 
 @pytest.mark.anyio
@@ -141,12 +146,12 @@ async def test_try_shows_why_it_failed(user: User, state: ChatState, fake_openai
     await open_editors(user, state, context, AgentsEditor)
 
     user.find(marker="endpoint-try-fake").click()
-    await user.should_see(marker="endpoint-tried-fake", content="FAKE_KEY_UNSET is not set")
+    await _notified(user, "FAKE_KEY_UNSET is not set")
 
     fake_openai.reply = Reply(status=500, body={"error": {"message": "boom"}})
     context.app_data[LlmState].save_endpoint(LlmEndpoint("fake", "Fake", fake_openai.base_url, "m"))
     user.find(marker="endpoint-try-fake").click()
-    await user.should_see(marker="endpoint-tried-fake", content="HTTP 500")
+    await _notified(user, "HTTP 500")
 
 
 @pytest.mark.anyio
@@ -220,10 +225,7 @@ async def test_try_starts_an_agent_program_without_a_prompt(
 
     await user.should_see(marker="endpoint-where-sub", content="agent program")
     user.find(marker="endpoint-try-sub").click()
-    await user.should_see(
-        marker="endpoint-tried-sub",
-        content="Scripted agent 1.0 started and opened a session; it answers with Model big",
-        retries=100,
-    )
+    await _notified(user, "Sub: Scripted agent 1.0 started and opened a session; it answers with Model big")
+    await user.should_not_see(marker="endpoint-tried-sub")  # never in the row
     user.find(marker="endpoint-try-gone").click()
-    await user.should_see(marker="endpoint-tried-gone", content="does not offer the model huge", retries=100)
+    await _notified(user, "does not offer the model huge")

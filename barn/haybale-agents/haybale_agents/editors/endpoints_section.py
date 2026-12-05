@@ -65,8 +65,8 @@ class EndpointsSection:
 
     def __init__(self, editor: AgentsEditor) -> None:
         self.editor = editor
-        self._tries: dict[str, tuple[str, bool]] = {}
-        """The last *Try* per endpoint: its outcome in words, and whether it worked."""
+        self._trying: set[str] = set()
+        """The endpoints whose *Try* runs now."""
         self._search: asyncio.Task[None] | None = None
         self._probe: asyncio.Task[None] | None = None
 
@@ -89,10 +89,6 @@ class EndpointsSection:
             hui.icon_action(hui.icon.add, tooltip="Add an LLM endpoint", on_click=self._open_add).mark(
                 "endpoint-add"
             )
-        names = {endpoint.name for endpoint in endpoints}
-        for name in list(self._tries):
-            if name not in names:
-                del self._tries[name]
         with filling_scroll_area(), ui.column().classes("w-full gap-0 p-1"):
             if not endpoints:
                 hui.hint(ENDPOINTS_HINT).classes("w-full px-2").mark("endpoints-none")
@@ -128,28 +124,33 @@ class EndpointsSection:
                 f"endpoint-about-{name}"
             )
             hui.hint(details_text(endpoint)).classes("truncate w-full")
-            outcome = self._tries.get(name)
-            if outcome is not None:
-                text, worked = outcome
-                line = hui.hint(text).classes("w-full").mark(f"endpoint-tried-{name}")
-                if not worked:
-                    line.style("color: var(--hw-warning) !important;")
 
     def _try(self, endpoint: LlmEndpoint) -> None:
-        """Try the endpoint off the UI; the row shows the outcome."""
+        """Try the endpoint off the UI; its outcome shows as a notification, not in the row."""
         state = self._state()
-        if state is None or not self._admin():
+        if state is None or not self._admin() or endpoint.name in self._trying:
             return
-        self._tries[endpoint.name] = ("trying …", True)
-        self.editor.wrapper.redraw()
+        self._trying.add(endpoint.name)
+        client = ui.context.client
+        ui.notify(f"Trying {endpoint.label} …", type="ongoing", timeout=2000)
 
         async def run() -> None:
             try:
-                outcome = (await state.try_endpoint(endpoint), True)
+                text, worked = await state.try_endpoint(endpoint), True
             except LlmError as exc:
-                outcome = (str(exc), False)
-            self._tries[endpoint.name] = outcome
-            self.editor.wrapper.redraw()
+                text, worked = str(exc), False
+            finally:
+                self._trying.discard(endpoint.name)
+            if client.id not in client.instances:
+                return  # the page is gone
+            with client:
+                ui.notify(
+                    f"{endpoint.label}: {text}",
+                    type="positive" if worked else "warning",
+                    multi_line=True,
+                    close_button=not worked,
+                    timeout=5000 if worked else 0,
+                )
 
         background_tasks.create(run(), name=f"haybale-agents try {endpoint.name}")
 
@@ -511,7 +512,6 @@ class EndpointsSection:
         except ProfileError as exc:
             _show(error, str(exc))
             return
-        self._tries.pop(endpoint.name, None)
         self.cancel_tasks()
         if not dialog.is_deleted:
             dialog.close()
