@@ -24,7 +24,9 @@ only through the Farmhand bridge, as an agent principal you create for it.
   editor.
 - **LLM endpoints and nodes**: *Ask LLM*, *Stream LLM* and *LLM Chunk Event* call any
   OpenAI-compatible endpoint from a graph, a hosted API or a local server such as Ollama.
-  The endpoints are set in the Agents editor.
+  The endpoints are set in the Agents editor. An endpoint can also be an *agent program*,
+  so a Claude Code or Codex subscription serves a graph: it starts sandboxed, with no MCP
+  servers and none of your own settings for it, and cannot reach the studio.
 
 ## What an agent may do
 
@@ -90,7 +92,7 @@ Chat with AI agents that work in the studio, and LLM nodes for your graphs
 - **Chat** — The chats with agents: each agent process, its session and its transcript
 - **Chat view** — The chat this session's chat editor shows
 - **Guide view** — The page of the agents guide this session's Guide editor shows
-- **LLM endpoints** — The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
+- **LLM endpoints** — The LLM endpoints the LLM nodes call, servers and agent programs: the profiles file's [endpoints] tables
 
 ## Editors
 - **Agents** — The agents this studio can start, and as whom

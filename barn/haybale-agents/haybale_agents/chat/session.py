@@ -168,8 +168,39 @@ class ChatBusy(RuntimeError):
     """The chat cannot take this now: it is not started, or a turn is running."""
 
 
-class _StartError(Exception):
+class StartError(Exception):
     """Starting the agent failed for a reason the user can act on."""
+
+
+# -- notifications the client does not know ----------------------------------
+
+METHOD_NOT_FOUND = -32601
+
+
+class _UnknownNotifications(logging.Filter):
+    """Drop the SDK's error for a notification no client method handles; log it at debug.
+
+    An agent may send notifications beyond the stable protocol (claude-agent-acp's
+    ``auth/status_update``). JSON-RPC says to ignore an unknown notification, but the SDK
+    logs each one as an error with a traceback, which reads as a failure.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if (
+            str(record.msg).startswith("Unhandled error while handling notification")
+            and isinstance(exc, RequestError)
+            and exc.code == METHOD_NOT_FOUND
+        ):
+            logger.debug("an agent sent a notification no client method handles: %s", record.args)
+            return False
+        return True
+
+
+_ACP_LOGGER = logging.getLogger("acp.connection")
+for _old in [f for f in _ACP_LOGGER.filters if type(f).__name__ == "_UnknownNotifications"]:
+    _ACP_LOGGER.removeFilter(_old)  # a hot reload's earlier class
+_ACP_LOGGER.addFilter(_UnknownNotifications())
 
 
 # -- processes --------------------------------------------------------------
@@ -227,7 +258,7 @@ def bridge_command(project_root: Path, principal: str) -> list[str]:
     outlives the environment's folder.
 
     Raises:
-        _StartError: If neither is available.
+        StartError: If neither is available.
     """
     args = ["farmhand", "bridge", "--project", str(project_root), "--principal", principal]
     uv = shutil.which("uv")
@@ -235,10 +266,72 @@ def bridge_command(project_root: Path, principal: str) -> list[str]:
         return [uv, "--directory", str(project_root), "run", "--frozen", "--quiet", "haywire", *args]
     if Path(sys.executable).is_file():
         return [sys.executable, "-m", "haywire_studio", *args]
-    raise _StartError(
+    raise StartError(
         "Found no way to start the Farmhand bridge: the project has no pyproject.toml or uv is not "
         f"on the studio's PATH, and the studio's interpreter {sys.executable} is gone."
     )
+
+
+def program_command(profile: AgentProfile) -> list[str]:
+    """Return the command line that starts ``profile``'s program, its executable found on ``PATH``.
+
+    Raises:
+        StartError: If Haywire has no recipe for its program, or the executable is not on ``PATH``.
+    """
+    command = list(profile.argv)
+    if not command:
+        raise StartError(f"Haywire has no recipe for the program {profile.program!r}.")
+    found = shutil.which(command[0])
+    if found is None:
+        raise StartError(f"{command[0]!r} is not on the studio's PATH.")
+    command[0] = found
+    return command
+
+
+def program_environment(profile: AgentProfile) -> tuple[dict[str, str], list[str]]:
+    """Return the environment ``profile``'s program starts with, and the named variables the studio lacks.
+
+    The SDK's trimmed set (``HOME``, ``PATH``, ``USER``…), the variables the profile
+    names, and a sandboxed profile's recipe variables. Nothing else of the studio's.
+
+    Raises:
+        StartError: If the recipe cannot be prepared.
+    """
+    env = default_environment()
+    missing = []
+    for name in profile.env:
+        value = os.environ.get(name)
+        if value is None:
+            missing.append(name)
+        else:
+            env[name] = value
+    recipe = recipe_for(profile)
+    if recipe is not None:
+        try:
+            env.update(recipe.environment(profile))
+        except OSError as exc:
+            raise StartError(f"Haywire's {recipe.label} recipe could not be prepared: {exc}") from exc
+    return env, missing
+
+
+def session_meta(profile: AgentProfile) -> dict[str, Any]:
+    """Return the ``_meta`` of every request that opens a session for ``profile``: its recipe's, if any."""
+    recipe = recipe_for(profile)
+    return dict(recipe.meta) if recipe is not None else {}
+
+
+def own_folder_made(profile: AgentProfile) -> Path:
+    """Return ``profile``'s own folder, made if missing.
+
+    Raises:
+        StartError: If it cannot be made.
+    """
+    folder = own_folder(profile.name)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)  # again, if someone removed it
+    except OSError as exc:
+        raise StartError(f"The agent's own folder {folder} cannot be made: {exc}") from exc
+    return folder
 
 
 def _content_text(content: Any) -> str:
@@ -530,7 +623,7 @@ class Chat:
             await self._start()
             if then_send and self.status == READY:
                 self.send(then_send, by=by)
-        except _StartError as exc:
+        except StartError as exc:
             await self._fail(str(exc))
         except (ConnectionError, OSError, RequestError) as exc:
             await self._fail(f"The agent did not start: {exc}")
@@ -544,7 +637,7 @@ class Chat:
     async def _start(self) -> None:
         problem = principal_problem(self.profile, read_principals())
         if problem is not None:
-            raise _StartError(problem)
+            raise StartError(problem)
         command = self._command()
         cwd = self._starting_folder()
         bridge = self._bridge_server()
@@ -593,7 +686,7 @@ class Chat:
             self._start_timeout,
         )
         if init.protocol_version != PROTOCOL_VERSION:
-            raise _StartError(
+            raise StartError(
                 f"The agent speaks ACP version {init.protocol_version}; this studio speaks {PROTOCOL_VERSION}."
             )
         info = init.agent_info
@@ -602,7 +695,7 @@ class Chat:
         identity = info.name if info is not None else None
         if recipe is not None and not recipe.locks(identity):
             started = f"{info.title or info.name}" if info is not None else "an agent that gives no name"
-            raise _StartError(
+            raise StartError(
                 f"This command started {started}, not {recipe.label}: Haywire's {recipe.label} "
                 f"recipe would turn nothing off, so it cannot be sandboxed. Point its path at "
                 f"{recipe.label}'s {recipe.command[0]}, or make the agent Open."
@@ -617,15 +710,15 @@ class Chat:
             except RequestError as exc:
                 if exc.code == AUTH_REQUIRED:
                     methods = ", ".join(m.name for m in init.auth_methods or []) or "its own login"
-                    raise _StartError(
+                    raise StartError(
                         f"{self.profile.label} wants you to sign in first ({methods}). "
                         "Sign in with the agent in a terminal, then start it again."
                     ) from exc
-                raise _StartError(f"The agent refused to open a session: {exc}") from exc
+                raise StartError(f"The agent refused to open a session: {exc}") from exc
             session_id = session.session_id
             self.model = model_choice(session.config_options)
         if names_session and not await self._name_session(conn, session_id):
-            raise _StartError(
+            raise StartError(
                 f"{self.profile.label} did not take a title for the conversation, so it would name "
                 "it itself, in a side thread with your own settings for it, shell included: the "
                 "recipe does not reach that thread. Update it, or make the agent Open."
@@ -798,38 +891,26 @@ class Chat:
         return conversation is not None and conversation.said_anything
 
     def _command(self) -> list[str]:
-        command = list(self.profile.argv)
-        if not command:
-            raise _StartError(f"Haywire has no recipe for the program {self.profile.program!r}.")
-        found = shutil.which(command[0])
-        if found is None:
-            raise _StartError(f"{command[0]!r} is not on the studio's PATH.")
-        command[0] = found
-        return command
+        return program_command(self.profile)
 
     def _starting_folder(self) -> Path:
         """Return the folder the agent starts in: its own, made if missing, or its volume's."""
         key = self.profile.volume_key
         if key is None:
-            folder = own_folder(self.profile.name)
-            try:
-                folder.mkdir(parents=True, exist_ok=True)  # again, if someone removed it
-            except OSError as exc:
-                raise _StartError(f"The agent's own folder {folder} cannot be made: {exc}") from exc
-            return folder
+            return own_folder_made(self.profile)
         try:
             location = volume_location(key)
         except (VolumeError, ValueError) as exc:
-            raise _StartError(f"The agent's volume {key} has a problem: {exc}") from exc
+            raise StartError(f"The agent's volume {key} has a problem: {exc}") from exc
         if not location.is_dir():
             # A volume's folder is a person's choice: on a drive that is not mounted, making it
             # would leave a stray folder on the mount point.
-            raise _StartError(f"The agent's volume {key} points to {location}, which is missing.")
+            raise StartError(f"The agent's volume {key} points to {location}, which is missing.")
         return location
 
     def _bridge_server(self) -> McpServerStdio:
         if self.project_root is None:
-            raise _StartError("No project is open, so the Farmhand bridge has no studio to reach.")
+            raise StartError("No project is open, so the Farmhand bridge has no studio to reach.")
         principal = self.profile.principal
         command = bridge_command(self.project_root, principal)
         return McpServerStdio(
@@ -861,16 +942,16 @@ class Chat:
                 cwd=str(self.project_root),
             )
         except OSError as exc:
-            raise _StartError(f"The Farmhand bridge does not start ({bridge.command}): {exc}") from exc
+            raise StartError(f"The Farmhand bridge does not start ({bridge.command}): {exc}") from exc
         try:
             _, err = await asyncio.wait_for(proc.communicate(), _BRIDGE_CHECK_S)
         except TimeoutError:
             proc.kill()
             await proc.wait()
-            raise _StartError(f"The Farmhand bridge did not start within {_BRIDGE_CHECK_S:.0f} s.") from None
+            raise StartError(f"The Farmhand bridge did not start within {_BRIDGE_CHECK_S:.0f} s.") from None
         if proc.returncode != 0:
             tail = err.decode("utf-8", errors="replace").strip().splitlines()[-3:]
-            raise _StartError(
+            raise StartError(
                 f"The Farmhand bridge does not start (exit {proc.returncode}): {' '.join(tail) or bridge.command}"
             )
 
@@ -880,20 +961,7 @@ class Chat:
         The SDK's trimmed set (``HOME``, ``PATH``, ``USER``…), the variables the
         profile names, and ``FARMHAND_PRINCIPAL``. Nothing else of the studio's.
         """
-        env = default_environment()
-        missing = []
-        for name in self.profile.env:
-            value = os.environ.get(name)
-            if value is None:
-                missing.append(name)
-            else:
-                env[name] = value
-        recipe = recipe_for(self.profile)
-        if recipe is not None:
-            try:
-                env.update(recipe.environment(self.profile))
-            except OSError as exc:
-                raise _StartError(f"Haywire's {recipe.label} recipe could not be prepared: {exc}") from exc
+        env, missing = program_environment(self.profile)
         env[PRINCIPAL_VARIABLE] = self.profile.principal
         return env, missing
 
@@ -903,8 +971,7 @@ class Chat:
         Repeated on ``session/resume`` and ``session/load``: an agent may read it only
         from the request that opens the session it serves.
         """
-        recipe = recipe_for(self.profile)
-        return dict(recipe.meta) if recipe is not None else {}
+        return session_meta(self.profile)
 
     async def _fail(self, message: str) -> None:
         if self.status == STOPPED:

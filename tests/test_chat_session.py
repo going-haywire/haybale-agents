@@ -511,3 +511,23 @@ def test_a_bridge_that_cannot_start_keeps_the_agent_from_starting(
         assert chat._proc is None  # the agent was never started
 
     asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_an_unknown_notification_is_not_logged_as_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from acp import RequestError
+
+    logger = logging.getLogger("acp.connection")
+    with caplog.at_level(logging.ERROR, logger="acp.connection"):
+        try:
+            raise RequestError.method_not_found("auth/status_update")
+        except RequestError:
+            logger.exception("Unhandled error while handling notification method=%s", "auth/status_update")
+        try:
+            raise RequestError.internal_error({"x": 1})
+        except RequestError:
+            logger.exception("Unhandled error while handling notification method=%s", "session/update")
+    assert [r.getMessage() for r in caplog.records] == [
+        "Unhandled error while handling notification method=session/update"
+    ]

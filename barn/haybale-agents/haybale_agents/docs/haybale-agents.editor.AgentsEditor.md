@@ -20,7 +20,10 @@ added or saved only with an `admin` principal. *Edit* in a row's ⋮ menu opens 
 on the settings; *Delete* there asks first.
 
 The LLM endpoints sit below the agents, under a header bar of their own; the line
-between them can be dragged.
+between them can be dragged. Their *Add* is a wizard: a server (an OpenAI-compatible
+API), or an agent program, so a Claude Code or Codex subscription answers the Ask LLM
+and Stream LLM nodes. An agent program's form starts the program once, with no prompt,
+to offer its models as a menu. A chat agent never answers a node.
 
 Under each agent's row, `▸ n conversations` unfolds its stored conversations, the
 open project's first: continue one, copy its transcript, rename or delete it. A line
