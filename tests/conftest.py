@@ -7,6 +7,7 @@ import pytest
 
 from chat_support import SCRIPTED_RECIPE
 from haybale_agents.chat.recipes import RECIPES
+from haybale_agents.chat.session import Chat
 
 
 @pytest.fixture(autouse=True)
@@ -14,6 +15,21 @@ def scripted_recipe(monkeypatch: pytest.MonkeyPatch) -> object:
     """The scripted agent's recipe, registered for every test: ``program = "scripted"``."""
     monkeypatch.setitem(RECIPES, "scripted", SCRIPTED_RECIPE)
     return SCRIPTED_RECIPE
+
+
+IDLE_TIMEOUT_S = 30.0
+"""How long a test waits for a chat to go idle before it fails naming the tasks left (#27)."""
+
+
+@pytest.fixture(autouse=True)
+def chat_idle_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``Chat.wait_idle()`` with no timeout gets :data:`IDLE_TIMEOUT_S`, short of the test's own."""
+    real = Chat.wait_idle
+
+    async def wait_idle(self: Chat, timeout: float | None = IDLE_TIMEOUT_S) -> None:
+        await real(self, timeout)
+
+    monkeypatch.setattr(Chat, "wait_idle", wait_idle)
 
 
 @pytest.fixture(scope="session")

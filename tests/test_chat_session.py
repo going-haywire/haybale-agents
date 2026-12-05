@@ -531,3 +531,41 @@ def test_an_unknown_notification_is_not_logged_as_an_error(caplog: pytest.LogCap
     assert [r.getMessage() for r in caplog.records] == [
         "Unhandled error while handling notification method=session/update"
     ]
+
+
+@pytest.mark.timeout(10)
+def test_waiting_for_idle_lets_a_finished_tasks_callback_run(loop_factory: Any) -> None:
+    """A task that has finished but whose done callback is still queued (#27).
+
+    Waiting on it again completed at once without yielding, so ``wait_idle`` spun and
+    the callback that drops the task never ran.
+    """
+
+    async def finished() -> None:
+        return None
+
+    async def run() -> None:
+        chat, _ = make_chat(None)
+        chat._spawn(finished())
+        await asyncio.sleep(0)  # the task runs and finishes; its done callback is queued after us
+        assert all(task.done() for task in chat._tasks) and chat._tasks
+        await chat.wait_idle(timeout=5)
+        await asyncio.sleep(0)
+        assert not chat._tasks
+
+    asyncio.run(run(), loop_factory=loop_factory)
+
+
+def test_a_chat_that_does_not_go_idle_names_the_task_left(loop_factory: Any) -> None:
+    async def run() -> None:
+        chat, _ = make_chat(None)
+        never = asyncio.Event()
+        chat._spawn(never.wait())
+        with pytest.raises(
+            TimeoutError, match=r"chat test: still running after 0.2 s: chat test: Event\.wait"
+        ):
+            await chat.wait_idle(timeout=0.2)
+        never.set()
+        await chat.wait_idle(timeout=5)
+
+    asyncio.run(run(), loop_factory=loop_factory)

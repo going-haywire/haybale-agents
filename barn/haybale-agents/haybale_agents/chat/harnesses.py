@@ -372,15 +372,26 @@ def which(name: str, env: dict[str, str]) -> str | None:
 
 async def run(argv: list[str], *, env: dict[str, str], cwd: str, timeout: float) -> Ran:
     """Run ``argv`` with no input; kill its process group on timeout or cancellation."""
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-        cwd=cwd,
-        **_spawn_kwargs(),
+    spawning = asyncio.ensure_future(
+        asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+            cwd=cwd,
+            **_spawn_kwargs(),
+        )
     )
+    try:
+        proc = await asyncio.shield(spawning)
+    except asyncio.CancelledError:
+        # Cancelled while the process starts: it may already run and have started its own
+        # children. The event loop would kill only the process itself, so let the start
+        # finish and kill the whole group.
+        with contextlib.suppress(Exception):
+            await _kill(await spawning)
+        raise
     try:
         assert proc.stdout is not None and proc.stderr is not None
         out, err = await asyncio.wait_for(
