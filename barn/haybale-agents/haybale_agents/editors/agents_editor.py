@@ -43,7 +43,7 @@ from haybale_agents.chat.harnesses import (
 from haybale_agents.chat.profiles import OPEN, SANDBOXED, AgentProfile, ProfileError, own_folder
 from haybale_agents.chat.recipes import RECIPES, mode_text, mode_words
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
-from haybale_agents.chat.volumes import OWN, volume_choices
+from haybale_agents.chat.volumes import OWN, folder_volume, folder_volume_request, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
 from haybale_agents.editors.conversation_list import ConversationsSection
 from haybale_agents.editors.endpoints_section import EndpointsSection
@@ -58,6 +58,7 @@ from haywire.api.workbench import (
     BaseEditor,
     Reveal,
     SlotName,
+    VolumesChanged,
     confirm_modal,
     editor,
     hui,
@@ -146,7 +147,10 @@ class AgentsEditor(BaseEditor):
     program opens its settings: *Sandboxed* or *Open*, *Starts in* (Open only), the
     principal (*Studio tools access level*) and *Who may chat with it*. An Open agent is
     added or saved only with an `admin` principal. *Edit* in a row's ⋮ menu opens straight
-    on the settings; *Delete* there asks first.
+    on the settings; *Delete* there asks first. For an agent that starts in its own folder,
+    *Make its folder a volume* there opens the Volumes editor's *Add a volume* dialog filled
+    in (``RevealAddVolume``); the user adds the volume or cancels. Once a volume points at
+    the folder the menu names it instead, and redraws on ``VolumesChanged``.
 
     The LLM endpoints sit below the agents, under a header bar of their own; the line
     between them can be dragged. Their *Add* is a wizard: a server (an OpenAI-compatible
@@ -165,6 +169,8 @@ class AgentsEditor(BaseEditor):
         self._dialog_host: ui.element | None = None
         self._dialog: ui.dialog | None = None
         self._statuses: dict[str, str] = {}
+        self._folder_volumes: dict[str, str | None] = {}
+        """The volume key each own-folder agent's menu shows for its folder, or ``None``."""
         self._search: asyncio.Task[object] | None = None
         self._split: float | None = None
         """Where the user dragged the line between the agents and the endpoints, in percent."""
@@ -202,6 +208,7 @@ class AgentsEditor(BaseEditor):
                     return
                 principals = read_principals()
                 self._statuses = {}
+                self._folder_volumes = {}
                 self._conversations.begin()
                 split = self._split if self._split is not None else (60 if profiles else 25)
                 splitter = (
@@ -291,7 +298,7 @@ class AgentsEditor(BaseEditor):
             self._conversations.draw_line(state, profile)
 
     def _row_menu(self, profile: AgentProfile, chat: Chat | None) -> None:
-        """The row's menu: its chat, edit and delete."""
+        """The row's menu: its chat, edit, a volume for its own folder, and delete."""
         name = profile.name
         with row_menu(f"agent-menu-{name}"):
             if chat is not None:
@@ -301,6 +308,8 @@ class AgentsEditor(BaseEditor):
             hui.menu_row("Edit", icon=hui.icon.edit, on_click=lambda p=profile: self._open_edit(p)).mark(
                 f"agent-edit-{name}"
             )
+            if profile.uses_own_folder:
+                self._volume_item(profile)
             hui.menu_row(
                 "Delete",
                 icon=hui.icon.delete,
@@ -693,6 +702,41 @@ class AgentsEditor(BaseEditor):
             on_confirm=delete,
         )
 
+    def _volume_item(self, profile: AgentProfile) -> None:
+        """The menu's item for the agent's own folder: ask for a volume, or name the volume it is."""
+        name = profile.name
+        volume = folder_volume(profile)
+        self._folder_volumes[name] = volume.key if volume is not None else None
+        if volume is None:
+            hui.menu_row(
+                "Make its folder a volume",
+                icon="create_new_folder",
+                tooltip=f"Opens the Volumes editor's Add dialog for {own_folder(name)}",
+                on_click=lambda p=profile: self._ask_for_volume(p),
+            ).mark(f"agent-make-volume-{name}")
+        else:
+            hui.menu_row(
+                f"Its folder is the volume {volume.label}",
+                icon="folder",
+                enabled=False,
+                tooltip=volume.key,
+            ).mark(f"agent-volume-{name}")
+
+    def _ask_for_volume(self, profile: AgentProfile) -> None:
+        """Make the agent's own folder if it is missing, and ask the Volumes editor to add it as a volume.
+
+        The user adds the volume or cancels in the Volumes editor; nothing here writes the volumes file.
+        """
+        context = self._context
+        if context is None or not context.can_admin():
+            return
+        try:
+            own_folder(profile.name).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            ui.notify(f"Its folder could not be made: {exc}", type="warning")
+            return
+        context.session.publish(folder_volume_request(profile))
+
     def _start(self, name: str) -> None:
         if self._context is None or not self._context.can_admin():
             return
@@ -740,6 +784,21 @@ class AgentsEditor(BaseEditor):
     @react_on(ProfilesChanged)
     def _on_profiles_changed(self, context: SessionContext, signal: ProfilesChanged) -> None:
         self.wrapper.redraw()
+
+    @react_on(VolumesChanged)
+    def _on_volumes_changed(self, context: SessionContext, signal: VolumesChanged) -> None:
+        """Redraw when a volume came to, or left, an agent's own folder: its menu names it."""
+        try:
+            profiles = self._state(context).profiles()
+        except ProfileError:
+            return
+        now: dict[str, str | None] = {}
+        for profile in profiles:
+            if profile.uses_own_folder:
+                volume = folder_volume(profile)
+                now[profile.name] = volume.key if volume is not None else None
+        if now != self._folder_volumes:
+            self.wrapper.redraw()
 
     def cleanup(self) -> None:
         self._cancel_search()

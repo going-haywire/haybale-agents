@@ -24,6 +24,7 @@ from haybale_agents.states.chat_state import ChatState
 from haybale_agents.states.chat_view import ChatView
 from haybale_agents.states.guide_view import GuideView
 from haybale_agents.states.llm_state import LlmState
+from haywire.api.workbench import VolumesChanged
 
 
 def backends() -> list[object]:
@@ -62,6 +63,7 @@ def _handler(editor: Any, signal: Any) -> Callable[[Any, Any], None] | None:
         ConversationsChanged: "_on_conversations_changed",
         ShowChat: "_on_show_chat",
         ShowGuide: "_on_show_guide",
+        VolumesChanged: "_on_volumes_changed",
     }
     name = names.get(type(signal))
     return getattr(editor, name, None) if name else None
