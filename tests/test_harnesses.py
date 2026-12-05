@@ -204,6 +204,33 @@ async def test_cancelling_the_search_kills_what_runs(fake: Bin, tmp_path: Path) 
 
 
 @pytest.mark.anyio
+async def test_cancelling_while_the_command_starts_kills_its_whole_group(
+    fake: Bin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process runs, and has started a child, before the event loop hands it over (#27)."""
+    import asyncio
+
+    pidfile = tmp_path / "child.pid"
+    fake.add("goose", f'sleep 30 &\necho $! > "{pidfile}"\nwait')
+    real_exec = asyncio.create_subprocess_exec
+
+    async def slow_exec(*args: object, **kwargs: object) -> object:
+        proc = await real_exec(*args, **kwargs)  # type: ignore[arg-type]
+        await until(pidfile.exists, timeout=5)
+        await asyncio.sleep(1)  # still "starting" when the search is cancelled
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", slow_exec)
+    task = asyncio.ensure_future(h.find_harnesses(harnesses=[harness("goose")], timeout=30))
+    await until(pidfile.exists, timeout=5)
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await until(lambda: process_gone(int(pidfile.read_text())), timeout=5)
+
+
+@pytest.mark.anyio
 async def test_an_inactive_mise_shim_is_asked_mise_which_and_never_run(fake: Bin, tmp_path: Path) -> None:
     fake.add("mise", 'echo "mise ERROR goose is a mise bin however it is not currently active" >&2\nexit 1')
     (fake.folder / "goose").symlink_to(fake.folder / "mise")

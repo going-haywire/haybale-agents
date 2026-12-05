@@ -603,10 +603,23 @@ class Chat:
         """Send no more changes; for a chat that was closed while its agent stops."""
         self._disposed = True
 
-    async def wait_idle(self) -> None:
-        """Wait until no task of this chat is running (tests, shutdown)."""
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+    async def wait_idle(self, timeout: float | None = None) -> None:
+        """Wait until no task of this chat is running (tests, shutdown).
+
+        Waits on the unfinished tasks only: a finished task stays in ``_tasks`` until its
+        done callback runs, and waiting on it again would complete at once without
+        yielding, so that callback would never run (#27).
+
+        Raises:
+            TimeoutError: after ``timeout`` seconds, naming the tasks still running.
+        """
+        deadline = None if timeout is None else asyncio.get_running_loop().time() + timeout
+        while running := [task for task in self._tasks if not task.done()]:
+            left = None if deadline is None else deadline - asyncio.get_running_loop().time()
+            if left is not None and left <= 0:
+                names = ", ".join(sorted(task.get_name() for task in running))
+                raise TimeoutError(f"chat {self.id}: still running after {timeout:g} s: {names}")
+            await asyncio.wait(running, timeout=left)
 
     # -- starting --------------------------------------------------------------
 
@@ -1185,6 +1198,7 @@ class Chat:
                 return
             except TimeoutError:
                 continue
+        logger.warning("chat %s: agent process %d still runs after SIGKILL to its group", self.id, proc.pid)
 
     async def _watch_exit(self, proc: asyncio.subprocess.Process) -> None:
         code = await proc.wait()
@@ -1251,7 +1265,8 @@ class Chat:
             self._notify_cb(self.id)
 
     def _spawn(self, coro: Any) -> None:
-        task = asyncio.get_running_loop().create_task(coro)
+        name = f"chat {self.id}: {getattr(coro, '__qualname__', coro)}"
+        task = asyncio.get_running_loop().create_task(coro, name=name)
         self._tasks.add(task)
         task.add_done_callback(self._task_done)
 
