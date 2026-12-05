@@ -172,6 +172,37 @@ class StartError(Exception):
     """Starting the agent failed for a reason the user can act on."""
 
 
+# -- notifications the client does not know ----------------------------------
+
+METHOD_NOT_FOUND = -32601
+
+
+class _UnknownNotifications(logging.Filter):
+    """Drop the SDK's error for a notification no client method handles; log it at debug.
+
+    An agent may send notifications beyond the stable protocol (claude-agent-acp's
+    ``auth/status_update``). JSON-RPC says to ignore an unknown notification, but the SDK
+    logs each one as an error with a traceback, which reads as a failure.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if (
+            str(record.msg).startswith("Unhandled error while handling notification")
+            and isinstance(exc, RequestError)
+            and exc.code == METHOD_NOT_FOUND
+        ):
+            logger.debug("an agent sent a notification no client method handles: %s", record.args)
+            return False
+        return True
+
+
+_ACP_LOGGER = logging.getLogger("acp.connection")
+for _old in [f for f in _ACP_LOGGER.filters if type(f).__name__ == "_UnknownNotifications"]:
+    _ACP_LOGGER.removeFilter(_old)  # a hot reload's earlier class
+_ACP_LOGGER.addFilter(_UnknownNotifications())
+
+
 # -- processes --------------------------------------------------------------
 
 _LIVE_GROUPS: set[int] = set()

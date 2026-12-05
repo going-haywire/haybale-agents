@@ -1,29 +1,33 @@
-"""The ACP backend of the LLM nodes, against the scripted agent: no network, no model."""
+"""The ACP backend of the LLM nodes (agent program endpoints), against the scripted agent: no network, no model."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
-import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from chat_support import AGENT, SCRIPTED_RECIPE, scripted_profile
+from chat_support import SCRIPTED_RECIPE, scripted_profile
 
-from haybale_agents.chat.profiles import AgentProfile, profiles_path, save_profile
+from haybale_agents.chat.profiles import profiles_path, save_profile
 from haybale_agents.chat.recipes import RECIPES
-from haybale_agents.llm.agent_backend import AgentBackend, serves_nodes
+from haybale_agents.llm.agent_backend import AgentBackend
 from haybale_agents.llm.backend import Cancelled, EndpointMissing, LlmError, TextRequest, open_backend
 from haybale_agents.llm.endpoints import LlmEndpoint, save_endpoint
 from haybale_agents.llm.node_support import endpoint_options
 
 
+def _endpoint(**changes: Any) -> LlmEndpoint:
+    fields: dict[str, Any] = {"name": "scripted", "label": "Scripted", "program": "scripted"}
+    fields.update(changes)
+    return LlmEndpoint(**fields)
+
+
 def _backend(**changes: Any) -> AgentBackend:
-    changes.setdefault("env", ())
-    return AgentBackend(scripted_profile(sandboxed=True, **changes), start_timeout=20)
+    return AgentBackend(_endpoint(**changes), start_timeout=20)
 
 
 def _ask(backend: AgentBackend, prompt: str, **request: Any) -> tuple[str, Any]:
@@ -103,6 +107,37 @@ def test_the_identity_names_program_and_model() -> None:
     assert _backend(model="big").identity == ("agent", "scripted", "", "big")
 
 
+def test_a_probe_lists_the_models_without_a_prompt(chat_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_MODELS", "small,big")
+    probe = _backend(env=("SCRIPTED_AGENT_MODELS",)).probe()
+
+    assert probe.agent == "Scripted agent 1.0" and probe.checked
+    assert probe.models is not None and probe.models.current == "small"
+    assert probe.models.choices == (("small", "Model small"), ("big", "Model big"))
+    assert _backend().probe().models is None  # an agent with no model choice
+
+
+def test_a_probe_reports_a_sign_in(chat_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_AUTH", "1")
+    with pytest.raises(LlmError, match="wants you to sign in first"):
+        _backend(env=("SCRIPTED_AGENT_AUTH",)).probe()
+
+
+def test_the_recipes_node_options_replace_its_own(chat_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(
+        RECIPES,
+        "scripted",
+        dataclasses.replace(
+            SCRIPTED_RECIPE,
+            node_meta={"scripted": {"locked": True, "quiet": True}},
+            node_env={"LEAKED": "no"},
+        ),
+    )
+    report = json.loads(_ask(_backend(), "/report")[0])
+    assert report["meta"] == {"locked": True, "quiet": True}
+    assert report["env"]["LEAKED"] == "no" and report["env"]["SCRIPTED_LOCK"] == "on for scripted"
+
+
 def test_cancel_ends_the_call(chat_home: Path) -> None:
     cancel = threading.Event()
     seen: list[str] = []
@@ -159,43 +194,33 @@ def test_a_recipe_that_names_the_session_needs_the_title(
         _ask(_backend(env=("SCRIPTED_AGENT_NO_TITLE",)), "hi")
 
 
-def test_an_open_agent_cannot_answer_a_node() -> None:
-    open_profile = scripted_profile()  # another program, by its command: Open
-    assert not serves_nodes(open_profile)
-    assert not serves_nodes(scripted_profile(program="scripted", sandboxed=False, command=()))
-    assert serves_nodes(scripted_profile(sandboxed=True))
-    with pytest.raises(LlmError, match="'scripted' is Open"):
-        AgentBackend(open_profile)
-
-
 # --- resolving a name -----------------------------------------------------------------------
 
 
-def _save_agents(path: Path) -> None:
-    save_profile(scripted_profile(sandboxed=True, name="sub"), path)
-    save_profile(scripted_profile(name="open-one"), path)
+def _save_all(path: Path) -> None:
+    save_endpoint(_endpoint(name="sub"), path)
     save_endpoint(LlmEndpoint("local", "Local", "http://localhost:11434/v1", "qwen3:8b"), path)
+    save_profile(scripted_profile(sandboxed=True, name="chat-one"), path)
 
 
-def test_open_backend_resolves_an_agent_or_refuses_an_open_one(chat_home: Path) -> None:
+def test_open_backend_resolves_an_agent_program_never_a_chat_agent(chat_home: Path) -> None:
     path = profiles_path()
-    _save_agents(path)
+    _save_all(path)
 
     backend = open_backend("sub", path)
-    assert isinstance(backend, AgentBackend) and backend.profile.name == "sub"
+    assert isinstance(backend, AgentBackend) and backend.endpoint.name == "sub"
     assert open_backend("local", path).identity[0] == "endpoint"
-    with pytest.raises(LlmError, match="'open-one' is Open") as found:
-        open_backend("open-one", path)
-    assert not isinstance(found.value, EndpointMissing)  # an error of its own, never a fallback
-    with pytest.raises(EndpointMissing, match="no LLM endpoint or agent named 'gone'"):
+    with pytest.raises(EndpointMissing, match="'chat-one' is a chat agent, not an LLM endpoint"):
+        open_backend("chat-one", path)
+    with pytest.raises(EndpointMissing, match="no LLM endpoint named 'gone'"):
         open_backend("gone", path)
 
 
-def test_the_picker_offers_endpoints_then_sandboxed_agents(chat_home: Path) -> None:
-    _save_agents(profiles_path())
-    assert endpoint_options() == ["local", "sub"]
+def test_the_picker_offers_every_endpoint_and_no_chat_agent(chat_home: Path) -> None:
+    _save_all(profiles_path())
+    assert endpoint_options() == ["sub", "local"]
 
 
-def test_the_scripted_agent_runs_with_this_interpreter() -> None:
-    profile: AgentProfile = scripted_profile(sandboxed=True)
-    assert profile.argv == (sys.executable, str(AGENT))
+def test_an_unknown_program_cannot_answer() -> None:
+    with pytest.raises(LlmError, match="no recipe for the program 'nope'"):
+        AgentBackend(_endpoint(program="nope"))

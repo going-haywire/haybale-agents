@@ -40,25 +40,34 @@ principal = "chat-gemini"
   `own_tools` become `program` and `sandboxed`, the command of a program goes, and
   `model_runs` and `model_by`, which had no function, go too.
 
-The same file holds the LLM endpoints that nodes use, `[endpoints.<name>]`.
+## LLM endpoints
 
-## An agent that answers a node
+The same file holds the LLM endpoints that *Ask LLM* and *Stream LLM* call,
+`[endpoints.<name>]`, of two kinds. Add them with *Add* under *LLM endpoints*: the wizard
+asks for the kind first.
 
-*Ask LLM* and *Stream LLM* take the name of an LLM endpoint or of a **sandboxed** agent, so
-a Claude Code or Codex subscription can answer a graph. Each call starts the agent's
-program, opens one session, sends the prompt and stops the program again:
+- **A server:** `base_url`, `model`, and `key_env`, the name of the variable that holds
+  its key.
+- **An agent program:** `program` (one of the recipes), `model` (one the agent offers; the
+  form reads them by starting the program once, with no prompt), and `path` and `env` as
+  for an agent. So a Claude Code or Codex subscription answers a graph.
 
-- **No MCP servers**, not even the Farmhand bridge: the agent cannot reach the studio, and
-  its principal plays no part.
-- **Its own tools off**, by its recipe, in its own folder, as in the chat. A permission
-  request it sends anyway is refused: a node has nobody to ask.
-- **The profile's model**, when the profile names one.
+Each call to an agent program starts it, opens one session, sends the prompt and stops it
+again:
+
+- **No MCP servers**, not even the Farmhand bridge: it cannot reach the studio, and it has
+  no principal.
+- **Its own tools off**, by its recipe, in its own folder, always. A permission request it
+  sends anyway is refused: a node has nobody to ask.
+- **None of your own settings for it**, where its recipe can keep them out: for Claude Code
+  your settings, CLAUDE.md files and memory (`settingSources` empty); for OpenCode the
+  Claude Code files it would read and a project's config. OpenCode's own global
+  `AGENTS.md`, and Codex's and goose's own instructions, are not cut yet.
 - **No temperature or token limit**: ACP has none, so the node's *Temperature* and *Max
-  tokens* do not reach the agent. *System* goes first in the prompt.
+  tokens* do not reach it. *System* goes first in the prompt.
 - **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
 
-An Open agent, or another program, keeps its own tools and cannot answer a node: the node
-shows an error, and never falls back to another endpoint or agent.
+A chat agent never answers a node; a node that names one shows an error.
 
 ## What the agent gets
 

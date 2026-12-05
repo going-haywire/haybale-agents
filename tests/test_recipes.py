@@ -493,3 +493,20 @@ def test_goose_prefers_the_top_level_keys_when_both_layouts_are_there() -> None:
     user = "GOOSE_MODEL: kept\nactive_provider: ollama\nproviders:\n  ollama:\n    model: other\n"
     written = goose_config(user, _profile(program="goose"))
     assert 'GOOSE_MODEL: "kept"' in written and 'GOOSE_PROVIDER: "ollama"' in written
+
+
+def test_claude_answers_a_node_without_the_users_settings() -> None:
+    claude = RECIPES["claude"]
+    options = claude.node_meta["claudeCode"]["options"] if claude.node_meta else {}
+    assert options["settingSources"] == []
+    # the node's options keep every lock of the chat's
+    assert {k: v for k, v in options.items() if k != "settingSources"} == claude.meta["claudeCode"][
+        "options"
+    ]
+
+
+def test_opencode_answers_a_node_without_claude_codes_files() -> None:
+    assert RECIPES["opencode"].node_env == {
+        "OPENCODE_DISABLE_CLAUDE_CODE": "1",
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+    }

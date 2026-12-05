@@ -4,9 +4,9 @@ Chat with AI agents that work in the studio, and LLM nodes for your graphs
 
 ## Nodes
 ### Agents
-- **Ask LLM** — Sends a prompt to an LLM endpoint or agent and gives out the whole answer
+- **Ask LLM** — Sends a prompt to an LLM endpoint and gives out the whole answer
 - **LLM Chunk Event** — Triggered for each chunk of an answer Stream LLM sends, cut by its Split
-- **Stream LLM** — Sends a prompt to an LLM endpoint or agent and gives out the answer in chunks while it arrives
+- **Stream LLM** — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives
 
 ## Types
 - **LLM Chunk Callback** — Subscription for the chunks of a streamed LLM answer
@@ -15,7 +15,7 @@ Chat with AI agents that work in the studio, and LLM nodes for your graphs
 - **Chat** — The chats with agents: each agent process, its session and its transcript
 - **Chat view** — The chat this session's chat editor shows
 - **Guide view** — The page of the agents guide this session's Guide editor shows
-- **LLM endpoints** — The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
+- **LLM endpoints** — The LLM endpoints the LLM nodes call, servers and agent programs: the profiles file's [endpoints] tables
 
 ## Editors
 - **Agents** — The agents this studio can start, and as whom

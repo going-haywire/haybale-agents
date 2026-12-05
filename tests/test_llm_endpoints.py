@@ -174,7 +174,7 @@ def test_open_backend_resolves_a_name_or_fails(tmp_path: Path) -> None:
     save_endpoint(LOCAL, path)
 
     assert open_backend("qwen-local", path).identity == ("endpoint", LOCAL.base_url, LOCAL.model)
-    with pytest.raises(EndpointMissing, match="no LLM endpoint or agent named 'gpt' on this machine"):
+    with pytest.raises(EndpointMissing, match="no LLM endpoint named 'gpt' on this machine"):
         open_backend("gpt", path)
 
 
@@ -183,3 +183,60 @@ def test_open_backend_reports_a_broken_file(tmp_path: Path) -> None:
 
     with pytest.raises(LlmError, match="the profiles file has an error"):
         open_backend("e", path)
+
+
+# --- agent programs -------------------------------------------------------------------------
+
+
+def test_an_agent_program_endpoint_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "profiles.toml"
+    endpoint = LlmEndpoint(
+        "sub", "Claude (Sonnet)", model="sonnet", program="claude", env=("ANTHROPIC_API_KEY",)
+    )
+    save_endpoint(endpoint, path)
+
+    assert load_endpoints(path) == [endpoint]
+    text = path.read_text(encoding="utf-8")
+    assert 'program = "claude"' in text and "base_url" not in text
+    assert endpoint.is_agent and endpoint.local
+    profile = endpoint.agent_profile()
+    assert profile.sandboxed and profile.program == "claude" and profile.model == "sonnet"
+
+
+def test_an_agent_programs_default_model_is_left_out(tmp_path: Path) -> None:
+    path = tmp_path / "profiles.toml"
+    save_endpoint(LlmEndpoint("sub", "Sub", program="claude"), path)
+    assert "model" not in path.read_text(encoding="utf-8")
+    assert load_endpoints(path)[0].agent_profile().model is None
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ('program = "nope"', "'program' must be one of"),
+        ('program = "claude"\nbase_url = "http://localhost:1/v1"', "unknown keys base_url"),
+        ('program = "claude"\nkey_env = "K"', "unknown keys key_env"),
+        ('program = "claude"\npath = "relative/bin"', "'path' must be the absolute path"),
+        ('program = "codex"\nenv = ["CODEX_CONFIG"]', "sets CODEX_CONFIG itself"),
+        (
+            'program = "opencode"\nenv = ["OPENCODE_DISABLE_CLAUDE_CODE"]',
+            "sets OPENCODE_DISABLE_CLAUDE_CODE",
+        ),
+    ],
+)
+def test_an_agent_program_endpoint_is_checked(tmp_path: Path, table: str, message: str) -> None:
+    path = tmp_path / "profiles.toml"
+    path.write_text(f"[endpoints.sub]\n{table}\n", encoding="utf-8")
+    with pytest.raises(ProfileError, match=message):
+        load_endpoints(path)
+
+
+def test_an_agent_program_never_gets_a_servers_key(tmp_path: Path) -> None:
+    path = tmp_path / "profiles.toml"
+    path.write_text(
+        '[endpoints.api]\nbase_url = "https://api.example.com/v1"\nmodel = "m"\nkey_env = "API_KEY"\n\n'
+        '[endpoints.sub]\nprogram = "claude"\nenv = ["API_KEY"]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ProfileError, match="passes API_KEY through, the key of the LLM endpoint 'api'"):
+        load_endpoints(path)

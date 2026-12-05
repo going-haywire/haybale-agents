@@ -1,7 +1,10 @@
-"""LLM endpoints: an OpenAI-compatible server, a model on it, and where its key comes from.
+"""LLM endpoints: what answers the LLM nodes. Two kinds, one table.
 
-The second kind of profile in the profiles file (``chat.profiles``), beside the agents.
-An admin makes them in the Agents editor; the file can also be written by hand::
+The second kind of profile in the profiles file (``chat.profiles``), beside the chat
+agents. An admin makes them under *LLM endpoints* in the Agents editor; the file can also
+be written by hand.
+
+**A server**: an OpenAI-compatible server, a model on it, and where its key comes from::
 
     [endpoints.qwen-local]
     label = "Qwen 3 on Ollama"
@@ -10,18 +13,30 @@ An admin makes them in the Agents editor; the file can also be written by hand::
     key_env = "OPENAI_API_KEY"   # left out: no key is sent (local servers)
     timeout_s = 120              # seconds without new text before the call fails
 
-The file holds the *name* of the variable with the key, never the key: the studio reads
-the variable from its own environment at each call. No agent is started with it (an
-agent profile may not pass it through, ``chat.profiles``), and a key is never sent over
-plain ``http`` to another machine.
+**An agent program**: a program Haywire has a recipe for, so a subscription (Claude Code,
+Codex, …) answers the nodes. Each call starts it sandboxed, with no MCP servers and none of
+the user's own settings for it (``llm.agent_backend``)::
 
-Endpoint and agent names are one name space: a graph names an endpoint by its name, and
-an agent profile answers a node by its name too (``llm.agent_backend``), so a name means one thing.
+    [endpoints.claude-sonnet]
+    label = "Claude Code (Sonnet)"
+    program = "claude"           # one of the recipes (chat.recipes)
+    model = "sonnet"             # the agent's value for it; left out: its default
+    path = "/opt/bin/claude-agent-acp"  # only when it is installed outside PATH
+    env = ["ANTHROPIC_API_KEY"]  # names of variables passed through from the studio
+    timeout_s = 120              # seconds without any word from the agent before the call fails
+
+The file holds the *name* of a variable with a key, never the key: the studio reads the
+variable from its own environment at each call. No agent, chat or endpoint, is started
+with a server's key (it may not pass it through), and a key is never sent over plain
+``http`` to another machine.
+
+Endpoint and chat agent names are one name space, so a name means one thing.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,29 +53,59 @@ MAX_TIMEOUT_S = 3600.0
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_KEYS = {"label", "base_url", "model", "key_env", "timeout_s"}
+_SERVER_KEYS = {"label", "base_url", "model", "key_env", "timeout_s"}
+_AGENT_KEYS = {"label", "program", "model", "path", "env", "timeout_s"}
 
 
 @dataclass(frozen=True)
 class LlmEndpoint:
-    """One OpenAI-compatible endpoint a node can call."""
+    """One endpoint a node can call: a server (``base_url``) or an agent program (``program``)."""
 
     name: str
     """The profile's key in the file; a graph names the endpoint by it."""
     label: str
-    base_url: str
-    """The API's base, such as ``http://localhost:11434/v1``; ``/chat/completions`` is added to it."""
-    model: str
-    """The model name the server knows."""
+    base_url: str = ""
+    """A server's API base, such as ``http://localhost:11434/v1``; ``/chat/completions`` is
+    added to it. Empty for an agent program."""
+    model: str = ""
+    """The model: the name the server knows, or the agent's value for it (empty: its default)."""
     key_env: str | None = None
-    """The environment variable holding the key; ``None`` sends no key."""
+    """A server's variable holding the key; ``None`` sends no key."""
     timeout_s: float = DEFAULT_TIMEOUT_S
-    """Seconds without an answer (or without new text, while streaming) before the call fails."""
+    """Seconds without an answer (or without new text, while streaming) before the call fails;
+    for an agent, without any word from it once the prompt is sent."""
+    program: str | None = None
+    """An agent program's recipe id (``chat.recipes``); ``None`` for a server."""
+    path: str | None = None
+    """An agent program's executable, when it is installed outside ``PATH``."""
+    env: tuple[str, ...] = ()
+    """An agent program's variables, passed from the studio's environment by name."""
+
+    @property
+    def is_agent(self) -> bool:
+        """Return whether an agent program answers, not a server."""
+        return self.program is not None
 
     @property
     def local(self) -> bool:
-        """Return whether the server is on this machine (a loopback host)."""
-        return is_loopback(urlsplit(self.base_url).hostname or "")
+        """Return whether it answers from this machine: an agent program, or a loopback server."""
+        return self.is_agent or is_loopback(urlsplit(self.base_url).hostname or "")
+
+    def agent_profile(self) -> profiles.AgentProfile:
+        """Return the sandboxed agent profile an agent program starts as (``llm.agent_backend``).
+
+        It has no principal: the agent gets no MCP server, so no bridge connects as anyone.
+        """
+        return profiles.AgentProfile(
+            name=self.name,
+            label=self.label,
+            principal="",
+            program=self.program,
+            sandboxed=True,
+            path=self.path,
+            env=self.env,
+            model=self.model or None,
+        )
 
 
 def is_loopback(host: str) -> bool:
@@ -94,7 +139,16 @@ def endpoints_from(data: dict[str, Any], where: object) -> list[LlmEndpoint]:
     table = data.get("endpoints", {})
     if not isinstance(table, dict):
         raise ProfileError(f"{where}: 'endpoints' must be a table of [endpoints.<name>] tables")
-    return [_endpoint(name, value) for name, value in table.items()]
+    found = [_endpoint(name, value) for name, value in table.items()]
+    keys = {e.key_env: e.name for e in found if e.key_env}
+    for endpoint in found:
+        for variable in endpoint.env:
+            if variable in keys:
+                raise ProfileError(
+                    f"{where}: [endpoints.{endpoint.name}] passes {variable} through, the key of the "
+                    f"LLM endpoint {keys[variable]!r}; an agent never gets a server's key"
+                )
+    return found
 
 
 def check_endpoint(endpoint: LlmEndpoint) -> None:
@@ -158,13 +212,20 @@ def delete_endpoint(name: str, path: Path | None = None) -> bool:
 
 def _table(endpoint: LlmEndpoint) -> dict[str, Any]:
     """Return the file's table for ``endpoint``; defaults are left out."""
-    table: dict[str, Any] = {
-        "label": endpoint.label,
-        "base_url": endpoint.base_url,
-        "model": endpoint.model,
-    }
-    if endpoint.key_env:
-        table["key_env"] = endpoint.key_env
+    table: dict[str, Any] = {"label": endpoint.label}
+    if endpoint.is_agent:
+        table["program"] = endpoint.program
+        if endpoint.model:
+            table["model"] = endpoint.model
+        if endpoint.path is not None:
+            table["path"] = endpoint.path
+        if endpoint.env:
+            table["env"] = list(endpoint.env)
+    else:
+        table["base_url"] = endpoint.base_url
+        table["model"] = endpoint.model
+        if endpoint.key_env:
+            table["key_env"] = endpoint.key_env
     if endpoint.timeout_s != DEFAULT_TIMEOUT_S:
         timeout = endpoint.timeout_s
         table["timeout_s"] = int(timeout) if float(timeout).is_integer() else timeout
@@ -177,7 +238,9 @@ def _endpoint(name: str, table: object) -> LlmEndpoint:
         raise ProfileError(f"{where}: the name must be lower case letters, digits, '-' or '_'")
     if not isinstance(table, dict):
         raise ProfileError(f"{where} must be a table")
-    unknown = sorted(set(table) - _KEYS)
+    if "program" in table:
+        return _agent_endpoint(name, table, where)
+    unknown = sorted(set(table) - _SERVER_KEYS)
     if unknown:
         raise ProfileError(f"{where}: unknown keys {', '.join(unknown)}")
     base_url = table.get("base_url")
@@ -205,11 +268,7 @@ def _endpoint(name: str, table: object) -> LlmEndpoint:
             f"{where}: the key would cross the network unencrypted: use https://, "
             "or leave 'key_env' out for a server that needs no key"
         )
-    timeout = table.get("timeout_s", DEFAULT_TIMEOUT_S)
-    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not 0 < timeout <= MAX_TIMEOUT_S:
-        raise ProfileError(
-            f"{where}: 'timeout_s' must be seconds, more than 0 and at most {MAX_TIMEOUT_S:g}"
-        )
+    timeout = _timeout(table, where)
     return LlmEndpoint(
         name=name,
         label=label.strip(),
@@ -217,4 +276,56 @@ def _endpoint(name: str, table: object) -> LlmEndpoint:
         model=model.strip(),
         key_env=key_env or None,
         timeout_s=float(timeout),
+    )
+
+
+def _timeout(table: dict[str, Any], where: str) -> float:
+    timeout = table.get("timeout_s", DEFAULT_TIMEOUT_S)
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not 0 < timeout <= MAX_TIMEOUT_S:
+        raise ProfileError(
+            f"{where}: 'timeout_s' must be seconds, more than 0 and at most {MAX_TIMEOUT_S:g}"
+        )
+    return float(timeout)
+
+
+def _agent_endpoint(name: str, table: dict[str, Any], where: str) -> LlmEndpoint:
+    from haybale_agents.chat.recipes import RECIPES  # the recipes build on chat.profiles
+
+    unknown = sorted(set(table) - _AGENT_KEYS)
+    if unknown:
+        raise ProfileError(
+            f"{where}: unknown keys {', '.join(unknown)} (an agent program takes "
+            f"{', '.join(sorted(_AGENT_KEYS))})"
+        )
+    programs = ", ".join(RECIPES)
+    program = table.get("program")
+    if not isinstance(program, str) or program not in RECIPES:
+        raise ProfileError(f"{where}: 'program' must be one of {programs}")
+    recipe = RECIPES[program]
+    label = table.get("label", name)
+    if not isinstance(label, str) or not label.strip():
+        raise ProfileError(f"{where}: 'label' must be a non-empty string")
+    model = table.get("model", "")
+    if not isinstance(model, str) or len(model) > profiles.MODEL_MAX or "\n" in model:
+        raise ProfileError(f"{where}: 'model' must be one line of at most {profiles.MODEL_MAX} characters")
+    path = table.get("path")
+    if path is not None and (not isinstance(path, str) or not os.path.isabs(path) or "\n" in path):
+        raise ProfileError(f"{where}: 'path' must be the absolute path of the program's executable")
+    env = table.get("env", [])
+    if not isinstance(env, list) or not all(isinstance(item, str) and _ENV_RE.match(item) for item in env):
+        raise ProfileError(f"{where}: 'env' must be a list of environment variable names")
+    reserved = sorted(set(env) & set(recipe.env_names) | set(env) & set(recipe.node_env))
+    if reserved:
+        raise ProfileError(
+            f"{where}: Haywire's {recipe.label} recipe sets {', '.join(reserved)} itself; "
+            "the endpoint cannot pass it through"
+        )
+    return LlmEndpoint(
+        name=name,
+        label=label.strip(),
+        model=model.strip(),
+        timeout_s=_timeout(table, where),
+        program=program,
+        path=path,
+        env=tuple(env),
     )

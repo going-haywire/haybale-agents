@@ -1,6 +1,6 @@
 # LLM endpoints
 
-The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables
+The LLM endpoints the LLM nodes call, servers and agent programs: the profiles file's [endpoints] tables
 
 The LLM endpoints in the profiles file, beside the agent profiles.
 

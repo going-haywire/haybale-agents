@@ -5,13 +5,12 @@ returns a :class:`TextBackend`. A node never knows which kind it got:
 
 - an **LLM endpoint** (``llm.endpoints``), answered over HTTP by
   :class:`~haybale_agents.llm.client.HttpEndpointBackend`;
-- a **sandboxed agent profile** (``chat.profiles``), started over ACP with no MCP
-  servers and its own tools locked by its recipe, by
-  :class:`~haybale_agents.llm.agent_backend.AgentBackend`: so a Claude Code or Codex
-  subscription answers a node.
+- an **agent program** endpoint, started over ACP with no MCP servers and its own tools
+  locked by its recipe, by :class:`~haybale_agents.llm.agent_backend.AgentBackend`: so a
+  Claude Code or Codex subscription answers a node.
 
-Endpoints and agents share one name space, so a name means one thing. A name this
-machine lacks, or an agent that is Open, is an error, never a fallback to another.
+A chat agent never answers a node. A name this machine lacks is an error, never a
+fallback to another endpoint.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from haybale_agents.chat import profiles
 from haybale_agents.chat.profiles import ProfileError
 from haybale_agents.llm.endpoints import endpoints_from
 
-ADD_HINT = "add it in the Agents editor (an LLM endpoint, or a sandboxed agent)"
+ADD_HINT = "add it under LLM endpoints in the Agents editor"
 
 
 @dataclass(frozen=True)
@@ -63,7 +62,7 @@ class LlmError(RuntimeError):
 
 
 class EndpointMissing(LlmError):
-    """No LLM endpoint or agent profile of that name on this machine."""
+    """No LLM endpoint of that name on this machine."""
 
 
 class Cancelled(LlmError):
@@ -98,11 +97,12 @@ class TextBackend(Protocol):
 
 
 def open_backend(name: str, path: Path | None = None) -> TextBackend:
-    """Return the backend of profile ``name`` on this machine: an LLM endpoint or a sandboxed agent.
+    """Return the backend of LLM endpoint ``name`` on this machine: a server or an agent program.
 
     Raises:
-        EndpointMissing: No endpoint or agent has that name; never a fallback to another.
-        LlmError: The profiles file has an error, or the agent of that name is Open.
+        EndpointMissing: No endpoint has that name; never a fallback to another. A chat
+            agent of that name is not one: the message says so.
+        LlmError: The profiles file has an error.
     """
     from haybale_agents.llm.agent_backend import AgentBackend
     from haybale_agents.llm.client import HttpEndpointBackend
@@ -116,8 +116,10 @@ def open_backend(name: str, path: Path | None = None) -> TextBackend:
         raise LlmError(f"the profiles file has an error: {exc}") from exc
     for endpoint in endpoints:
         if endpoint.name == name:
-            return HttpEndpointBackend(endpoint)
-    for agent in agents:
-        if agent.name == name:
-            return AgentBackend(agent)
-    raise EndpointMissing(f"no LLM endpoint or agent named {name!r} on this machine: {ADD_HINT}")
+            return AgentBackend(endpoint) if endpoint.is_agent else HttpEndpointBackend(endpoint)
+    if any(agent.name == name for agent in agents):
+        raise EndpointMissing(
+            f"{name!r} is a chat agent, not an LLM endpoint: a chat agent never answers a node. To "
+            f"use its program, {ADD_HINT}, as an agent program"
+        )
+    raise EndpointMissing(f"no LLM endpoint named {name!r} on this machine: {ADD_HINT}")

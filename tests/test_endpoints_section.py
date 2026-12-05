@@ -56,6 +56,7 @@ async def test_add_writes_the_endpoint_and_shows_its_row(user: User, state: Chat
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     user.find(marker="endpoint-add").click()
     await user.should_see(marker="endpoint-dialog")
+    user.find(marker="endpoint-kind-server").click()
     user.find(marker="endpoint-dialog-name").type("qwen")
     user.find(marker="endpoint-dialog-label").type("Qwen on Ollama")
     user.find(marker="endpoint-dialog-url").type("http://localhost:11434/v1")
@@ -76,6 +77,7 @@ async def test_add_writes_the_endpoint_and_shows_its_row(user: User, state: Chat
 async def test_the_dialog_shows_the_files_refusal(user: User, state: ChatState) -> None:
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     user.find(marker="endpoint-add").click()
+    user.find(marker="endpoint-kind-server").click()
     user.find(marker="endpoint-dialog-name").type("lan")
     user.find(marker="endpoint-dialog-url").type("http://192.168.1.20:11434/v1")
     user.find(marker="endpoint-dialog-model").type("m")
@@ -90,6 +92,7 @@ async def test_the_dialog_shows_the_files_refusal(user: User, state: ChatState) 
 async def test_an_endpoint_may_not_take_an_agents_name(user: User, state: ChatState) -> None:
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     user.find(marker="endpoint-add").click()
+    user.find(marker="endpoint-kind-server").click()
     user.find(marker="endpoint-dialog-name").type("viewer")
     user.find(marker="endpoint-dialog-url").type("http://localhost:1/v1")
     user.find(marker="endpoint-dialog-model").type("m")
@@ -154,3 +157,73 @@ async def test_a_broken_endpoint_shows_the_files_error(user: User, state: ChatSt
 
     await user.should_see(marker="agents-file-error")
     await user.should_not_see(marker="endpoint-add")
+
+
+# --- agent programs -------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_the_wizard_lists_the_programs_for_an_agent_program(
+    user: User, state: ChatState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))  # no real harness is ever run
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="endpoint-add").click()
+    user.find(marker="endpoint-kind-agent").click()
+
+    await user.should_see(marker="endpoint-line-claude", retries=50)  # not installed here: not pickable
+    await user.should_not_see(marker="endpoint-pick-claude")
+    user.find(marker="endpoint-dialog-back").click()
+    await user.should_see(marker="endpoint-kind-server")
+
+
+@pytest.mark.anyio
+async def test_an_agent_programs_form_reads_its_models_and_saves_one(
+    user: User, state: ChatState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_MODELS", "small,big")
+    save_endpoint(
+        LlmEndpoint("sub", "Sub", program="scripted", env=("SCRIPTED_AGENT_MODELS",)), state.profiles_path
+    )
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    await user.should_see(marker="endpoint-about-sub", content="its default model · Scripted")
+
+    user.find(marker="endpoint-edit-sub").click()
+    await user.should_see(marker="endpoint-dialog-program")
+    await user.should_see(
+        marker="endpoint-dialog-models",
+        content="2 models to choose from; its default is Model small",
+        retries=100,
+    )
+    select = next(iter(user.find(marker="endpoint-dialog-model").elements))
+    assert set(select.options) == {"", "small", "big"}
+    select.set_value("big")
+    user.find(marker="endpoint-dialog-save").click()
+    await until(lambda: _endpoints(state)[0].model == "big")
+    await user.should_see(marker="endpoint-about-sub", content="big · Scripted")
+
+
+@pytest.mark.anyio
+async def test_try_starts_an_agent_program_without_a_prompt(
+    user: User, state: ChatState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_MODELS", "small,big")
+    save_endpoint(
+        LlmEndpoint("sub", "Sub", model="big", program="scripted", env=("SCRIPTED_AGENT_MODELS",)),
+        state.profiles_path,
+    )
+    save_endpoint(
+        LlmEndpoint("gone", "Gone", model="huge", program="scripted", env=("SCRIPTED_AGENT_MODELS",)),
+        state.profiles_path,
+    )
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+
+    await user.should_see(marker="endpoint-where-sub", content="agent program")
+    user.find(marker="endpoint-try-sub").click()
+    await user.should_see(
+        marker="endpoint-tried-sub",
+        content="Scripted agent 1.0 started and opened a session; it answers with Model big",
+        retries=100,
+    )
+    user.find(marker="endpoint-try-gone").click()
+    await user.should_see(marker="endpoint-tried-gone", content="does not offer the model huge", retries=100)

@@ -1,27 +1,30 @@
-"""The ACP backend of the LLM nodes: a sandboxed agent profile answers a prompt.
+"""The ACP backend of the LLM nodes: an agent program endpoint answers a prompt.
 
 So a Claude Code or Codex subscription (or any program Haywire has a recipe for) can
-serve Ask LLM and Stream LLM. Each call starts the profile's program, opens one ACP
-session, sends the prompt, collects the agent's message text and stops the program
-again: a node's call knows nothing of an earlier one, as with an LLM endpoint.
+serve Ask LLM and Stream LLM. The endpoint (``llm.endpoints``, ``program = …``) names the
+program and its model. Each call starts the program, opens one ACP session, sends the
+prompt, collects the agent's message text and stops the program again: a node's call
+knows nothing of an earlier one, as with a server.
 
 What the call controls (plan decision 2.8) is all it uses:
 
 - **No MCP servers.** ``session/new`` gets an empty list: not even the Farmhand bridge,
   so the agent cannot reach the studio. The recipe keeps the user's own MCP servers away
   (``chat.recipes``).
-- **Its own tools locked.** Only a *sandboxed* profile serves a node: its recipe turns
-  the program's shell, file and web tools off. An Open profile, or another program, is an
-  error on the node, never a fallback. As in the chat, a program that reports another
-  name than the recipe's in ``initialize`` is refused.
+- **Its own tools locked**, always: the recipe turns the program's shell, file and web
+  tools off, and it starts in its own folder. As in the chat, a program that reports
+  another name than the recipe's in ``initialize`` is refused.
+- **None of the user's own settings** where the recipe can keep them out (``node_meta``,
+  ``node_env``): Claude Code's settings, CLAUDE.md files and memory; Claude Code's files
+  for OpenCode. A graph answers the same on every machine.
 - **No person to ask.** A permission request the agent sends anyway is rejected.
-- **No capabilities.** The client advertises no file system or terminal, and answers
-  none of those methods.
+- **No capabilities.** The client advertises no file system or terminal.
 
-The profile's model (``model``) is asked for once the session is open, as the chat does.
-ACP has no system prompt, temperature or token limit: the node's *System* goes first in
-the prompt as its own text block, and *Temperature* and *Max tokens* do not reach the
-agent (the node says so on its card).
+The endpoint's model is asked for once the session is open, as the chat does;
+:meth:`AgentBackend.probe` starts the agent with no prompt to list its models (the
+endpoint dialog's menu, and *Try*). ACP has no system prompt, temperature or token
+limit: the node's *System* goes first in the prompt as its own text block, and
+*Temperature* and *Max tokens* do not reach the agent (the node says so on its card).
 
 Every call runs on a thread of its own with its own event loop; the caller's thread
 waits for the text and checks ``cancel`` four times a second. A cancel sends
@@ -36,6 +39,7 @@ import queue
 import signal
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -52,8 +56,7 @@ from acp.schema import (
     TextContentBlock,
 )
 
-from haybale_agents.chat.profiles import AgentProfile
-from haybale_agents.chat.recipes import SESSION_TITLE, recipe_for
+from haybale_agents.chat.recipes import SESSION_TITLE, Recipe, recipe_for
 from haybale_agents.chat.session import (
     _LIVE_GROUPS,
     _SIGKILL,
@@ -63,20 +66,19 @@ from haybale_agents.chat.session import (
     _library_version,
     _signal_group,
     _spawn_kwargs,
+    ModelChoice,
     model_choice,
     own_folder_made,
     program_command,
     program_environment,
-    session_meta,
 )
 from haybale_agents.llm.backend import Cancelled, LlmError, TextRequest, TextResult
+from haybale_agents.llm.endpoints import LlmEndpoint
 from haywire.api import library_storage_dir
 
 CANCEL_POLL_S = 0.25
 START_TIMEOUT_S = 120.0
 """How long starting the program and opening its session may take, each step."""
-IDLE_TIMEOUT_S = 600.0
-"""How long a turn may go without any update from the agent before the call fails."""
 _KILL_GRACE_S = 2.0
 _LOG_TAIL_LINES = 5
 
@@ -92,37 +94,49 @@ _FAILED_STOPS = {
 _DONE = object()
 
 
-def serves_nodes(profile: AgentProfile) -> bool:
-    """Return whether ``profile`` may answer a node: it is sandboxed by a recipe Haywire has."""
-    return recipe_for(profile) is not None
+@dataclass(frozen=True)
+class AgentProbe:
+    """What a start of the agent found, with no prompt sent: who answered, and its models."""
+
+    agent: str
+    """The agent's name and version, as it reports them."""
+    checked: bool
+    """Whether Haywire checked the recipe with that version."""
+    checked_text: str
+    models: ModelChoice | None
+    """The models the agent offers; ``None`` when it offers no choice."""
 
 
 class AgentBackend:
-    """Answers requests through one sandboxed agent profile, a new program run per call."""
+    """Answers requests through one agent program endpoint, a new program run per call."""
 
     def __init__(
         self,
-        profile: AgentProfile,
+        endpoint: LlmEndpoint,
         *,
         start_timeout: float = START_TIMEOUT_S,
-        idle_timeout: float = IDLE_TIMEOUT_S,
+        idle_timeout: float | None = None,
         log_dir: Path | None = None,
     ) -> None:
-        if not serves_nodes(profile):
-            raise LlmError(not_served(profile))
+        profile = endpoint.agent_profile()
+        recipe = recipe_for(profile)
+        if recipe is None:
+            raise LlmError(f"{endpoint.name}: Haywire has no recipe for the program {endpoint.program!r}")
+        self.endpoint = endpoint
         self.profile = profile
+        self.recipe: Recipe = recipe
         self.start_timeout = start_timeout
-        self.idle_timeout = idle_timeout
+        self.idle_timeout = idle_timeout if idle_timeout is not None else endpoint.timeout_s
         self._log_dir = log_dir
 
     @property
     def identity(self) -> tuple[str, ...]:
-        profile = self.profile
-        return ("agent", profile.program or "", profile.path or "", profile.model or "")
+        endpoint = self.endpoint
+        return ("agent", endpoint.program or "", endpoint.path or "", endpoint.model)
 
     @property
     def log_path(self) -> Path:
-        """Return the file the program's stderr goes to, beside the chat's."""
+        """Return the file the program's stderr goes to, beside the chat agents' logs."""
         folder = self._log_dir if self._log_dir is not None else library_storage_dir(__name__) / "logs"
         folder.mkdir(parents=True, exist_ok=True)
         return folder / f"{self.profile.name}.node.log"
@@ -134,13 +148,36 @@ class AgentBackend:
         cancel: threading.Event | None = None,
         on_text: Callable[[str], None] | None = None,
     ) -> TextResult:
+        parts: list[str] = []
+        finish, notes, _ = self._run(request, cancel, lambda piece: _take(parts, on_text, piece))
+        if request.temperature is not None or request.max_tokens is not None:
+            notes.append("Temperature and Max tokens do not reach an agent; it answers with its own")
+        return TextResult("".join(parts), finish, tuple(notes))
+
+    def probe(self, cancel: threading.Event | None = None) -> AgentProbe:
+        """Start the agent, open a session and stop it again, with no prompt: it costs no tokens.
+
+        Raises:
+            Cancelled: ``cancel`` was set.
+            LlmError: The agent did not start, wants a sign-in, or is not the recipe's.
+        """
+        _, _, probe = self._run(None, cancel, None)
+        assert probe is not None
+        return probe
+
+    def _run(
+        self,
+        request: TextRequest | None,
+        cancel: threading.Event | None,
+        on_text: Callable[[str], None] | None,
+    ) -> tuple[str | None, list[str], AgentProbe | None]:
         events: queue.Queue[Any] = queue.Queue()
         call = _AgentCall(self, request, events)
         thread = threading.Thread(target=call.run, name=f"llm-agent-{self.profile.name}", daemon=True)
         thread.start()
-        parts: list[str] = []
         finish: str | None = None
         notes: list[str] = []
+        probe: AgentProbe | None = None
         failure: BaseException | None = None
         cancelled = False
         while True:
@@ -153,14 +190,14 @@ class AgentBackend:
                 continue
             if kind is _DONE:
                 break
-            if kind == "text" and not cancelled:
-                parts.append(value)
-                if on_text is not None:
-                    on_text(value)
+            if kind == "text" and not cancelled and on_text is not None:
+                on_text(value)
             elif kind == "note":
                 notes.append(value)
             elif kind == "finish":
                 finish = value
+            elif kind == "probe":
+                probe = value
             elif kind == "error":
                 failure = value
         thread.join(timeout=_KILL_GRACE_S)
@@ -168,17 +205,13 @@ class AgentBackend:
             raise Cancelled(f"{self.profile.name}: cancelled")
         if failure is not None:
             raise failure
-        if request.temperature is not None or request.max_tokens is not None:
-            notes.append("Temperature and Max tokens do not reach an agent; it answers with its own")
-        return TextResult("".join(parts), finish, tuple(notes))
+        return finish, notes, probe
 
 
-def not_served(profile: AgentProfile) -> str:
-    """Return why ``profile`` cannot answer a node, in words a node error shows."""
-    return (
-        f"the agent {profile.name!r} is Open: it keeps its own tools (shell, files, web), so it "
-        "cannot answer a node. Only a sandboxed agent can; make it Sandboxed in the Agents editor"
-    )
+def _take(parts: list[str], on_text: Callable[[str], None] | None, piece: str) -> None:
+    parts.append(piece)
+    if on_text is not None:
+        on_text(piece)
 
 
 class _NodeClient:
@@ -212,7 +245,7 @@ class _NodeClient:
 class _AgentCall:
     """One call: the program's run, on the thread that calls :meth:`run`."""
 
-    def __init__(self, backend: AgentBackend, request: TextRequest, events: queue.Queue[Any]) -> None:
+    def __init__(self, backend: AgentBackend, request: TextRequest | None, events: queue.Queue[Any]) -> None:
         self.backend = backend
         self.profile = backend.profile
         self.request = request
@@ -272,6 +305,7 @@ class _AgentCall:
                 command = program_command(self.profile)
                 cwd = own_folder_made(self.profile)
                 env, missing = program_environment(self.profile)
+                env.update(self.backend.recipe.node_env)
             except StartError as exc:
                 raise self._error(str(exc)) from None
             if missing:
@@ -289,8 +323,7 @@ class _AgentCall:
                 )
             _LIVE_GROUPS.add(proc.pid)
             assert proc.stdin is not None and proc.stdout is not None
-            recipe = recipe_for(self.profile)
-            assert recipe is not None  # AgentBackend takes only a sandboxed profile
+            recipe = self.backend.recipe
             conn = connect_to_agent(
                 cast(Client, _NodeClient(self)),
                 proc.stdin,
@@ -298,9 +331,9 @@ class _AgentCall:
                 use_unstable_protocol=recipe.names_session,  # session/set_title is not stable ACP yet
             )
             session_id = await self._open(conn, recipe, cwd, proc)
-            if session_id is None:
+            if session_id is None or self.request is None:
                 return
-            await self._prompt(conn, session_id, proc)
+            await self._prompt(conn, session_id, proc, self.request)
         except (ConnectionError, OSError) as exc:
             if proc is not None:
                 with contextlib.suppress(TimeoutError):
@@ -364,7 +397,7 @@ class _AgentCall:
             )
         try:
             session = await self._step(
-                conn.new_session(cwd=str(cwd), mcp_servers=[], **session_meta(self.profile)), proc
+                conn.new_session(cwd=str(cwd), mcp_servers=[], **_node_meta(recipe)), proc
             )
         except RequestError as exc:
             if exc.code == AUTH_REQUIRED:
@@ -390,6 +423,18 @@ class _AgentCall:
                     ) from None
             if titled is None:
                 return None
+        if self.request is None:
+            agent = " ".join(p for p in ((info.title or info.name), info.version) if p) if info else ""
+            self.put(
+                "probe",
+                AgentProbe(
+                    agent=agent or recipe.label,
+                    checked=recipe.checked_with(info.name if info else None, info.version if info else None),
+                    checked_text=recipe.checked_text,
+                    models=model_choice(getattr(session, "config_options", None)),
+                ),
+            )
+            return session_id
         if not await self._choose_model(conn, session_id, session, proc):
             return None
         return session_id
@@ -420,12 +465,14 @@ class _AgentCall:
             return True
         return done is not None
 
-    async def _prompt(self, conn: Any, session_id: str, proc: asyncio.subprocess.Process) -> None:
+    async def _prompt(
+        self, conn: Any, session_id: str, proc: asyncio.subprocess.Process, request: TextRequest
+    ) -> None:
         assert self._stop is not None and self._loop is not None
         blocks = []
-        if self.request.system.strip():
-            blocks.append(TextContentBlock(type="text", text=self.request.system))
-        blocks.append(TextContentBlock(type="text", text=self.request.prompt))
+        if request.system.strip():
+            blocks.append(TextContentBlock(type="text", text=request.system))
+        blocks.append(TextContentBlock(type="text", text=request.prompt))
         self._last_update = self._loop.time()
         turn = asyncio.ensure_future(conn.prompt(session_id=session_id, prompt=blocks))
         stopped = asyncio.ensure_future(self._stop.wait())
@@ -503,3 +550,8 @@ class _AgentCall:
                     continue
         finally:
             _LIVE_GROUPS.discard(proc.pid)
+
+
+def _node_meta(recipe: Recipe) -> dict[str, Any]:
+    """Return the ``_meta`` of ``session/new`` for a node: the recipe's node options, else its own."""
+    return dict(recipe.node_meta if recipe.node_meta is not None else recipe.meta)

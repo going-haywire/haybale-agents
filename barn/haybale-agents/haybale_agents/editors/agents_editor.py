@@ -149,10 +149,10 @@ class AgentsEditor(BaseEditor):
     on the settings; *Delete* there asks first.
 
     The LLM endpoints sit below the agents, under a header bar of their own; the line
-    between them can be dragged. Ask LLM and Stream LLM take an endpoint's name, or a
-    sandboxed agent's: that agent then answers the node with no MCP servers and its own
-    tools off, so a Claude Code or Codex subscription can serve a graph. An Open agent
-    cannot answer a node.
+    between them can be dragged. Their *Add* is a wizard: a server (an OpenAI-compatible
+    API), or an agent program, so a Claude Code or Codex subscription answers the Ask LLM
+    and Stream LLM nodes. An agent program's form starts the program once, with no prompt,
+    to offer its models as a menu. A chat agent never answers a node.
 
     Under each agent's row, `▸ n conversations` unfolds its stored conversations, the
     open project's first: continue one, copy its transcript, rename or delete it. A line
@@ -743,6 +743,7 @@ class AgentsEditor(BaseEditor):
 
     def cleanup(self) -> None:
         self._cancel_search()
+        self._endpoints.cancel_tasks()
         self._context = None
         self._dialog = None
         self._dialog_host = None

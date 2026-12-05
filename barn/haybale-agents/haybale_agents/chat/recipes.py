@@ -76,6 +76,12 @@ class Recipe:
     """``major.minor`` versions of the agent it was checked with, live."""
     names_session: bool = False
     """Send ``session/set_title`` once a session is open, so the harness names none itself."""
+    node_meta: dict[str, Any] | None = None
+    """The ``_meta`` of ``session/new`` when the agent answers a node (``llm.agent_backend``), in
+    place of :attr:`meta`: it also keeps the user's own instructions and memory out, so a graph
+    answers the same on every machine. ``None``: :attr:`meta`."""
+    node_env: dict[str, str] = field(default_factory=dict)
+    """Variables set beside :attr:`environment` when the agent answers a node, to the same end."""
 
     def environment(self, profile: AgentProfile) -> dict[str, str]:
         """Return the variables to set in the agent's environment."""
@@ -311,6 +317,9 @@ RECIPES: dict[str, Recipe] = {
             "every built-in tool (shell, files, web, subagents); only the studio's tools stay",
             env_names=("OPENCODE_CONFIG_CONTENT",),
             prepare=_opencode,
+            # Claude Code's files it would read (~/.claude/CLAUDE.md, skills) and a project's
+            # config; its own global AGENTS.md has no switch.
+            node_env={"OPENCODE_DISABLE_CLAUDE_CODE": "1", "OPENCODE_DISABLE_PROJECT_CONFIG": "1"},
             agent="OpenCode",
             checked=("2.4",),
         ),
@@ -324,6 +333,18 @@ RECIPES: dict[str, Recipe] = {
                     # strictMcpConfig: only the session's MCP servers (the bridge), none of
                     # the user's own (~/.claude.json, plugins).
                     "options": {"tools": [], "disallowedTools": list(CLAUDE_TOOLS), "strictMcpConfig": True}
+                }
+            },
+            node_meta={
+                "claudeCode": {
+                    # settingSources: none of the user's settings, CLAUDE.md files or memory
+                    # (the adapter loads user, project and local otherwise); sign-in stays.
+                    "options": {
+                        "tools": [],
+                        "disallowedTools": list(CLAUDE_TOOLS),
+                        "strictMcpConfig": True,
+                        "settingSources": [],
+                    }
                 }
             },
             agent="@agentclientprotocol/claude-agent-acp",

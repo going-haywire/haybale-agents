@@ -8,6 +8,7 @@ from pathlib import Path
 
 from haybale_agents.chat.profiles import profiles_path
 from haybale_agents.chat.signals import ProfilesChanged
+from haybale_agents.llm.agent_backend import AgentBackend, AgentProbe
 from haybale_agents.llm.backend import Cancelled, LlmError
 from haybale_agents.llm.client import HttpEndpointBackend
 from haybale_agents.llm.endpoints import (
@@ -20,10 +21,13 @@ from haywire.api.workbench import AppState, state
 
 logger = logging.getLogger(__name__)
 
+PROBE_TIMEOUT_S = 60.0
+"""How long each start step of an agent program's probe may take."""
+
 
 @state(
     label="LLM endpoints",
-    description="The LLM endpoints the LLM nodes call: the profiles file's [endpoints] tables",
+    description="The LLM endpoints the LLM nodes call, servers and agent programs: the profiles file's [endpoints] tables",
 )
 class LlmState(AppState):
     """The LLM endpoints in the profiles file, beside the agent profiles.
@@ -76,13 +80,25 @@ class LlmState(AppState):
         self._emit()
 
     async def try_endpoint(self, endpoint: LlmEndpoint) -> str:
-        """Ask ``endpoint``'s server for its models, off the event loop; return the outcome in words.
+        """Try ``endpoint`` off the event loop, at no cost in tokens; return the outcome in words.
 
-        It costs no tokens: ``GET /models``. A server that does not list models can still answer.
+        A server is asked for its models (``GET /models``); one that does not list models can
+        still answer. An agent program is started and opens a session, with no prompt.
 
         Raises:
             LlmError: The server cannot be reached, or answered with an error; the message says why.
         """
+        if endpoint.is_agent:
+            probe = await self.probe_agent(endpoint)
+            words = f"{probe.agent} started and opened a session"
+            if not probe.checked:
+                words += f"; the recipe is not checked with this version ({probe.checked_text})"
+            if probe.models is None:
+                return f"{words}; it offers no model choice"
+            wanted = endpoint.model or probe.models.current
+            if not probe.models.offers(wanted):
+                return f"{words}, but it does not offer the model {wanted}"
+            return f"{words}; it answers with {probe.models.label(wanted)}"
         backend = HttpEndpointBackend(endpoint)
         try:
             models = await asyncio.to_thread(backend.list_models)
@@ -94,6 +110,18 @@ class LlmState(AppState):
             return f"reachable; {endpoint.model} is listed"
         shown = ", ".join(models[:8]) + (" …" if len(models) > 8 else "")
         return f"reachable, but {endpoint.model} is not listed (it lists {shown})"
+
+    async def probe_agent(self, endpoint: LlmEndpoint) -> AgentProbe:
+        """Start agent program ``endpoint`` with no prompt, off the event loop: who answers, and its models.
+
+        Raises:
+            LlmError: The agent did not start, wants a sign-in, or is not the recipe's.
+        """
+        backend = AgentBackend(endpoint, start_timeout=PROBE_TIMEOUT_S)
+        try:
+            return await asyncio.to_thread(backend.probe)
+        except Cancelled:
+            raise LlmError(f"{endpoint.name}: cancelled") from None
 
     def _emit(self) -> None:
         # Only a container-built state has a dispatcher; a state built alone (tests) stays silent.
