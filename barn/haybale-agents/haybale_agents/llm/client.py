@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from haybale_agents.llm.backend import Cancelled, LlmError, TextRequest, TextResult
+from haybale_agents.llm.backend import Cancelled, LlmError, Refused, TextRequest, TextResult
 from haybale_agents.llm.endpoints import LlmEndpoint
 
 CANCEL_POLL_S = 0.25
@@ -186,7 +186,8 @@ class _Call:
             conn.request(self.method, self.path, body=self.body, headers=self.headers)
             response = conn.getresponse()
             if response.status != 200:
-                raise LlmError(self._http_error(response))
+                message, reason = self._http_error(response)
+                raise (Refused(message, reason) if response.status in (400, 422) else LlmError(message))
             kind = (response.getheader("Content-Type") or "").split(";")[0].strip().lower()
             if kind == "text/event-stream":
                 self._read_stream(response)
@@ -262,8 +263,8 @@ class _Call:
         if isinstance(finish, str):
             put(("finish", finish))
 
-    def _http_error(self, response: http.client.HTTPResponse) -> str:
-        """Return an error answer in words: the status and the server's own message."""
+    def _http_error(self, response: http.client.HTTPResponse) -> tuple[str, str]:
+        """Return an error answer in words, and the server's own message (or the status)."""
         try:
             raw = response.read(ERROR_BODY_MAX).decode("utf-8", errors="replace")
         except OSError:
@@ -279,7 +280,8 @@ class _Call:
                     parsed.get("error") or parsed.get("detail") or parsed.get("message") or ""
                 )
         reason = f"HTTP {response.status} {response.reason}".strip()
-        return f"{self.endpoint.name}: {self.url} answered {reason}" + (f": {detail}" if detail else "")
+        message = f"{self.endpoint.name}: {self.url} answered {reason}" + (f": {detail}" if detail else "")
+        return message, detail or reason
 
     def _network_error(self, exc: Exception) -> str:
         where = self.endpoint.name

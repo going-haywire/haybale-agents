@@ -63,11 +63,40 @@ again:
   your settings, CLAUDE.md files and memory (`settingSources` empty); for OpenCode the
   Claude Code files it would read and a project's config. OpenCode's own global
   `AGENTS.md`, and Codex's and goose's own instructions, are not cut yet.
-- **No temperature or token limit**: ACP has none, so the node's *Temperature* and *Max
-  tokens* do not reach it. *System* goes first in the prompt.
+- **No temperature or token limit**: ACP has none, so the node leaves *Temperature* and
+  *Max tokens* out and says so on its card. *System* goes first in the prompt.
 - **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
 
 A chat agent never answers a node; a node that names one shows an error.
+
+### What an endpoint supports
+
+Each endpoint keeps a feature table: *Features* in its form, one line in its row. Each
+feature is *Yes*, *No* or *?* (unknown): `temperature`, `max_tokens`, `seed`, `stop`,
+`reasoning_effort`, `structured_output`, `image_input`, `embeddings`.
+
+- **Read for you, at no cost in tokens**: an agent program's start says whether it takes
+  images; Ollama tells a model's abilities, LM Studio its type, OpenRouter its parameters
+  and inputs. OpenAI, vLLM and llama.cpp tell nothing, so their features stay unknown.
+  A server's features are read when its model is set, and again with the refresh button.
+- **You correct a row** with its toggle; it then says *you set this*, and reading again
+  leaves it alone. Back to *?* hands it to the next read.
+- **An agent program never takes** Temperature, Max tokens, Seed, Stop sequences,
+  Structured output or Embeddings: ACP cannot carry them, so those rows are fixed.
+
+When a node runs, each setting that is set is checked against its endpoint. *No*: it is
+left out, with a warning on the card, and the call still runs. *?*: it is sent; if the
+server refuses the request, the error names the setting and where to mark it.
+
+In the file it is a sub-table; a feature left out is unknown, and an older file without the
+table has every feature unknown:
+
+```toml
+[endpoints.qwen-local.features]
+temperature = true
+image_input = false
+owner = ["image_input"]   # the values you set; reading again leaves them alone
+```
 
 ## What the agent gets
 
