@@ -16,6 +16,8 @@ from haybale_agents.llm.node_support import (
     call,
     endpoint_name,
     request_of,
+    result_notes,
+    show,
 )
 
 
@@ -115,8 +117,11 @@ class AskLlmNode(BaseNode):
             return None
         request = request_of(self.settings, prompt)
         backend = open_backend(name)
-        key = _answer_key(name, backend.identity, check_request(backend.endpoint, request).request)
+        checked = check_request(backend.endpoint, request)
+        key = _answer_key(name, backend.identity, checked.request)
         if getattr(self.store, "answer_key", None) == key:
+            # The kept answer: what is left out now is still said, beside the notes of that answer.
+            show(self, [*checked.warnings, *getattr(self.store, "answer_notes", [])])
             self.out("text", getattr(self.store, "answer", ""))
             return None
         try:
@@ -125,6 +130,7 @@ class AskLlmNode(BaseNode):
             return None
         self.store.answer_key = key
         self.store.answer = result.text
+        self.store.answer_notes = result_notes(result)
         self.out("text", result.text)
         return None
 

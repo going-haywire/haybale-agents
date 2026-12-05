@@ -439,3 +439,33 @@ def test_marking_a_setting_not_supported_asks_again_without_it(
 
     posts = [r for r in fake_openai.requests if r["method"] == "POST"]
     assert len(posts) == 2 and "temperature" not in posts[-1]["body"]
+
+
+def test_a_kept_answer_still_warns_about_a_setting_left_out(graph: Any, chat_home: Path) -> None:
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "sub"
+    node.worker(_context(), prompt="the prompt")
+    assert _warnings(node) == []
+
+    node.settings.temperature = 0.4  # left out, so the request is the same: the kept answer
+    node.worker(_context(), prompt="the prompt")
+    assert node.ports["text"].get_value() == "the prompt"
+    assert _warnings(node) == ["Temperature: Sub does not support it, so it is not sent"]
+
+    node.settings.temperature = None
+    node.worker(_context(), prompt="the prompt")
+    assert _warnings(node) == []
+
+
+def test_a_kept_answer_keeps_its_cut_off_warning(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["Once"], finish_reason="length")
+    node.worker(_context(), prompt="A story")
+    node.worker(_context(), prompt="A story")
+
+    assert len([r for r in fake_openai.requests if r["method"] == "POST"]) == 1
+    assert _warnings(node) == ["The answer was cut off at Max tokens"]

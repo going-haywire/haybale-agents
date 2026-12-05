@@ -172,9 +172,18 @@ def call(
             if named is None:
                 raise
             raise LlmError(named) from exc
-    texts = [*checked.warnings, *result.notes]
-    notes = [NodeWarning(note, source_version=None, kind=KIND) for note in texts]
-    if result.cut_off:
-        notes.append(NodeWarning("The answer was cut off at Max tokens", source_version=None, kind=KIND))
-    node.wrapper.replace_warnings(KIND, notes)
+    show(node, [*checked.warnings, *result_notes(result)])
     return result
+
+
+def result_notes(result: TextResult) -> list[str]:
+    """Return what the card says about an answer itself: the backend's notes and a cut-off."""
+    notes = list(result.notes)
+    if result.cut_off:
+        notes.append("The answer was cut off at Max tokens")
+    return notes
+
+
+def show(node: Any, messages: list[str]) -> None:
+    """Show ``messages`` as the node's LLM warnings, replacing the last call's."""
+    node.wrapper.replace_warnings(KIND, [NodeWarning(m, source_version=None, kind=KIND) for m in messages])
