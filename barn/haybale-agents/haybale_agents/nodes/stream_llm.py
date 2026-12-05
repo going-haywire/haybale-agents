@@ -14,6 +14,7 @@ from haybale_agents.llm.node_support import (
     call,
     endpoint_name,
     request_of,
+    warn,
 )
 from haybale_agents.llm.split import SENTENCE, UNITS, Splitter
 
@@ -35,7 +36,8 @@ class StreamLlmNode(BaseNode):
     voice by sentences and a display by words at once.
 
     `Done` fires once the answer is complete, with the whole answer on `Text`. The
-    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM; a
+    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM. No
+    endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
     missing endpoint or a failed call is an error on the node, with the reason, and
     stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask`
     makes a new call.
@@ -57,15 +59,6 @@ class StreamLlmNode(BaseNode):
                 "prompt", label="Prompt", widget=TextWidget.config(), description="What to ask the model"
             )
         )
-        with self.fold("Advanced", default=False):
-            self.add(
-                STRING.as_inlet(
-                    "system",
-                    label="System",
-                    widget=TextWidget.config(),
-                    description="Instructions the model reads before the prompt",
-                )
-            )
         self.add(
             POOLED[LLM_CHUNK_CALLBACK].as_inlet(
                 "chunks",
@@ -76,12 +69,13 @@ class StreamLlmNode(BaseNode):
         self.add(EXEC.as_outlet("done", label="Done"))
         self.add(STRING.as_outlet("text", label="Text", description="The whole answer, once Done fires"))
 
-    def worker(
-        self, context: ExecutionContext, prompt: str = "", system: str = "", chunks: Any = None
-    ) -> str | None:
-        name = endpoint_name(self.settings)
+    def worker(self, context: ExecutionContext, prompt: str = "", chunks: Any = None) -> str | None:
+        name = endpoint_name(self)
+        if name is None:
+            return None
         if not (prompt or "").strip():
-            raise ValueError("no prompt: connect or type one")
+            warn(self, "No prompt: connect or type one")
+            return None
         streams = _streams(chunks)
 
         def take(piece: str) -> None:
@@ -90,7 +84,7 @@ class StreamLlmNode(BaseNode):
                     stream.send(context, chunk, last=False)
 
         try:
-            result = call(self, context, name, request_of(self.settings, prompt or "", system), on_text=take)
+            result = call(self, context, name, request_of(self.settings, prompt or ""), on_text=take)
         except Cancelled:
             return None
         for stream in streams:

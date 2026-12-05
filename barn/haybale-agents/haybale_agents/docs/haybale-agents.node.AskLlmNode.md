@@ -21,10 +21,13 @@ endpoint; a name this machine lacks is an error on the node, never another endpo
 A chat agent never answers a node.
 
 - `Prompt`: what to ask. An empty prompt asks nothing and gives an empty `Text`.
-- `System`: instructions the model reads first (under *Advanced*).
+- `System` (a setting): instructions the model reads first. Promote it to an inlet to
+  feed it from the graph, to an outlet to pass it on, or to the card.
 - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
   at `Max tokens` shows a warning on the card. An agent program takes neither (the card says
   so when one is set); it gets `System` as the first part of the prompt.
+
+Without an endpoint picked, the node asks nothing and says so on its card.
 
 The node asks again only when the prompt, the instructions, a setting or the endpoint's
 server or model (an agent program's program or model) changes: the last answer is kept with the graph, so opening or running a
@@ -38,8 +41,6 @@ Stream LLM.
 ## Inlets
 
 - **Prompt** · `STRING` — What to ask the model
-- **Advanced** · `FOLD` — Hides or shows the ports inside it
-- **System** · `STRING` — Instructions the model reads before the prompt
 
 ## Config
 
@@ -51,6 +52,7 @@ Stream LLM.
 
 ## Settings
 
+- **System** (settings) · default `''` — Instructions the model reads before the prompt; promote it to an inlet to feed it from the graph, or to an outlet to pass it on
 - **Endpoint** (settings) · default `''` — The LLM endpoint that answers, a server or an agent program, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name
 - **Temperature** (settings) · default `None` — How freely the model picks its words; none leaves the server's default
 - **Max tokens** (settings) · default `None` — The longest answer, in tokens; none leaves the server's default
@@ -58,5 +60,5 @@ Stream LLM.
 
 ## Reference
 
-- Ports: `prompt` (`haywire-core:type:STRING`), `advanced` (`haywire-core:type:FOLD`), `system` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `progress.main`
+- Ports: `prompt` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `progress.main` (`haywire-core:type:PROGRESS`)
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `progress.main`

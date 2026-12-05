@@ -17,6 +17,7 @@ from haywire.api import (
     NodeWarning,
     ProgressSettings,
     Promotable,
+    TextWidget,
     progress_field,
     setting,
 )
@@ -29,6 +30,8 @@ KIND = "llm"
 """Warning kind of the notes the LLM nodes put on their card."""
 
 PROGRESS_INTERVAL_S = 0.5
+
+PICK_WARNING = f"Pick an LLM endpoint in the node's settings, or {ADD_HINT}"
 
 
 def endpoint_options(bag: Any = None) -> list[str]:
@@ -44,6 +47,16 @@ def endpoint_options(bag: Any = None) -> list[str]:
 
 class LlmCallSettings(NodeSettings):
     """Which endpoint answers, and how."""
+
+    system = setting[STRING](
+        "",
+        label="System",
+        description=(
+            "Instructions the model reads before the prompt; promote it to an inlet to feed it from "
+            "the graph, or to an outlet to pass it on"
+        ),
+        widget=TextWidget.config(),
+    )
 
     endpoint = setting[STRING](
         "",
@@ -77,26 +90,35 @@ class LlmProgress(ProgressSettings):
     main = progress_field("Answer")
 
 
-def request_of(settings: Any, prompt: str, system: str) -> TextRequest:
-    """Return the request a node's settings and inlets make."""
+def request_of(settings: Any, prompt: str) -> TextRequest:
+    """Return the request a node's settings and its prompt make."""
     return TextRequest(
         prompt=prompt,
-        system=system or "",
+        system=str(settings.system or ""),
         temperature=settings.temperature,
         max_tokens=settings.max_tokens,
     )
 
 
-def endpoint_name(settings: Any) -> str:
-    """Return the picked endpoint's name.
+def endpoint_name(node: Any) -> str | None:
+    """Return the endpoint ``node``'s settings pick, or ``None`` with a warning on its card.
 
-    Raises:
-        ValueError: None is picked.
+    Nothing picked is a step not taken yet, not a failure: the node asks nothing and says
+    what to do.
     """
-    name = str(settings.endpoint or "").strip()
+    name = str(node.settings.endpoint or "").strip()
     if not name:
-        raise ValueError(f"pick an LLM endpoint in the node's settings, or {ADD_HINT}")
+        warn(node, PICK_WARNING)
+        return None
+    kept = [w for w in node.wrapper.state.warnings if w.kind == KIND and w.message != PICK_WARNING]
+    if len(kept) != sum(1 for w in node.wrapper.state.warnings if w.kind == KIND):
+        node.wrapper.replace_warnings(KIND, kept)  # picked now: a kept answer shows no stale hint
     return name
+
+
+def warn(node: Any, message: str) -> None:
+    """Show ``message`` as the node's only LLM warning (the next call replaces it)."""
+    node.wrapper.replace_warnings(KIND, [NodeWarning(message, source_version=None, kind=KIND)])
 
 
 def call(

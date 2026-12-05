@@ -58,10 +58,13 @@ class AskLlmNode(BaseNode):
     A chat agent never answers a node.
 
     - `Prompt`: what to ask. An empty prompt asks nothing and gives an empty `Text`.
-    - `System`: instructions the model reads first (under *Advanced*).
+    - `System` (a setting): instructions the model reads first. Promote it to an inlet to
+      feed it from the graph, to an outlet to pass it on, or to the card.
     - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
       at `Max tokens` shows a warning on the card. An agent program takes neither (the card says
       so when one is set); it gets `System` as the first part of the prompt.
+
+    Without an endpoint picked, the node asks nothing and says so on its card.
 
     The node asks again only when the prompt, the instructions, a setting or the endpoint's
     server or model (an agent program's program or model) changes: the last answer is kept with the graph, so opening or running a
@@ -85,15 +88,6 @@ class AskLlmNode(BaseNode):
                 description="What to ask the model",
             )
         )
-        with self.fold("Advanced", default=False):
-            self.add(
-                STRING.as_inlet(
-                    "system",
-                    label="System",
-                    widget=TextWidget.config(),
-                    description="Instructions the model reads before the prompt",
-                )
-            )
         self.add(STRING.as_outlet("text", label="Text", description="The model's whole answer"))
 
     def post_init(self) -> None:
@@ -103,13 +97,16 @@ class AskLlmNode(BaseNode):
         """Another endpoint or setting asks again at the next run."""
         self.run_again()
 
-    def worker(self, context: ExecutionContext, prompt: str = "", system: str = "") -> None:
+    def worker(self, context: ExecutionContext, prompt: str = "") -> None:
         prompt = prompt or ""
         if not prompt.strip():
             self.out("text", "")
             return None
-        name = endpoint_name(self.settings)
-        request = request_of(self.settings, prompt, system)
+        name = endpoint_name(self)
+        if name is None:
+            self.out("text", "")
+            return None
+        request = request_of(self.settings, prompt)
         backend = open_backend(name)
         key = _answer_key(name, backend.identity, request)
         if getattr(self.store, "answer_key", None) == key:

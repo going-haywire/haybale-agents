@@ -65,7 +65,8 @@ def test_ask_gives_out_the_whole_answer(graph: Any, endpoint: LlmEndpoint, fake_
     node.settings.temperature = 0.3
     fake_openai.reply = ["The answer ", "is 42."]
 
-    node.worker(_context(), prompt="What is it?", system="Be brief")
+    node.settings.system = "Be brief"
+    node.worker(_context(), prompt="What is it?")
 
     assert node.ports["text"].get_value() == "The answer is 42."
     body = fake_openai.requests[-1]["body"]
@@ -101,11 +102,30 @@ def test_ask_with_an_empty_prompt_asks_nothing(graph: Any, endpoint: LlmEndpoint
     assert fake_openai.requests == []
 
 
-def test_ask_without_an_endpoint_says_to_pick_one(graph: Any, endpoint: LlmEndpoint) -> None:
+def test_ask_without_an_endpoint_warns_and_asks_nothing(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
     node = _node(graph, *ASK)
 
-    with pytest.raises(ValueError, match="pick an LLM endpoint"):
-        node.worker(_context(), prompt="Q")
+    node.worker(_context(), prompt="Q")  # no error: a step not taken yet
+
+    assert node.ports["text"].get_value() == ""
+    assert fake_openai.requests == []
+    assert _warnings(node) == [
+        "Pick an LLM endpoint in the node's settings, or add it under LLM endpoints in the Agents editor"
+    ]
+    node.settings.endpoint = "fake"
+    node.worker(_context(), prompt="Q")
+    assert _warnings(node) == []
+
+
+def test_system_is_a_setting_that_promotes_every_way(graph: Any) -> None:
+    from haywire.api import Promotable
+
+    node = _node(graph, *ASK)
+    assert "system" not in node.ports  # no inlet of its own any more
+    descriptor = type(node.settings).__dict__.get("system") or type(node.settings).system
+    assert getattr(descriptor, "promotable", Promotable.ALL) == Promotable.ALL
 
 
 def test_a_missing_endpoint_is_an_error_never_another_endpoint(graph: Any, endpoint: LlmEndpoint) -> None:
@@ -122,7 +142,8 @@ def test_ask_through_an_agent_program(graph: Any, chat_home: Path) -> None:
     node.settings.endpoint = "sub"
     node.settings.max_tokens = 50
 
-    node.worker(_context(), prompt="the prompt", system="SYSTEM ")
+    node.settings.system = "SYSTEM "
+    node.worker(_context(), prompt="the prompt")
 
     assert node.ports["text"].get_value() == "SYSTEM the prompt"
     assert _warnings(node) == ["Temperature and Max tokens do not reach an agent; it answers with its own"]
@@ -287,12 +308,17 @@ def test_stream_asks_again_on_every_ask(graph: Any, endpoint: LlmEndpoint, fake_
     assert len(fake_openai.requests) == 2
 
 
-def test_stream_refuses_an_empty_prompt(graph: Any, endpoint: LlmEndpoint) -> None:
+def test_stream_warns_on_an_empty_prompt_or_no_endpoint(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
     stream = _node(graph, *STREAM)
-    stream.settings.endpoint = "fake"
 
-    with pytest.raises(ValueError, match="no prompt"):
-        stream.worker(_context("ask"), prompt="")
+    assert stream.worker(_context("ask"), prompt="Hi") is None
+    assert _warnings(stream)[0].startswith("Pick an LLM endpoint")
+    stream.settings.endpoint = "fake"
+    assert stream.worker(_context("ask"), prompt="") is None
+    assert _warnings(stream) == ["No prompt: connect or type one"]
+    assert fake_openai.requests == []
 
 
 def test_the_chunk_event_puts_the_chunk_on_its_outlets(graph: Any) -> None:

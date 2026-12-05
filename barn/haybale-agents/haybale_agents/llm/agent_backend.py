@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import queue
 import signal
 import threading
@@ -75,6 +76,8 @@ from haybale_agents.chat.session import (
 from haybale_agents.llm.backend import Cancelled, LlmError, TextRequest, TextResult
 from haybale_agents.llm.endpoints import LlmEndpoint
 from haywire.api import library_storage_dir
+
+logger = logging.getLogger(__name__)
 
 CANCEL_POLL_S = 0.25
 START_TIMEOUT_S = 120.0
@@ -391,9 +394,12 @@ class _AgentCall:
                 f"{recipe.command[0]}"
             )
         if info is not None and not recipe.checked_with(info.name, info.version):
-            self.note(
-                f"Haywire's {recipe.label} recipe is not checked with {info.version or 'this version'} "
-                f"({recipe.checked_text})"
+            logger.warning(
+                "%s: Haywire's %s recipe is not checked with %s (%s)",
+                self.profile.name,
+                recipe.label,
+                info.version or "this version",
+                recipe.checked_text,
             )
         try:
             session = await self._step(
