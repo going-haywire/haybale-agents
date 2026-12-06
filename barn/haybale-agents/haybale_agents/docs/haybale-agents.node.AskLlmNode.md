@@ -27,6 +27,15 @@ A chat agent never answers a node.
   at `Max tokens` shows a warning on the card. An agent program gets `System` as the
   first part of the prompt.
 
+- `Schema`: a JSON schema of an object (top-level `"type": "object"`). Set, the answer
+  also comes out on `Data` as a dict, checked against the schema; `Text` keeps the
+  answer as it came. An endpoint that supports structured output keeps the answer to
+  the schema; one that does not, an agent program among them, is asked for it in the
+  instructions instead, which a model mostly follows. An answer that is not JSON or
+  does not fit gives an empty `Data` and a warning on the card saying where it fails;
+  the node does not ask again. A schema that is not valid is an error on the node.
+  Empty, `Data` is an empty dict.
+
 Each endpoint knows which of these settings it supports (*Features* in its Edit form in
 the Agents editor). A setting it does not support is greyed out while empty; set, it
 carries a warning on the card as soon as it is set, and it is left out of the request,
@@ -56,6 +65,7 @@ Stream LLM.
 ## Outlets
 
 - **Text** · `STRING` — The model's whole answer
+- **Data** · `DICT` — The answer as a dict when a Schema is set and the answer fits it; else empty
 
 ## Settings
 
@@ -63,9 +73,10 @@ Stream LLM.
 - **Endpoint** (settings) · default `''` — The LLM endpoint that answers, a server or an agent program, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name
 - **Temperature** (settings) · default `None` — How freely the model picks its words; none leaves the server's default
 - **Max tokens** (settings) · default `None` — The longest answer, in tokens; none leaves the server's default
+- **Schema** (settings) · default `''` — A JSON schema of an object the answer must fit, given out on Data; empty asks for text only. Promote it to an inlet to feed it from the graph
 - **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
 
 ## Reference
 
-- Ports: `prompt` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `progress.main`
+- Ports: `prompt` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `data` (`haybale-core:type:DICT`), `progress.main` (`haywire-core:type:PROGRESS`)
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.schema`, `progress.main`

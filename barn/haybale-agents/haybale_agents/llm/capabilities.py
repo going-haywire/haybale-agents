@@ -14,7 +14,9 @@ Endpoint or one of these settings changes: a *not supported* setting left empty 
 out, and one that is set carries a warning on the card. When the node runs
 (:func:`check_request`), a *not supported* setting is left out of the request, so the
 call still runs; an *unknown* one is sent, and if the server refuses the
-request the node names it (:func:`refusal_text`).
+request the node names it (:func:`refusal_text`). Structured output is the exception:
+not supported, the node asks for the *Schema* in the instructions instead
+(``llm.structured``).
 
 An agent program cannot get some of them whatever the table says: ACP carries no
 sampling settings and no output format (:data:`AGENT_FIXED`).
@@ -30,6 +32,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
+
+from haybale_agents.llm.structured import with_instructions
 
 if TYPE_CHECKING:
     from haybale_agents.llm.backend import TextRequest
@@ -51,6 +55,17 @@ class Feature:
     field: str | None = None
     """The :class:`~haybale_agents.llm.backend.TextRequest` field it controls; ``None``
     while no node setting uses it yet."""
+    setting: str | None = None
+    """The node setting's label where it differs from :attr:`label`."""
+    wire: str | None = None
+    """The request's name for it where it differs from :attr:`key`: a refusal may name it."""
+    in_prompt: bool = False
+    """Not supported, it is asked for in the instructions instead of left out."""
+
+    @property
+    def setting_label(self) -> str:
+        """Its name on a node's panel and card."""
+        return self.setting or self.label
 
 
 FEATURES: tuple[Feature, ...] = (
@@ -59,7 +74,14 @@ FEATURES: tuple[Feature, ...] = (
     Feature("seed", "Seed"),
     Feature("stop", "Stop sequences"),
     Feature("reasoning_effort", "Reasoning effort"),
-    Feature("structured_output", "Structured output"),
+    Feature(
+        "structured_output",
+        "Structured output",
+        "schema",
+        setting="Schema",
+        wire="response_format",
+        in_prompt=True,
+    ),
     Feature("image_input", "Image input"),
     Feature("embeddings", "Embeddings"),
 )
@@ -115,6 +137,8 @@ def check_request(endpoint: LlmEndpoint, request: TextRequest) -> Checked:
         supported = endpoint.supports(item.key)
         if supported is False:
             changes[item.field] = None
+            if item.in_prompt:
+                changes["system"] = with_instructions(request.system, request.schema or {})
             warnings.append(left_out_text(endpoint, item))
         elif supported is None:
             unknown.append(item.key)
@@ -123,7 +147,12 @@ def check_request(endpoint: LlmEndpoint, request: TextRequest) -> Checked:
 
 def left_out_text(endpoint: LlmEndpoint, item: Feature) -> str:
     """Return the card's warning for a setting ``endpoint`` does not support, so it is left out."""
-    return f"{item.label}: {endpoint.label} does not support it, so it is not sent"
+    if item.in_prompt:
+        return (
+            f"{item.setting_label}: {endpoint.label} does not enforce it, so the node asks for it in "
+            "the prompt and checks the answer"
+        )
+    return f"{item.setting_label}: {endpoint.label} does not support it, so it is not sent"
 
 
 def refusal_text(endpoint: LlmEndpoint, unknown: Iterable[str], reason: str) -> str | None:
@@ -136,14 +165,19 @@ def refusal_text(endpoint: LlmEndpoint, unknown: Iterable[str], reason: str) -> 
     if not keys:
         return None
     lowered = reason.lower()
-    named = [k for k in keys if k in lowered or feature(k).label.lower() in lowered] or keys
-    labels = [feature(k).label for k in named]
+    named = [k for k in keys if any(n.lower() in lowered for n in _names(feature(k)))] or keys
+    labels = [feature(k).setting_label for k in named]
     them = "it" if len(labels) == 1 else "them"
     return (
         f"{', '.join(labels)}: {endpoint.label} refused the request ({reason}). If it does not support "
         f"{them}, remove {them} from the node, or mark {them} Not supported in the "
         f"{EDIT_PATH.format(label=endpoint.label)}"
     )
+
+
+def _names(item: Feature) -> list[str]:
+    """Return the names a server's refusal may call ``item`` by."""
+    return [n for n in (item.key, item.label, item.setting, item.wire) if n]
 
 
 # ----------------------------------------------------------------------

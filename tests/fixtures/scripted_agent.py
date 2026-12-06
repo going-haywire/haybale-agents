@@ -21,6 +21,7 @@ It echoes a prompt back in two chunks, unless the prompt is one of these:
 - ``/spawn``: starts a child process and answers with its pid.
 - ``/title``: reports the session's title ``Scripted title``, then says ``titled``.
 - ``/recall``: answers ``recall:`` and the session's earlier prompts, joined by ``|``.
+- ``/answer <text>`` as the last text block: answers ``<text>``, whatever came before it.
 
 With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 *authentication required*.
@@ -253,6 +254,10 @@ class ScriptedAgent(Agent):
 
     async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> PromptResponse:
         text = "".join(getattr(block, "text", "") for block in prompt).strip()
+        last = getattr(prompt[-1], "text", "") if prompt else ""
+        if last.startswith("/answer "):
+            await self._say(session_id, last[len("/answer ") :])
+            return PromptResponse(stop_reason="end_turn")
         if text == "/mcp reconnect farmhand":
             session = self.sessions[session_id]
             session["reconnected"] = session.get("reconnected", 0) + 1

@@ -64,7 +64,8 @@ again:
   Claude Code files it would read and a project's config. OpenCode's own global
   `AGENTS.md`, and Codex's and goose's own instructions, are not cut yet.
 - **No temperature or token limit**: ACP has none, so the node greys out *Temperature*
-  and *Max tokens*, or, when set, leaves them out and says so on its card. *System* goes first in the prompt.
+  and *Max tokens*, or, when set, leaves them out and says so on its card. *System* goes first in the prompt,
+  and with a *Schema* the request to answer in it.
 - **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
 
 A chat agent never answers a node; a node that names one shows an error.
@@ -85,12 +86,19 @@ feature is *Yes*, *No* or *?* (unknown): `temperature`, `max_tokens`, `seed`, `s
   Structured output or Embeddings: ACP cannot carry them, so those rows are fixed.
 
 A node checks its settings against its endpoint when the graph opens and whenever you
-change its Endpoint, Temperature or Max tokens; no run needed. *No*: the setting is
+change its Endpoint, Temperature, Max tokens or Schema; no run needed. *No*: the setting is
 greyed out while empty; set, it stays editable so you can clear it, and the card warns
 that it is not sent. When the node runs, such a setting is left out and the call still
 runs. *?*: it is sent; if the server refuses the request, the error names the setting
 and where to mark it. A change in the Agents editor reaches a node at its next setting
 change or run.
+
+*Structured output* (Ask LLM's *Schema*) is the exception to *No*: the schema goes into
+the instructions instead, so it is never greyed out, and the card says so. With *Yes* or
+*?* it is sent as `response_format` (`json_schema`), which OpenAI, Ollama, LM Studio, vLLM
+and llama.cpp honour. Either way Ask LLM reads the answer, checks it against the schema
+and gives it out on *Data*; an answer that is not JSON or does not fit gives an empty
+*Data* and a warning that says where, and the node does not ask again.
 
 In the file it is a sub-table; a feature left out is unknown, and an older file without the
 table has every feature unknown:

@@ -107,13 +107,14 @@ class LlmProgress(ProgressSettings):
     main = progress_field("Answer")
 
 
-def request_of(settings: Any, prompt: str) -> TextRequest:
-    """Return the request a node's settings and its prompt make."""
+def request_of(settings: Any, prompt: str, schema: dict[str, Any] | None = None) -> TextRequest:
+    """Return the request a node's settings, its prompt and its parsed *Schema* make."""
     return TextRequest(
         prompt=prompt,
         system=str(settings.system or ""),
         temperature=settings.temperature,
         max_tokens=settings.max_tokens,
+        schema=schema,
     )
 
 
@@ -218,18 +219,19 @@ def show_features(node: Any, endpoint: LlmEndpoint | None) -> None:
     """Mark each setting ``endpoint`` does not support, on the node's panel and card.
 
     Left empty, the setting is greyed out, since it would not be sent; set, it stays
-    editable so it can be cleared, and the card warns that it is not sent. ``None``
-    (no endpoint known) marks nothing.
+    editable so it can be cleared, and the card warns that it is not sent. A setting asked
+    for in the prompt instead (the *Schema*) is never greyed out. ``None`` (no endpoint
+    known) marks nothing. A setting the node lacks (Stream LLM has no *Schema*) is skipped.
     """
     settings = node.settings
     warnings: list[str] = []
     for item in FEATURES:
-        if item.field is None:
+        if item.field is None or not hasattr(settings, item.field):
             continue
         state = UiState.NORMAL
         if endpoint is not None and endpoint.supports(item.key) is False:
-            if getattr(settings, item.field) is None:
-                state = UiState.DISABLED
+            if getattr(settings, item.field) in (None, ""):
+                state = UiState.NORMAL if item.in_prompt else UiState.DISABLED
             else:
                 warnings.append(left_out_text(endpoint, item))
         settings._set_ui_state(item.field, state)

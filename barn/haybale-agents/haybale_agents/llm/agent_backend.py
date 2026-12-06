@@ -23,7 +23,8 @@ What the call controls (plan decision 2.8) is all it uses:
 The endpoint's model is asked for once the session is open, as the chat does;
 :meth:`AgentBackend.probe` starts the agent with no prompt to list its models (the
 endpoint dialog's menu, and *Try*). ACP has no system prompt, temperature or token
-limit: the node's *System* goes first in the prompt as its own text block, and
+limit: the node's *System* goes first in the prompt as its own text block (with a
+*Schema*, the request to answer in it: ``llm.structured``), and
 *Temperature* and *Max tokens* never reach the agent (``llm.capabilities.AGENT_FIXED``: the
 node leaves them out and says so on its card). The probe also reads what the agent takes in
 a prompt (``promptCapabilities``), for the endpoint's feature table.

@@ -579,3 +579,171 @@ def test_a_run_says_it_once(graph: Any, chat_home: Path, fake_openai: Any) -> No
     node.worker(_context(), prompt="Q")  # the kept answer
 
     assert _warnings(node) == ["Temperature: Fake does not support it, so it is not sent"]
+
+
+# --- Structured output ----------------------------------------------------------------------------
+
+SCHEMA = (
+    '{"type": "object", "properties": {"mood": {"enum": ["good", "bad"]}, "score": {"type": "integer"}},'
+    ' "required": ["mood", "score"]}'
+)
+
+
+def test_a_schema_is_sent_and_the_answer_comes_out_as_data(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("structured_output", True))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.schema = SCHEMA
+    fake_openai.reply = ['{"mood": "good", ', '"score": 7}']
+
+    node.worker(_context(), prompt="How was it?")
+
+    body = fake_openai.requests[-1]["body"]
+    assert body["response_format"]["type"] == "json_schema"
+    assert body["response_format"]["json_schema"]["schema"]["required"] == ["mood", "score"]
+    assert "messages" in body and body["messages"] == [{"role": "user", "content": "How was it?"}]
+    assert node.ports["data"].get_value() == {"mood": "good", "score": 7}
+    assert node.ports["text"].get_value() == '{"mood": "good", "score": 7}'
+    assert _warnings(node) == []
+
+
+def test_without_a_schema_nothing_changes_and_data_is_empty(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.worker(_context(), prompt="Q")
+
+    assert "response_format" not in fake_openai.requests[-1]["body"]
+    assert node.ports["data"].get_value() == {}
+
+
+def test_an_answer_that_does_not_fit_warns_and_gives_empty_data(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("structured_output", True))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.schema = SCHEMA
+    fake_openai.reply = ['{"mood": "meh", "score": 7}']
+
+    node.worker(_context(), prompt="Q")
+
+    assert node.ports["data"].get_value() == {}
+    assert node.ports["text"].get_value() == '{"mood": "meh", "score": 7}'
+    (warning,) = _warnings(node)
+    assert warning.startswith(
+        "Data is empty: the answer does not fit the Schema at mood: 'meh' is not one of"
+    )
+
+    node.worker(_context(), prompt="Q")  # the kept answer keeps its warning, and asks nothing
+    assert len([r for r in fake_openai.requests if r["method"] == "POST"]) == 1
+    assert _warnings(node) == [warning]
+
+
+def test_an_answer_that_is_not_json_warns(graph: Any, chat_home: Path, fake_openai: Any) -> None:
+    _with_features(fake_openai, ("structured_output", True))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.schema = SCHEMA
+    fake_openai.reply = ["Sorry, no."]
+
+    node.worker(_context(), prompt="Q")
+
+    assert node.ports["data"].get_value() == {}
+    assert _warnings(node) == ["Data is empty: the answer is not a JSON object"]
+
+
+def test_a_schema_that_is_not_valid_is_a_node_error(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.schema = '{"type": "array"}'
+
+    with pytest.raises(LlmError, match="^Schema: the answer must be an object"):
+        node.worker(_context(), prompt="Q")
+    assert not [r for r in fake_openai.requests if r["method"] == "POST"]
+
+
+def test_a_server_that_does_not_support_it_is_asked_in_the_prompt(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("structured_output", False))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.system = "Be fair"
+    node.settings.schema = SCHEMA
+    fake_openai.reply = ['Here it is:\n```json\n{"mood": "bad", "score": 2}\n```']
+
+    node.worker(_context(), prompt="Q")
+
+    body = fake_openai.requests[-1]["body"]
+    assert "response_format" not in body
+    system = body["messages"][0]["content"]
+    assert system.startswith("Be fair\n\nAnswer with a single JSON object") and '"required"' in system
+    assert node.ports["data"].get_value() == {"mood": "bad", "score": 2}
+    assert _warnings(node) == [
+        "Schema: Fake does not enforce it, so the node asks for it in the prompt and checks the answer"
+    ]
+
+
+def test_a_schema_not_supported_is_never_greyed_out(graph: Any, chat_home: Path, fake_openai: Any) -> None:
+    from haywire.api import UiState
+
+    _with_features(fake_openai, ("structured_output", False))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+
+    assert _state(node, "schema") == UiState.NORMAL
+    assert _warnings(node) == []
+    node.settings.schema = SCHEMA
+    assert _warnings(node) == [
+        "Schema: Fake does not enforce it, so the node asks for it in the prompt and checks the answer"
+    ]
+
+
+def test_a_refused_schema_of_unknown_support_is_named(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.schema = SCHEMA
+    fake_openai.reply = Reply(status=400, body={"error": {"message": "response_format is not supported"}})
+
+    with pytest.raises(LlmError) as raised:
+        node.worker(_context(), prompt="Q")
+
+    message = str(raised.value)
+    assert message.startswith("Schema: Fake refused the request (response_format is not supported)")
+    assert "Agents editor → LLM endpoints → Fake → Edit → Features" in message
+
+
+def test_an_agent_program_is_asked_in_the_prompt(graph: Any, chat_home: Path) -> None:
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "sub"
+    node.settings.schema = SCHEMA
+
+    node.worker(_context(), prompt='/answer {"mood": "good", "score": 3}')
+
+    assert node.ports["data"].get_value() == {"mood": "good", "score": 3}
+    assert _warnings(node) == [
+        "Schema: Sub does not enforce it, so the node asks for it in the prompt and checks the answer"
+    ]
+
+    node.worker(_context(), prompt="echo")  # the scripted agent echoes what it got: the instructions first
+    text = node.ports["text"].get_value()
+    assert text.startswith("Answer with a single JSON object") and text.endswith("echo")
+    assert node.ports["data"].get_value() == {}
+
+
+def test_stream_llm_has_no_schema(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *STREAM)
+    node.settings.endpoint = "fake"
+    node.worker(_context(), prompt="Q")
+
+    assert not hasattr(node.settings, "schema")
+    assert "response_format" not in fake_openai.requests[-1]["body"]
