@@ -7,7 +7,8 @@ reader). The socket timeout is the endpoint's ``timeout_s``: no answer, or no ne
 while streaming, for that long fails the call.
 
 Ollama (``/v1``), llama-server, LM Studio, vLLM and the hosted OpenAI-compatible APIs
-all take this request. A server that ignores ``stream`` and answers in one piece works too.
+all take this request, a *Schema* included as ``response_format`` (``json_schema``). A
+server that ignores ``stream`` and answers in one piece works too.
 """
 
 from __future__ import annotations
@@ -60,6 +61,11 @@ class HttpEndpointBackend:
             body["temperature"] = request.temperature
         if request.max_tokens is not None:
             body["max_tokens"] = request.max_tokens
+        if request.schema is not None:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "answer", "schema": request.schema},
+            }
         call = _Call(self.endpoint, self._headers(), "POST", "/chat/completions", body)
         parts: list[str] = []
         finish: str | None = None

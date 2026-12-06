@@ -6,9 +6,10 @@ import hashlib
 import json
 from typing import Any
 
-from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget, bag, node
+from haybale_core.types import DICT
+from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget, bag, node, setting
 
-from haybale_agents.llm.backend import Cancelled, open_backend
+from haybale_agents.llm.backend import Cancelled, LlmError, open_backend
 from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.node_support import (
     CHECKED_SETTINGS,
@@ -22,6 +23,21 @@ from haybale_agents.llm.node_support import (
     show,
     show_features,
 )
+from haybale_agents.llm.structured import SchemaInvalid, answer_data, parse_schema
+
+
+class AskLlmSettings(LlmCallSettings):
+    """Ask LLM's call settings, and the shape of the answer."""
+
+    schema = setting[STRING](
+        "",
+        label="Schema",
+        description=(
+            "A JSON schema of an object the answer must fit, given out on Data; empty asks for text "
+            "only. Promote it to an inlet to feed it from the graph"
+        ),
+        widget=TextWidget.config(),
+    )
 
 
 @node(
@@ -41,6 +57,10 @@ from haybale_agents.llm.node_support import (
         "agent",
         "claude",
         "codex",
+        "json",
+        "schema",
+        "structured",
+        "extract",
     ],
     node_type=NodeType.DATA,
 )
@@ -70,6 +90,15 @@ class AskLlmNode(BaseNode):
       at `Max tokens` shows a warning on the card. An agent program gets `System` as the
       first part of the prompt.
 
+    - `Schema`: a JSON schema of an object (top-level `"type": "object"`). Set, the answer
+      also comes out on `Data` as a dict, checked against the schema; `Text` keeps the
+      answer as it came. An endpoint that supports structured output keeps the answer to
+      the schema; one that does not, an agent program among them, is asked for it in the
+      instructions instead, which a model mostly follows. An answer that is not JSON or
+      does not fit gives an empty `Data` and a warning on the card saying where it fails;
+      the node does not ask again. A schema that is not valid is an error on the node.
+      Empty, `Data` is an empty dict.
+
     Each endpoint knows which of these settings it supports (*Features* in its Edit form in
     the Agents editor). A setting it does not support is greyed out while empty; set, it
     carries a warning on the card as soon as it is set, and it is left out of the request,
@@ -89,7 +118,7 @@ class AskLlmNode(BaseNode):
     Stream LLM.
     """
 
-    settings = bag(LlmCallSettings)
+    settings = bag(AskLlmSettings)
     progress = bag(LlmProgress)
 
     def init(self) -> None:
@@ -102,6 +131,13 @@ class AskLlmNode(BaseNode):
             )
         )
         self.add(STRING.as_outlet("text", label="Text", description="The model's whole answer"))
+        self.add(
+            DICT.as_outlet(
+                "data",
+                label="Data",
+                description="The answer as a dict when a Schema is set and the answer fits it; else empty",
+            )
+        )
 
     def post_init(self) -> None:
         self.settings._subscribe(self._on_settings_changed)
@@ -116,34 +152,62 @@ class AskLlmNode(BaseNode):
     def worker(self, context: ExecutionContext, prompt: str = "") -> None:
         prompt = prompt or ""
         if not prompt.strip():
-            self.out("text", "")
+            self._give("", {})
             return None
         name = endpoint_name(self)
         if name is None:
-            self.out("text", "")
+            self._give("", {})
             return None
-        request = request_of(self.settings, prompt)
+        try:
+            schema = parse_schema(self.settings.schema)
+        except SchemaInvalid as exc:
+            raise LlmError(str(exc)) from None
+        request = request_of(self.settings, prompt, schema)
         backend = open_backend(name)
         checked = check_request(backend.endpoint, request)
-        key = _answer_key(name, backend.identity, checked.request)
+        key = _answer_key(name, backend.identity, checked.request, schema)
         if getattr(self.store, "answer_key", None) == key:
             # The kept answer: what is left out now is still said, beside the notes of that answer.
             show_features(self, backend.endpoint)
             show(self, list(getattr(self.store, "answer_notes", [])))
-            self.out("text", getattr(self.store, "answer", ""))
+            self._give(getattr(self.store, "answer", ""), dict(getattr(self.store, "answer_data", {}) or {}))
             return None
         try:
             result = call(self, context, name, request, backend=backend)
         except Cancelled:
             return None
+        notes = result_notes(result)
+        data: dict[str, Any] = {}
+        if schema is not None:
+            data, misfit = answer_data(result.text, schema)
+            if misfit is not None:
+                notes.append(misfit)
+                show(self, notes)
         self.store.answer_key = key
         self.store.answer = result.text
-        self.store.answer_notes = result_notes(result)
-        self.out("text", result.text)
+        self.store.answer_data = data
+        self.store.answer_notes = notes
+        self._give(result.text, data)
         return None
 
+    def _give(self, text: str, data: dict[str, Any]) -> None:
+        self.out("text", text)
+        self.out("data", data)
 
-def _answer_key(name: str, identity: tuple[str, ...], request: Any) -> str:
-    """Return what decides an answer, hashed: the same key gives the kept answer."""
-    data = [name, list(identity), request.prompt, request.system, request.temperature, request.max_tokens]
+
+def _answer_key(name: str, identity: tuple[str, ...], request: Any, schema: dict[str, Any] | None) -> str:
+    """Return what decides an answer, hashed: the same key gives the kept answer.
+
+    ``schema`` is the node's own: an endpoint that does not enforce it gets it in
+    ``request.system`` instead, but the answer is checked against it either way.
+    """
+    data = [
+        name,
+        list(identity),
+        request.prompt,
+        request.system,
+        request.temperature,
+        request.max_tokens,
+        schema,
+    ]
     return hashlib.sha256(json.dumps(data).encode("utf-8")).hexdigest()

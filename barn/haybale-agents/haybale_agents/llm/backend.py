@@ -19,7 +19,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from haybale_agents.chat import profiles
 from haybale_agents.chat.profiles import ProfileError
@@ -39,6 +39,8 @@ class TextRequest:
     """``None`` leaves the server's default."""
     max_tokens: int | None = None
     """``None`` leaves the server's default."""
+    schema: dict[str, Any] | None = None
+    """A JSON schema of an object the answer must fit (``llm.structured``); ``None`` asks for text."""
 
 
 @dataclass(frozen=True)

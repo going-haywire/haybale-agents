@@ -218,10 +218,10 @@ def test_openrouter_is_known_by_its_host(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_each_feature_a_node_setting_uses_has_that_settings_name_and_label() -> None:
-    from haybale_agents.llm.node_support import LlmCallSettings
+    from haybale_agents.nodes.ask_llm import AskLlmSettings
 
     for item in capabilities.FEATURES:
         if item.field is None:
             continue
-        descriptor = vars(LlmCallSettings)[item.field]
-        assert descriptor._label == item.label, item.key  # the card and the panel say the same word
+        descriptor = next(vars(c)[item.field] for c in AskLlmSettings.__mro__ if item.field in vars(c))
+        assert descriptor._label == item.setting_label, item.key  # the card and the panel say the same word
