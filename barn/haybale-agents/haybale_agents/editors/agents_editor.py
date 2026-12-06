@@ -16,6 +16,7 @@ import re
 import shlex
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from nicegui import background_tasks, ui
@@ -329,57 +330,60 @@ class AgentsEditor(BaseEditor):
             self._dialog = ui.dialog()
         return self._dialog
 
+    def _open_dialog(self, width: str) -> OpenDialog:
+        """Return a fresh, unopened agent dialog of ``width`` and the column its steps draw in."""
+        dialog = self._new_dialog().mark("agent-dialog")
+        with dialog, hui.dialog_card(width):
+            body = ui.column().classes("w-full gap-2")
+        return OpenDialog(dialog, body)
+
     def _open_add(self) -> None:
         """Open *Add an agent* on its program list, and start the search."""
         if self._context is None or not self._context.can_admin():
             return
         self._cancel_search()
-        dialog = self._new_dialog().mark("agent-dialog")
-        with dialog, hui.dialog_card("w-[600px] max-w-full"):
-            body = ui.column().classes("w-full gap-2")
-        dialog.on_value_change(lambda e: None if e.value else self._cancel_search())
-        self._draw_programs(dialog, body)
-        dialog.open()
+        at = self._open_dialog("w-[600px] max-w-full")
+        at.dialog.on_value_change(lambda e: None if e.value else self._cancel_search())
+        self._draw_programs(at)
+        at.dialog.open()
 
     def _open_edit(self, profile: AgentProfile) -> None:
         """Open the dialog straight on ``profile``'s settings."""
         if self._context is None:
             return
         self._cancel_search()
-        dialog = self._new_dialog().mark("agent-dialog")
-        with dialog, hui.dialog_card("w-[560px] max-w-full"):
-            body = ui.column().classes("w-full gap-2")
-        self._draw_settings(dialog, body, profile, new=False)
-        dialog.open()
+        at = self._open_dialog("w-[560px] max-w-full")
+        self._draw_settings(at, profile, new=False)
+        at.dialog.open()
 
     # ------------------------------------------------------------------
     # The program list
     # ------------------------------------------------------------------
 
-    def _draw_programs(self, dialog: ui.dialog, body: ui.element) -> None:
+    def _draw_programs(self, at: OpenDialog) -> None:
         """The programs Haywire has a recipe for, searched for now, and *Other program…*."""
-        body.clear()
+        at.body.clear()
         rows: dict[str, ui.element] = {}
-        with body:
+        with at.body:
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 hui.heading("Add an agent").classes("flex-1")
                 ui.button(
                     "Check again",
                     icon=hui.icon.refresh,
-                    on_click=lambda: self._start_search(dialog, body, rows),
+                    on_click=lambda: self._start_search(at, rows),
                 ).props("flat dense no-caps").mark("programs-again")
             with ui.column().classes("w-full gap-2 overflow-auto").style("max-height: 60vh"):
                 for harness in HARNESSES:
                     rows[harness.id] = ui.column().classes("w-full gap-0").mark(f"program-{harness.id}")
-                self._draw_other(dialog, body)
+                self._draw_other(at)
             commands = [command for harness in HARNESSES for command in harness.commands()]
             hui.hint(f"Checks with: {' · '.join(commands)}").classes("w-full").mark("programs-commands")
             hui.hint(SEARCH_HINT).classes("w-full")
             with hui.action_row().classes("mt-2"):
-                ui.button("Cancel", on_click=dialog.close).props("flat dense").mark("agent-dialog-cancel")
-        self._start_search(dialog, body, rows)
+                ui.button("Cancel", on_click=at.dialog.close).props("flat dense").mark("agent-dialog-cancel")
+        self._start_search(at, rows)
 
-    def _start_search(self, dialog: ui.dialog, body: ui.element, rows: dict[str, ui.element]) -> None:
+    def _start_search(self, at: OpenDialog, rows: dict[str, ui.element]) -> None:
         self._cancel_search()
         for harness in HARNESSES:
             row = rows[harness.id]
@@ -393,7 +397,7 @@ class AgentsEditor(BaseEditor):
                 return
             row.clear()
             with row:
-                self._draw_finding(dialog, body, finding)
+                self._draw_finding(at, finding)
 
         self._search = background_tasks.create(find_harnesses(found), name="haybale-agents find programs")
 
@@ -403,7 +407,7 @@ class AgentsEditor(BaseEditor):
             self._search.cancel()
         self._search = None
 
-    def _draw_finding(self, dialog: ui.dialog, body: ui.element, finding: Finding) -> None:
+    def _draw_finding(self, at: OpenDialog, finding: Finding) -> None:
         """A program's block: installed, version, signed in, checked; picking it opens its settings.
 
         Every line of a program sits in its block, aligned under its name; only a block
@@ -413,7 +417,7 @@ class AgentsEditor(BaseEditor):
         pid = harness.id
         block = _program_block(clickable=finding.ready)
         if finding.ready:
-            block.on("click", lambda _e=None: self._pick(dialog, body, finding))
+            block.on("click", lambda _e=None: self._pick(at, finding))
         with block.mark(f"program-pick-{pid}" if finding.ready else f"program-line-{pid}"):
             with _program_head(harness.label, summary_text(finding), mark=pid):
                 if finding.ready:
@@ -440,14 +444,14 @@ class AgentsEditor(BaseEditor):
             if finding.ready and harness.note:
                 hui.hint(harness.note).classes("w-full").mark(f"program-note-{pid}")
 
-    def _draw_other(self, dialog: ui.dialog, body: ui.element) -> None:
+    def _draw_other(self, at: OpenDialog) -> None:
         """*Other program…*: a command of the user's own, always Open."""
         block = _program_block(clickable=True)
-        block.on("click", lambda _e=None: self._pick(dialog, body, None))
+        block.on("click", lambda _e=None: self._pick(at, None))
         with block.mark("program-pick-other"), _program_head("Other program…", "any ACP command"):
             _pick_affordance("Open only")
 
-    def _pick(self, dialog: ui.dialog, body: ui.element, finding: Finding | None) -> None:
+    def _pick(self, at: OpenDialog, finding: Finding | None) -> None:
         """Open the settings of a new agent for ``finding``'s program, or for another program."""
         if self._context is None:
             return
@@ -458,15 +462,13 @@ class AgentsEditor(BaseEditor):
         profile = (
             finding.profile(taken) if finding is not None else AgentProfile(name="", label="", principal="")
         )
-        self._draw_settings(dialog, body, profile, new=True)
+        self._draw_settings(at, profile, new=True)
 
     # ------------------------------------------------------------------
     # The settings
     # ------------------------------------------------------------------
 
-    def _draw_settings(
-        self, dialog: ui.dialog, body: ui.element, profile: AgentProfile, *, new: bool
-    ) -> None:
+    def _draw_settings(self, at: OpenDialog, profile: AgentProfile, *, new: bool) -> None:
         """Sandboxed or Open, *Starts in* (Open only), the principal, *Who may chat with it*; then the rest.
 
         ``new``: ``profile`` is the one the pick proposes, to add; the dialog goes back to
@@ -475,18 +477,18 @@ class AgentsEditor(BaseEditor):
         if self._context is None:
             return
         self._cancel_search()
-        body.clear()
+        at.body.clear()
         recipe = RECIPES.get(profile.program) if profile.program is not None else None
         chat = None if new else self._state(self._context).chat(profile.name)
         principals = read_principals()
         title = profile.label if recipe is not None or not new else "another program"
-        with body:
+        with at.body:
             with ui.row().classes("w-full items-center no-wrap gap-1"):
                 if new:
                     hui.icon_action(
                         "arrow_back",
                         tooltip="Back to the programs",
-                        on_click=lambda: self._draw_programs(dialog, body),
+                        on_click=lambda: self._draw_programs(at),
                     ).mark("agent-dialog-back")
                 hui.heading(f"Add {title}" if new else f"Edit {profile.label}")
             if new:
@@ -597,10 +599,10 @@ class AgentsEditor(BaseEditor):
                     # The model chosen in the chat stays while the program does.
                     model=profile.model if same_program else None,
                 )
-                self._save(dialog, error, written, new=new)
+                self._save(at.dialog, error, written, new=new)
 
             with hui.action_row().classes("mt-2"):
-                ui.button("Cancel", on_click=dialog.close).props("flat dense").mark("agent-dialog-cancel")
+                ui.button("Cancel", on_click=at.dialog.close).props("flat dense").mark("agent-dialog-cancel")
                 save_button = hui.confirm_button("Add" if new else "Save", on_click=save).mark(
                     "agent-dialog-save"
                 )
@@ -859,6 +861,14 @@ def guide_headings(slug: str) -> set[str]:
 def heading_id(text: str) -> str:
     """Return the id the guide's Markdown gives a heading (markdown2's ``header-ids``)."""
     return re.sub(r"[-\s]+", "-", re.sub(r"[^\w\s-]", "", text).strip().lower())
+
+
+@dataclass(frozen=True)
+class OpenDialog:
+    """The agent dialog that is open, and the column its steps (programs, settings) draw in."""
+
+    dialog: ui.dialog
+    body: ui.element
 
 
 def _show(error: ui.label, message: str) -> None:
