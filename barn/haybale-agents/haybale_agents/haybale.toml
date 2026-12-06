@@ -7,7 +7,7 @@ name = "haybale-agents"  # pip distribution name; also prefixes every
 # component's registry key, e.g. haybale-agents:node:Add
 
 # ── written by scripts/bump_version.py / the share wizard, not by hand ──────
-version = "0.0.6"  # PEP 440, no "v" — canon here; pyproject.toml carries the synced copy
+version = "0.0.7"  # PEP 440, no "v" — canon here; pyproject.toml carries the synced copy
 
 # ── display ───────────────────────────────────────────────────────────────
 label = "Agents"  # human display name
