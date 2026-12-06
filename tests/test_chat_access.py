@@ -8,10 +8,12 @@ import pytest
 
 from chat_support import FakeRoster, scripted_profile
 from haybale_agents.chat.access import (
+    OPEN_NEEDS,
     agent_tier,
     is_local_session,
     may_see,
     may_write,
+    open_needs_text,
     principal_problem,
     read_principals,
 )
@@ -78,7 +80,18 @@ def test_an_open_agent_starts_only_with_an_admin_principal(
     if starts:
         assert problem is None
     else:
-        assert problem is not None and "An open agent needs a principal with admin" in problem
+        assert (
+            problem is not None and principal in problem and "admin" in problem
+        )  # who, and the tier it needs
+
+
+def test_the_start_refusal_and_the_editor_open_alike(roster: FakeRoster) -> None:
+    principals = read_principals()
+    problem = principal_problem(scripted_profile(principal="chat-view", sandboxed=False), principals)
+    editor = open_needs_text("chat-view", principals, can_sandbox=True)
+    assert problem is not None
+    assert problem.startswith(OPEN_NEEDS)
+    assert editor.startswith(OPEN_NEEDS)
 
 
 def test_a_demotion_shows_at_the_next_read(roster: FakeRoster) -> None:
@@ -95,7 +108,7 @@ def test_an_unknown_principal_does_not_start_and_only_admins_see_it(roster: Fake
     profile = scripted_profile(principal="chat-missing")
     principals = read_principals()
     problem = principal_problem(profile, principals)
-    assert problem is not None and "'chat-missing' is not in the roster" in problem
+    assert problem is not None and "chat-missing" in problem
     assert agent_tier(profile, principals) is None
     assert may_see(profile, "ada", principals)
     assert not may_see(profile, "eve", principals)

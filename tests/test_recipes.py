@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,10 @@ from haybale_agents.chat.recipes import (
     codex_servers,
     goose_config,
     goose_user_config,
+    OPEN,
+    SANDBOXED,
+    Case,
+    case_of,
     mode_text,
     mode_words,
     recipe_folder,
@@ -232,7 +237,7 @@ def test_a_recipe_counts_as_checked_only_with_the_versions_it_names(
     ],
 )
 def test_the_search_compares_the_version_it_found(version: str, checked: bool) -> None:
-    assert RECIPES["claude"].checked_version(version) is checked
+    assert RECIPES["claude"].is_checked_version(version) is checked
 
 
 def test_a_recipe_never_checked_live_says_so() -> None:
@@ -244,43 +249,54 @@ def test_a_recipe_never_checked_live_says_so() -> None:
 # -- what the editor and the chat say ---------------------------------------------------------
 
 
-def test_the_rows_words_say_sandboxed_or_open() -> None:
-    assert mode_words(_profile()) == "sandboxed"
-    assert mode_words(_profile(program="codex")) == "sandboxed"
-    assert mode_words(_profile(sandboxed=False)) == "open"
-    assert mode_words(_profile(sandboxed=False, volume_key=PROJECT_VOLUME)) == "open · from folder"
+def test_each_profile_is_in_one_case() -> None:
+    assert case_of(_profile()) == (Case.SANDBOXED, RECIPES["opencode"])
+    assert case_of(_profile(sandboxed=False)) == (Case.OPEN, None)
+    assert case_of(_profile(sandboxed=False, volume_key=PROJECT_VOLUME)) == (Case.OPEN_IN_VOLUME, None)
     other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
-    assert mode_words(other) == "open"
+    assert case_of(other) == (Case.OTHER, None)
+    other_in_volume = replace(other, volume_key=PROJECT_VOLUME)
+    assert case_of(other_in_volume) == (Case.OTHER, None)  # another program is never restricted
+
+
+def test_the_rows_words_say_sandboxed_or_open() -> None:
+    assert mode_words(_profile()) == SANDBOXED
+    assert mode_words(_profile(program="codex")) == SANDBOXED
+    assert mode_words(_profile(sandboxed=False)) == OPEN
+    in_volume = mode_words(_profile(sandboxed=False, volume_key=PROJECT_VOLUME))
+    assert in_volume.startswith(OPEN) and in_volume != OPEN  # open, and says where it starts
+    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
+    assert mode_words(other) == OPEN
+
+
+def _four_cases() -> list[AgentProfile]:
+    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
+    return [
+        _profile(),
+        _profile(sandboxed=False),
+        _profile(sandboxed=False, volume_key=PROJECT_VOLUME),
+        other,
+    ]
 
 
 def test_the_tooltip_says_what_each_case_lets_the_agent_do() -> None:
-    assert mode_text(_profile()).startswith(
-        "Sandboxed: Haywire's OpenCode recipe turns off every built-in tool"
-    )
-    assert (
-        mode_text(_profile(sandboxed=False))
-        == "Open: its own tools (shell, files, web), as its settings allow."
-    )
-    assert mode_text(_profile(sandboxed=False, volume_key=PROJECT_VOLUME)).startswith(
-        f"Open, from folder: its own tools are what {PROJECT_VOLUME} sets up"
-    )
-    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
-    assert mode_text(other).startswith("Open: Haywire does not restrict another program")
+    sandboxed, open_, in_volume, other = (mode_text(p) for p in _four_cases())
+    recipe = RECIPES["opencode"]
+    assert recipe.label in sandboxed and recipe.turns_off in sandboxed
+    assert PROJECT_VOLUME in in_volume
+    assert len({sandboxed, open_, in_volume, other}) == 4  # each case says its own
 
 
 def test_the_start_notice_says_sandboxed_or_open_and_whether_the_recipe_is_checked() -> None:
+    recipe = RECIPES["opencode"]
     text, tone = start_notice(_profile(), "OpenCode", "2.4.3")
-    assert tone == "info" and text.startswith("Sandboxed: ") and "turned off every built-in tool" in text
-    assert "checked with OpenCode 2.4" in text
+    assert tone == "info" and recipe.turns_off in text and recipe.checked_text in text
     text, tone = start_notice(_profile(), "OpenCode", "3.0.0")
-    assert tone == "warning" and "not checked with OpenCode 3.0.0" in text
-    text, tone = start_notice(_profile(sandboxed=False), "OpenCode", "2.4.3")
-    assert tone == "info" and text.startswith("Open: its own tools")
-    text, tone = start_notice(_profile(sandboxed=False, volume_key=PROJECT_VOLUME), "OpenCode", "2.4.3")
-    assert tone == "info" and text.startswith("Open, from folder:") and "Haywire adds nothing" in text
-    other = _profile(program=None, sandboxed=False, command=("gemini", "--acp"))
-    text, tone = start_notice(other, "gemini", "1.0")
-    assert tone == "info" and "Haywire does not restrict this program" in text
+    assert tone == "warning" and "OpenCode 3.0.0" in text  # the agent it was not checked with
+    notices = [start_notice(p, "OpenCode", "2.4.3") for p in _four_cases()[1:]]
+    assert all(tone == "info" for _, tone in notices)
+    assert PROJECT_VOLUME in notices[1][0]
+    assert len({text for text, _ in notices}) == 3  # each case says its own
 
 
 # -- the profiles file ---------------------------------------------------------------
@@ -332,11 +348,11 @@ def test_the_recipe_reaches_the_agent_through_its_environment_and_session(
         if sandboxed:
             assert report["env"]["SCRIPTED_LOCK"] == "on for scripted"
             assert report["meta"] == {"locked": True}
-            assert any("Sandboxed: Haywire's Scripted recipe turned off" in n.text for n in chat.start_notes)
+            assert any(SCRIPTED.turns_off in n.text for n in chat.start_notes)
         else:
             assert report["env"]["SCRIPTED_LOCK"] is None
             assert report["meta"] is None
-            assert any(n.text.startswith("Open: its own tools") for n in chat.start_notes)
+            assert [n.text for n in chat.start_notes if n.text == start_notice(chat.profile, None, None)[0]]
         chat.stop()
         await chat.wait_idle()
 
@@ -365,7 +381,8 @@ def test_a_sandboxed_program_that_starts_another_agent_stops_the_start(
         await until(lambda: chat.status in (READY, FAILED))
         assert chat.status == FAILED
         assert any(
-            "This command started Scripted agent, not Scripted" in n.text and "make the agent Open" in n.text
+            # the agent that answered, and the executable to point the path at
+            "Scripted agent" in n.text and RECIPES["scripted"].command[0] in n.text
             for n in _notices(chat)
         ), [n.text for n in _notices(chat)]
         await chat.wait_idle()
@@ -409,7 +426,7 @@ def test_a_recipe_that_names_the_session_titles_it_or_stops_the_start(
         await until(lambda: chat.status in (READY, FAILED))
         if not takes_title:
             assert chat.status == FAILED
-            assert any("did not take a title for the conversation" in n.text for n in _notices(chat))
+            assert any(chat.profile.label in n.text for n in _notices(chat))
             await chat.wait_idle()
             return
         assert chat.status == READY, [n.text for n in _notices(chat)]

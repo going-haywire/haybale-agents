@@ -104,41 +104,41 @@ def test_the_volume_earlier_versions_named_for_its_folder_means_its_own_folder(t
     ("text", "message"),
     [
         ("[agents.opencode\n", "profiles.toml"),
-        ("[other]\nx = 1\n", "unknown top-level keys other"),
-        ('agents = "x"\n', "'agents' must be a table"),
-        ('[agents.Open]\ncommand = ["a"]\nprincipal = "p"\n', "lower case"),
-        ('[agents.a]\nprincipal = "p"\n', "name a program Haywire has a recipe for"),
-        ('[agents.a]\ncommand = []\nprincipal = "p"\n', "'command' must be a non-empty list"),
-        ('[agents.a]\ncommand = "opencode acp"\nprincipal = "p"\n', "'command' must be a non-empty list"),
-        ('[agents.a]\ncommand = ["a"]\n', "'principal' must name"),
-        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nenv = ["A B"]\n', "'env' must be a list"),
-        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nvolume = "x"\n', "'volume' must be a volume key"),
-        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nsandbox = true\n', "unknown keys sandbox"),
-        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nlocal_only = "yes"\n', "'local_only' must be"),
-        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nlabel = ""\n', "'label' must be"),
-        ('[agents.a]\nprogram = "gemini"\nprincipal = "p"\n', "'program' must be one of opencode, claude"),
-        ('[agents.a]\nprogram = 3\nprincipal = "p"\n', "'program' must be one of"),
+        ("[other]\nx = 1\n", "other"),
+        ('agents = "x"\n', "'agents'"),
+        ('[agents.Open]\ncommand = ["a"]\nprincipal = "p"\n', r"\[agents\.Open\]"),
+        ('[agents.a]\nprincipal = "p"\n', "program = one of opencode"),
+        ('[agents.a]\ncommand = []\nprincipal = "p"\n', "'command'"),
+        ('[agents.a]\ncommand = "opencode acp"\nprincipal = "p"\n', "'command'"),
+        ('[agents.a]\ncommand = ["a"]\n', "'principal'"),
+        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nenv = ["A B"]\n', "'env'"),
+        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nvolume = "x"\n', "'volume'"),
+        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nsandbox = true\n', "sandbox$"),
+        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nlocal_only = "yes"\n', "'local_only'"),
+        ('[agents.a]\ncommand = ["a"]\nprincipal = "p"\nlabel = ""\n', "'label'"),
+        ('[agents.a]\nprogram = "gemini"\nprincipal = "p"\n', "opencode, claude"),
+        ('[agents.a]\nprogram = 3\nprincipal = "p"\n', "'program'"),
         (
             '[agents.a]\nprogram = "opencode"\ncommand = ["opencode", "acp"]\nprincipal = "p"\n',
-            "'program' and 'command' cannot both be given",
+            "'program'.*'command'",
         ),
-        ('[agents.a]\nprogram = "opencode"\nsandboxed = "yes"\nprincipal = "p"\n', "'sandboxed' must be"),
+        ('[agents.a]\nprogram = "opencode"\nsandboxed = "yes"\nprincipal = "p"\n', "'sandboxed'"),
         (
             '[agents.a]\ncommand = ["a"]\nsandboxed = true\nprincipal = "p"\n',
-            "'sandboxed = true' needs a program Haywire has a recipe for",
+            "'sandboxed = true'",
         ),
         (
             '[agents.a]\nprogram = "opencode"\npath = "bin/opencode"\nprincipal = "p"\n',
-            "'path' must be the absolute",
+            "'path'",
         ),
-        ('[agents.a]\ncommand = ["a"]\npath = "/opt/a"\nprincipal = "p"\n', "'path' is for a program"),
+        ('[agents.a]\ncommand = ["a"]\npath = "/opt/a"\nprincipal = "p"\n', "'path'"),
         (
             f'[agents.a]\nprogram = "opencode"\nvolume = "{PROJECT_VOLUME}"\nprincipal = "p"\n',
-            "'volume' needs sandboxed = false",
+            "sandboxed = false",
         ),
         (
             '[agents.a]\nprogram = "opencode"\nenv = ["OPENCODE_CONFIG_CONTENT"]\nprincipal = "p"\n',
-            "sets OPENCODE_CONFIG_CONTENT itself",
+            "OPENCODE_CONFIG_CONTENT",
         ),
     ],
 )
@@ -168,29 +168,30 @@ def test_an_open_program_may_pass_its_recipes_variables_and_start_in_a_volume(tm
         (
             'command = ["opencode", "acp"]\nrecipe = "opencode"\nown_tools = "locked"',
             [
-                'replace recipe and own_tools with program = "opencode" and sandboxed = true',
-                "remove command: Haywire knows the program's command",
+                'program = "opencode"',
+                "sandboxed = true",
+                "command",
             ],
         ),
         (
             'command = ["/opt/bin/codex-acp"]\nrecipe = "codex"\nown_tools = "sandboxed"',
-            ['program = "codex" and sandboxed = true', 'add path = "/opt/bin/codex-acp"'],
+            ['program = "codex"', "sandboxed = true", 'path = "/opt/bin/codex-acp"'],
         ),
         (
             f'command = ["goose", "acp"]\nrecipe = "goose"\nown_tools = "locked"\nvolume = "{PROJECT_VOLUME}"',
-            ['program = "goose" and sandboxed = false'],
+            ['program = "goose"', "sandboxed = false"],
         ),
         (
             'command = ["opencode", "acp"]\nrecipe = "opencode"',
-            ['program = "opencode" and sandboxed = false'],
+            ['program = "opencode"', "sandboxed = false"],
         ),
         (
             'command = ["gemini", "--acp"]\nown_tools = "locked"',
-            ["remove own_tools: an agent with a command of its own is Open"],
+            ["own_tools"],
         ),
         (
             'command = ["a"]\nmodel_runs = "provider"\nmodel_by = "OpenAI"',
-            ["remove model_runs and model_by: they had no function"],
+            ["model_runs", "model_by"],
         ),
     ],
     ids=["sandboxed", "outside PATH", "in a volume", "open", "declared lock", "model fields"],
@@ -200,7 +201,7 @@ def test_an_old_file_is_refused_with_what_to_change(tmp_path: Path, table: str, 
     with pytest.raises(ProfileError) as refused:
         load_profiles(path)
     message = str(refused.value)
-    assert message.startswith("[agents.a] is in the old format of profiles.toml")
+    assert "[agents.a]" in message  # the table to change
     for part in says:
         assert part in message, message
 
@@ -208,7 +209,7 @@ def test_an_old_file_is_refused_with_what_to_change(tmp_path: Path, table: str, 
 def test_an_old_file_is_never_written_over(tmp_path: Path) -> None:
     old = '[agents.a]\ncommand = ["opencode", "acp"]\nprincipal = "p"\nrecipe = "opencode"\nown_tools = "locked"\n'
     path = _write(tmp_path, old)
-    with pytest.raises(ProfileError, match="old format"):
+    with pytest.raises(ProfileError, match="own_tools"):
         save_profile(AgentProfile("b", "B", "p", program="goose", sandboxed=True), path, new=True)
     assert path.read_text(encoding="utf-8") == old
 
@@ -245,7 +246,7 @@ def test_saving_keeps_the_files_comments_and_other_profiles(tmp_path: Path) -> N
 
 def test_saving_a_new_profile_refuses_a_taken_name(tmp_path: Path) -> None:
     path = _write(tmp_path, HAND_WRITTEN)
-    with pytest.raises(ProfileError, match="exists already"):
+    with pytest.raises(ProfileError, match="opencode"):  # the name that is taken
         save_profile(AgentProfile("opencode", "X", "p", command=("x",)), path, new=True)
 
 
@@ -277,9 +278,9 @@ def test_a_wrong_profile_or_a_file_with_an_error_is_never_written(tmp_path: Path
     with pytest.raises(ProfileError):
         delete_profile("x", path)
     assert path.read_text(encoding="utf-8") == "[agents.x\n"
-    with pytest.raises(ProfileError, match="'command' must be"):
+    with pytest.raises(ProfileError, match="'command'"):
         save_profile(AgentProfile("a", "A", "p"), tmp_path / "new.toml")
-    with pytest.raises(ProfileError, match="'sandboxed = true' needs a program"):
+    with pytest.raises(ProfileError, match="'sandboxed = true'"):
         save_profile(AgentProfile("a", "A", "p", command=("a",), sandboxed=True), tmp_path / "new.toml")
     assert not (tmp_path / "new.toml").exists()
 

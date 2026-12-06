@@ -122,9 +122,8 @@ StatusReader = Callable[[Ran], SignIn]
 class Harness:
     """How the search finds a program Haywire has a recipe for: its CLI and its own commands."""
 
-    id: str
-    """The program's recipe id (``chat.recipes``); also the name a profile made from it gets."""
-    label: str
+    recipe: Recipe
+    """The program's recipe (``chat.recipes``): its id, label and ACP command."""
     executable: str
     """The program's CLI, asked for its version and sign-in."""
     version: tuple[str, ...] | None = ("--version",)
@@ -139,19 +138,20 @@ class Harness:
     note: str = ""
 
     @property
-    def recipe(self) -> Recipe:
-        """Return the program's recipe."""
-        return RECIPES[self.id]
+    def id(self) -> str:
+        """Return the program's recipe id; also the name a profile made from it gets."""
+        return self.recipe.id
 
     @property
-    def acp(self) -> tuple[str, ...]:
-        """Return the command a profile runs: the recipe's."""
-        return self.recipe.command
+    def label(self) -> str:
+        """Return the program's name, as its recipe gives it."""
+        return self.recipe.label
 
     @property
     def adapter(self) -> str | None:
         """Return the adapter's executable, or ``None`` when the CLI speaks ACP itself."""
-        return self.acp[0] if self.acp[0] != self.executable else None
+        first = self.recipe.command[0]
+        return first if first != self.executable else None
 
     def commands(self) -> list[str]:
         """Return the commands the search may run for this program, as shown to the admin."""
@@ -205,7 +205,7 @@ class Finding:
     @property
     def checked(self) -> bool:
         """Return whether Haywire checked the program's recipe with the version found."""
-        return self.harness.recipe.checked_version(self.checked_version)
+        return self.harness.recipe.is_checked_version(self.checked_version)
 
     def profile(self, taken: Collection[str] = ()) -> AgentProfile:
         """Return the profile this finding suggests, under a name not in ``taken``: sandboxed."""
@@ -317,16 +317,14 @@ CLAUDE_TERMS = (
 
 HARNESSES: tuple[Harness, ...] = (
     Harness(
-        "opencode",
-        "OpenCode",
+        RECIPES["opencode"],
         "opencode",
         status=("auth", "list"),
         read_status=_read_opencode,
         keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"),
     ),
     Harness(
-        "claude",
-        "Claude Code",
+        RECIPES["claude"],
         "claude",
         status=("auth", "status"),
         read_status=_read_claude,
@@ -335,17 +333,17 @@ HARNESSES: tuple[Harness, ...] = (
         note=CLAUDE_TERMS,
     ),
     Harness(
-        "codex",
-        "Codex",
+        RECIPES["codex"],
         "codex",
         status=("login", "status"),
         read_status=_read_codex,
         adapter_package="@agentclientprotocol/codex-acp",
         keys=("OPENAI_API_KEY", "CODEX_API_KEY"),
     ),
-    Harness("goose", "goose", "goose"),
+    Harness(RECIPES["goose"], "goose"),
 )
-"""The programs Haywire has a recipe for, in the order the Add dialog lists them."""
+"""The programs Haywire has a recipe for, in the order the Add dialog lists them: every recipe
+of :data:`RECIPES`, in its order (a test keeps the two in step)."""
 
 
 # -- running -------------------------------------------------------------------

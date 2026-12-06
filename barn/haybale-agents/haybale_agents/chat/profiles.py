@@ -56,6 +56,7 @@ from typing import Any
 
 import tomlkit
 
+from haybale_agents.chat.recipes import OPEN, RECIPES, SANDBOXED
 from haywire.api import library_storage_dir
 
 PROFILES_FILENAME = "profiles.toml"
@@ -64,10 +65,6 @@ LIBRARY_ID = "haybale-agents"
 
 PROJECT_VOLUME = "haywire-core:volume:project"
 """The volume that is the open project's folder."""
-
-SANDBOXED = "sandboxed"
-OPEN = "open"
-"""The two words for what an agent may do with its own tools (shell, files, web)."""
 
 MODEL_MAX = 200
 
@@ -135,8 +132,6 @@ class AgentProfile:
         """
         if self.program is None:
             return self.command
-        from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
-
         recipe = RECIPES.get(self.program)
         if recipe is None:
             return ()
@@ -387,8 +382,6 @@ def old_format(name: str, table: dict[str, Any]) -> str | None:
     old = sorted(set(table) & _OLD_KEYS)
     if not old:
         return None
-    from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
-
     steps: list[str] = []
     recipe = RECIPES.get(table["recipe"]) if isinstance(table.get("recipe"), str) else None
     own_tools = table.get("own_tools", OPEN)
@@ -422,8 +415,6 @@ def old_format(name: str, table: dict[str, Any]) -> str | None:
 
 
 def _profile(name: str, table: object) -> AgentProfile:
-    from haybale_agents.chat.recipes import RECIPES  # the recipes build on this module
-
     where = f"[agents.{name}]"
     if not _NAME_RE.match(name):
         raise ProfileError(f"{where}: the name must be lower case letters, digits, '-' or '_'")
