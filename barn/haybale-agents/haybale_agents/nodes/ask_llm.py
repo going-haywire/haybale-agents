@@ -11,13 +11,16 @@ from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget
 from haybale_agents.llm.backend import Cancelled, open_backend
 from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.node_support import (
+    CHECKED_SETTINGS,
     LlmCallSettings,
     LlmProgress,
     call,
+    check_settings,
     endpoint_name,
     request_of,
     result_notes,
     show,
+    show_features,
 )
 
 
@@ -68,8 +71,9 @@ class AskLlmNode(BaseNode):
       first part of the prompt.
 
     Each endpoint knows which of these settings it supports (*Features* in its Edit form in
-    the Agents editor). A setting it does not support is left out of the request, with a
-    warning on the card, and the call still runs; an agent program never takes Temperature
+    the Agents editor). A setting it does not support is greyed out while empty; set, it
+    carries a warning on the card as soon as it is set, and it is left out of the request,
+    so the call still runs; an agent program never takes Temperature
     or Max tokens. A setting whose support is unknown is sent: if the server refuses the
     request, the error names the setting and where to mark it.
 
@@ -101,9 +105,12 @@ class AskLlmNode(BaseNode):
 
     def post_init(self) -> None:
         self.settings._subscribe(self._on_settings_changed)
+        check_settings(self)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
-        """Another endpoint or setting asks again at the next run."""
+        """Another endpoint or setting asks again at the next run, and is checked now."""
+        if name in CHECKED_SETTINGS:
+            check_settings(self)
         self.run_again()
 
     def worker(self, context: ExecutionContext, prompt: str = "") -> None:
@@ -121,7 +128,8 @@ class AskLlmNode(BaseNode):
         key = _answer_key(name, backend.identity, checked.request)
         if getattr(self.store, "answer_key", None) == key:
             # The kept answer: what is left out now is still said, beside the notes of that answer.
-            show(self, [*checked.warnings, *getattr(self.store, "answer_notes", [])])
+            show_features(self, backend.endpoint)
+            show(self, list(getattr(self.store, "answer_notes", [])))
             self.out("text", getattr(self.store, "answer", ""))
             return None
         try:

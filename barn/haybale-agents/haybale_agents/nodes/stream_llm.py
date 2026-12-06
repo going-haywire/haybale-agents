@@ -9,9 +9,11 @@ from haywire.api import EXEC, STRING, BaseNode, ExecutionContext, NodeType, Text
 
 from haybale_agents.llm.backend import Cancelled
 from haybale_agents.llm.node_support import (
+    CHECKED_SETTINGS,
     LlmCallSettings,
     LlmProgress,
     call,
+    check_settings,
     endpoint_name,
     request_of,
     warn,
@@ -36,7 +38,8 @@ class StreamLlmNode(BaseNode):
     voice by sentences and a display by words at once.
 
     `Done` fires once the answer is complete, with the whole answer on `Text`. The
-    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM. No
+    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM,
+    which also says how a setting the endpoint does not support is shown. No
     endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
     missing endpoint or a failed call is an error on the node, with the reason, and
     stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask`
@@ -68,6 +71,15 @@ class StreamLlmNode(BaseNode):
         )
         self.add(EXEC.as_outlet("done", label="Done"))
         self.add(STRING.as_outlet("text", label="Text", description="The whole answer, once Done fires"))
+
+    def post_init(self) -> None:
+        self.settings._subscribe(self._on_settings_changed)
+        check_settings(self)
+
+    def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
+        """Check the settings against the endpoint as soon as one of them changes."""
+        if name in CHECKED_SETTINGS:
+            check_settings(self)
 
     def worker(self, context: ExecutionContext, prompt: str = "", chunks: Any = None) -> str | None:
         name = endpoint_name(self)

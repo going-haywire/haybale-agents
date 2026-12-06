@@ -18,6 +18,7 @@ from haywire.api import (
     ProgressSettings,
     Promotable,
     TextWidget,
+    UiState,
     progress_field,
     setting,
 )
@@ -32,11 +33,18 @@ from haybale_agents.llm.backend import (
     TextResult,
     open_backend,
 )
-from haybale_agents.llm.capabilities import check_request, refusal_text
-from haybale_agents.llm.endpoints import load_endpoints
+from haybale_agents.llm.capabilities import FEATURES, check_request, left_out_text, refusal_text
+from haybale_agents.llm.endpoints import LlmEndpoint, load_endpoints
 
 KIND = "llm"
 """Warning kind of the notes the LLM nodes put on their card."""
+
+FEATURES_KIND = "llm-features"
+"""Warning kind of the settings the picked endpoint does not support; kept apart from
+:data:`KIND`, since a setting change redraws them without a run."""
+
+CHECKED_SETTINGS = frozenset({"endpoint", *(f.field for f in FEATURES if f.field)})
+"""The settings whose change re-checks the node's settings against its endpoint."""
 
 PROGRESS_INTERVAL_S = 0.5
 
@@ -141,7 +149,7 @@ def call(
     """Answer ``request`` through endpoint ``name`` with ``node``'s progress bar and warnings.
 
     A setting the endpoint does not support is left out, with a warning on the card
-    (``llm.capabilities``); the call still runs.
+    (:func:`show_features`); the call still runs.
 
     Raises:
         Cancelled: The graph is stopping.
@@ -150,6 +158,7 @@ def call(
     """
     backend = backend if backend is not None else open_backend(name)
     checked = check_request(backend.endpoint, request)
+    show_features(node, backend.endpoint)
     received = 0
     shown = 0.0
 
@@ -172,7 +181,7 @@ def call(
             if named is None:
                 raise
             raise LlmError(named) from exc
-    show(node, [*checked.warnings, *result_notes(result)])
+    show(node, result_notes(result))
     return result
 
 
@@ -187,3 +196,43 @@ def result_notes(result: TextResult) -> list[str]:
 def show(node: Any, messages: list[str]) -> None:
     """Show ``messages`` as the node's LLM warnings, replacing the last call's."""
     node.wrapper.replace_warnings(KIND, [NodeWarning(m, source_version=None, kind=KIND) for m in messages])
+
+
+def check_settings(node: Any) -> None:
+    """Check ``node``'s settings against the endpoint it picks, before any run.
+
+    Shows the same warnings a run would (:func:`show_features`). An endpoint not picked,
+    not on this machine, or in a broken file checks nothing: the run says why.
+    """
+    name = str(node.settings.endpoint or "").strip()
+    found: LlmEndpoint | None = None
+    if name:
+        try:
+            found = next((e for e in load_endpoints() if e.name == name), None)
+        except ProfileError:
+            found = None
+    show_features(node, found)
+
+
+def show_features(node: Any, endpoint: LlmEndpoint | None) -> None:
+    """Mark each setting ``endpoint`` does not support, on the node's panel and card.
+
+    Left empty, the setting is greyed out, since it would not be sent; set, it stays
+    editable so it can be cleared, and the card warns that it is not sent. ``None``
+    (no endpoint known) marks nothing.
+    """
+    settings = node.settings
+    warnings: list[str] = []
+    for item in FEATURES:
+        if item.field is None:
+            continue
+        state = UiState.NORMAL
+        if endpoint is not None and endpoint.supports(item.key) is False:
+            if getattr(settings, item.field) is None:
+                state = UiState.DISABLED
+            else:
+                warnings.append(left_out_text(endpoint, item))
+        settings._set_ui_state(item.field, state)
+    node.wrapper.replace_warnings(
+        FEATURES_KIND, [NodeWarning(m, source_version=None, kind=FEATURES_KIND) for m in warnings]
+    )

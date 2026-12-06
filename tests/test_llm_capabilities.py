@@ -215,3 +215,13 @@ def test_openrouter_is_known_by_its_host(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     detect_server(LlmEndpoint("or", "OR", "https://openrouter.ai/api/v1", "m"))
     assert asked == ["or"]
+
+
+def test_each_feature_a_node_setting_uses_has_that_settings_name_and_label() -> None:
+    from haybale_agents.llm.node_support import LlmCallSettings
+
+    for item in capabilities.FEATURES:
+        if item.field is None:
+            continue
+        descriptor = vars(LlmCallSettings)[item.field]
+        assert descriptor._label == item.label, item.key  # the card and the panel say the same word

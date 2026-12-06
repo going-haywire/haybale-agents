@@ -28,8 +28,9 @@ A chat agent never answers a node.
   first part of the prompt.
 
 Each endpoint knows which of these settings it supports (*Features* in its Edit form in
-the Agents editor). A setting it does not support is left out of the request, with a
-warning on the card, and the call still runs; an agent program never takes Temperature
+the Agents editor). A setting it does not support is greyed out while empty; set, it
+carries a warning on the card as soon as it is set, and it is left out of the request,
+so the call still runs; an agent program never takes Temperature
 or Max tokens. A setting whose support is unknown is sent: if the server refuses the
 request, the error names the setting and where to mark it.
 

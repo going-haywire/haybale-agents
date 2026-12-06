@@ -9,9 +9,11 @@ an agent program's ``promptCapabilities`` read at its start), and the owner corr
 a value the owner set is named in the table's ``owner`` list, and detection never
 changes it.
 
-When a node runs (:func:`check_request`), every setting that is set is checked against
-its endpoint: a *not supported* one is left out of the request with a warning on the
-card, so the call still runs; an *unknown* one is sent, and if the server refuses the
+A node checks its settings against its endpoint when the graph opens and whenever its
+Endpoint or one of these settings changes: a *not supported* setting left empty is greyed
+out, and one that is set carries a warning on the card. When the node runs
+(:func:`check_request`), a *not supported* setting is left out of the request, so the
+call still runs; an *unknown* one is sent, and if the server refuses the
 request the node names it (:func:`refusal_text`).
 
 An agent program cannot get some of them whatever the table says: ACP carries no
@@ -113,10 +115,15 @@ def check_request(endpoint: LlmEndpoint, request: TextRequest) -> Checked:
         supported = endpoint.supports(item.key)
         if supported is False:
             changes[item.field] = None
-            warnings.append(f"{item.label}: {endpoint.label} does not support it, so it is not sent")
+            warnings.append(left_out_text(endpoint, item))
         elif supported is None:
             unknown.append(item.key)
     return Checked(dataclasses.replace(request, **changes), tuple(warnings), tuple(unknown))
+
+
+def left_out_text(endpoint: LlmEndpoint, item: Feature) -> str:
+    """Return the card's warning for a setting ``endpoint`` does not support, so it is left out."""
+    return f"{item.label}: {endpoint.label} does not support it, so it is not sent"
 
 
 def refusal_text(endpoint: LlmEndpoint, unknown: Iterable[str], reason: str) -> str | None:

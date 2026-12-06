@@ -63,8 +63,8 @@ again:
   your settings, CLAUDE.md files and memory (`settingSources` empty); for OpenCode the
   Claude Code files it would read and a project's config. OpenCode's own global
   `AGENTS.md`, and Codex's and goose's own instructions, are not cut yet.
-- **No temperature or token limit**: ACP has none, so the node leaves *Temperature* and
-  *Max tokens* out and says so on its card. *System* goes first in the prompt.
+- **No temperature or token limit**: ACP has none, so the node greys out *Temperature*
+  and *Max tokens*, or, when set, leaves them out and says so on its card. *System* goes first in the prompt.
 - **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
 
 A chat agent never answers a node; a node that names one shows an error.
@@ -84,9 +84,13 @@ feature is *Yes*, *No* or *?* (unknown): `temperature`, `max_tokens`, `seed`, `s
 - **An agent program never takes** Temperature, Max tokens, Seed, Stop sequences,
   Structured output or Embeddings: ACP cannot carry them, so those rows are fixed.
 
-When a node runs, each setting that is set is checked against its endpoint. *No*: it is
-left out, with a warning on the card, and the call still runs. *?*: it is sent; if the
-server refuses the request, the error names the setting and where to mark it.
+A node checks its settings against its endpoint when the graph opens and whenever you
+change its Endpoint, Temperature or Max tokens; no run needed. *No*: the setting is
+greyed out while empty; set, it stays editable so you can clear it, and the card warns
+that it is not sent. When the node runs, such a setting is left out and the call still
+runs. *?*: it is sent; if the server refuses the request, the error names the setting
+and where to mark it. A change in the Agents editor reaches a node at its next setting
+change or run.
 
 In the file it is a sub-table; a feature left out is unknown, and an older file without the
 table has every feature unknown:
