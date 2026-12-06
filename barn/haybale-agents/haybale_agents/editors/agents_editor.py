@@ -4,7 +4,7 @@ Admin-only, beside the Volumes editor. It writes the per-user profiles file
 (``chat.profiles``), never a setting a workspace can override. Starting an agent
 opens its chat in the Chat editor, as a sub-tab every session that may see the
 agent gets too. *Add an agent* opens on the programs Haywire has a recipe for, found
-on this machine as the dialog opens (``chat.harnesses``; it installs nothing), and
+on this machine as the dialog opens (``chat.programs``; it installs nothing), and
 *Other program…*; picking one opens its settings.
 """
 
@@ -31,16 +31,16 @@ from haybale_agents.chat.access import (
     read_principals,
     tier_text,
 )
-from haybale_agents.chat.harnesses import (
+from haybale_agents.chat.programs import (
     FAILED,
     FOUND,
-    HARNESSES,
+    PROGRAMS,
     MISSING,
     NOT_RUN,
     SLOW,
     Finding,
-    Harness,
-    find_harnesses,
+    ProgramSearch,
+    find_programs,
 )
 from haybale_agents.chat.profiles import AgentProfile, ProfileError, own_folder
 from haybale_agents.chat.recipes import OPEN, RECIPES, SANDBOXED, mode_text, mode_words
@@ -79,7 +79,7 @@ logger = logging.getLogger(__name__)
 ICON = "smart_toy"
 
 INSTALL_PAGE = "install-and-sign-in"
-"""The guide's page on installing a harness; a harness's own section is its label's heading id."""
+"""The guide's page on installing a program; a program's own section is its label's heading id."""
 
 NO_PRINCIPAL_HINT = "No agent principal yet: create one in Accounts (account menu), kind agent."
 
@@ -373,10 +373,10 @@ class AgentsEditor(BaseEditor):
                     on_click=lambda: self._start_search(at, rows),
                 ).props("flat dense no-caps").mark("programs-again")
             with ui.column().classes("w-full gap-2 overflow-auto").style("max-height: 60vh"):
-                for harness in HARNESSES:
-                    rows[harness.id] = ui.column().classes("w-full gap-0").mark(f"program-{harness.id}")
+                for program in PROGRAMS:
+                    rows[program.id] = ui.column().classes("w-full gap-0").mark(f"program-{program.id}")
                 self._draw_other(at)
-            commands = [command for harness in HARNESSES for command in harness.commands()]
+            commands = [command for program in PROGRAMS for command in program.commands()]
             hui.hint(f"Checks with: {' · '.join(commands)}").classes("w-full").mark("programs-commands")
             hui.hint(SEARCH_HINT).classes("w-full")
             with hui.action_row().classes("mt-2"):
@@ -385,21 +385,21 @@ class AgentsEditor(BaseEditor):
 
     def _start_search(self, at: OpenDialog, rows: dict[str, ui.element]) -> None:
         self._cancel_search()
-        for harness in HARNESSES:
-            row = rows[harness.id]
+        for program in PROGRAMS:
+            row = rows[program.id]
             row.clear()
             with row:
-                _draw_checking(harness)
+                _draw_checking(program)
 
         def found(finding: Finding) -> None:
-            row = rows.get(finding.harness.id)
+            row = rows.get(finding.program.id)
             if row is None or row.is_deleted:
                 return
             row.clear()
             with row:
                 self._draw_finding(at, finding)
 
-        self._search = background_tasks.create(find_harnesses(found), name="haybale-agents find programs")
+        self._search = background_tasks.create(find_programs(found), name="haybale-agents find programs")
 
     def _cancel_search(self) -> None:
         """Stop a running search; its commands' process groups are killed."""
@@ -413,13 +413,13 @@ class AgentsEditor(BaseEditor):
         Every line of a program sits in its block, aligned under its name; only a block
         that can be picked is clickable, and it says so on its right.
         """
-        harness = finding.harness
-        pid = harness.id
+        program = finding.program
+        pid = program.id
         block = _program_block(clickable=finding.ready)
         if finding.ready:
             block.on("click", lambda _e=None: self._pick(at, finding))
         with block.mark(f"program-pick-{pid}" if finding.ready else f"program-line-{pid}"):
-            with _program_head(harness.label, summary_text(finding), mark=pid):
+            with _program_head(program.label, summary_text(finding), mark=pid):
                 if finding.ready:
                     _pick_affordance("Sandboxed or Open")
                 else:
@@ -430,19 +430,19 @@ class AgentsEditor(BaseEditor):
                     )
                     hui.tag(text, color=color).classes("shrink-0").mark(f"program-state-{pid}")
             if finding.state == MISSING:
-                hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
-                self._install_link(harness)
+                hui.hint(f"{program.executable} is not on the studio's PATH").classes("w-full")
+                self._install_link(program)
                 return
             # Without the version the check is about (an adapter not found), nothing is said.
             if finding.state == FOUND and finding.checked_version and not finding.checked:
                 _warning(
-                    f"Haywire checked its recipe with {', '.join(harness.recipe.checked)}, not with this version"
+                    f"Haywire checked its recipe with {', '.join(program.recipe.checked)}, not with this version"
                 ).mark(f"program-unchecked-{pid}")
             if not finding.ready and finding.why_not_ready:
                 _warning(finding.why_not_ready).mark(f"program-problem-{pid}")
-                self._install_link(harness)
-            if finding.ready and harness.note:
-                hui.hint(harness.note).classes("w-full").mark(f"program-note-{pid}")
+                self._install_link(program)
+            if finding.ready and program.note:
+                hui.hint(program.note).classes("w-full").mark(f"program-note-{pid}")
 
     def _draw_other(self, at: OpenDialog) -> None:
         """*Other program…*: a command of the user's own, always Open."""
@@ -643,12 +643,12 @@ class AgentsEditor(BaseEditor):
         if self._context is not None:
             open_guide(self._context, page, anchor)
 
-    def _install_link(self, harness: Harness) -> None:
-        """The guide's install section for ``harness``'s program, when the guide has one."""
-        anchor = heading_id(harness.label)
+    def _install_link(self, program: ProgramSearch) -> None:
+        """The guide's install section for ``program``, when the guide has one."""
+        anchor = heading_id(program.label)
         if anchor in guide_headings(INSTALL_PAGE):
-            self._guide_link(f"How to install {harness.label}", INSTALL_PAGE, anchor).mark(
-                f"program-guide-{harness.id}"
+            self._guide_link(f"How to install {program.label}", INSTALL_PAGE, anchor).mark(
+                f"program-guide-{program.id}"
             )
 
     def _guide_link(self, text: str, page: str, anchor: str = "") -> ui.element:
@@ -925,9 +925,9 @@ def _pick_affordance(text: str) -> None:
     ui.icon("chevron_right").classes("shrink-0 hw-text-dim")
 
 
-def _draw_checking(harness: Harness) -> None:
-    with _program_block(clickable=False), _program_head(harness.label, f"looking for {harness.executable}…"):
-        ui.spinner(size="xs").mark(f"program-checking-{harness.id}")
+def _draw_checking(program: ProgramSearch) -> None:
+    with _program_block(clickable=False), _program_head(program.label, f"looking for {program.executable}…"):
+        ui.spinner(size="xs").mark(f"program-checking-{program.id}")
 
 
 def summary_text(finding: Finding) -> str:
@@ -937,7 +937,7 @@ def summary_text(finding: Finding) -> str:
     if finding.state != FOUND:
         return finding.reason
     parts = [finding.checked_version or finding.version or "version unknown"]
-    if finding.harness.status is not None:
+    if finding.program.status is not None:
         parts.append(sign_in_text(finding))
     if finding.keys_set:
         parts.append(f"passes {', '.join(finding.keys_set)}")
@@ -946,7 +946,7 @@ def summary_text(finding: Finding) -> str:
 
 def sign_in_text(finding: Finding) -> str:
     """Return the finding's sign-in in words."""
-    if finding.harness.status is None:
+    if finding.program.status is None:
         return "sign-in not checked (it has no status command)"
     sign_in = finding.sign_in
     if sign_in is None:

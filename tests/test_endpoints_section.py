@@ -171,7 +171,7 @@ async def test_a_broken_endpoint_shows_the_files_error(user: User, state: ChatSt
 async def test_the_wizard_lists_the_programs_for_an_agent_program(
     user: User, state: ChatState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))  # no real harness is ever run
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))  # no real program is ever run
     await open_editors(user, state, make_context(state, None), AgentsEditor)
     user.find(marker="endpoint-add").click()
     user.find(marker="endpoint-kind-agent").click()

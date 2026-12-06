@@ -1,4 +1,4 @@
-"""Fake harness executables for the Find agents tests: a PATH of their own, nothing real on it."""
+"""Fake program executables for the Find agents tests: a PATH of their own, nothing real on it."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 TOOLS = ("sleep", "env", "ls", "pwd", "head", "tr", "cat")
-"""System tools the fakes use, linked one by one, so no real harness is ever on ``PATH``."""
+"""System tools the fakes use, linked one by one, so no real program is ever on ``PATH``."""
 
 KEY_VARIABLES = (
     "ANTHROPIC_API_KEY",

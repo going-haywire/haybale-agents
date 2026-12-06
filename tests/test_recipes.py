@@ -1,4 +1,4 @@
-"""Recipes: when one applies, what it sets for each harness, and what reaches the agent."""
+"""Recipes: when one applies, what it sets for each program, and what reaches the agent."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 
 from chat_support import SCRIPTED_RECIPE, last_text, make_chat, until
 from haybale_agents.chat.access import agent_tier
-from haybale_agents.chat.harnesses import HARNESSES, FOUND, Finding
+from haybale_agents.chat.programs import PROGRAMS, FOUND, Finding
 from haybale_agents.chat.profiles import (
     PROJECT_VOLUME,
     AgentProfile,
@@ -303,11 +303,11 @@ def test_the_start_notice_says_sandboxed_or_open_and_whether_the_recipe_is_check
 
 
 def test_a_new_agent_from_the_search_is_its_program_sandboxed() -> None:
-    harness = {h.id: h for h in HARNESSES}
-    assert [h.id for h in HARNESSES] == ["opencode", "claude", "codex", "goose"]
-    opencode = Finding(harness["opencode"], FOUND).profile()
+    programs = {h.id: h for h in PROGRAMS}
+    assert [h.id for h in PROGRAMS] == ["opencode", "claude", "codex", "goose"]
+    opencode = Finding(programs["opencode"], FOUND).profile()
     assert opencode.program == "opencode" and opencode.sandboxed and opencode.command == ()
-    codex = Finding(harness["codex"], FOUND).profile({"codex"})
+    codex = Finding(programs["codex"], FOUND).profile({"codex"})
     assert codex.name == "codex-2" and codex.program == "codex" and codex.sandboxed
 
 

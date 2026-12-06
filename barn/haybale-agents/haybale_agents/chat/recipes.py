@@ -82,7 +82,7 @@ class Recipe:
     checked: tuple[str, ...] = ()
     """``major.minor`` versions of the agent it was checked with, live."""
     names_session: bool = False
-    """Send ``session/set_title`` once a session is open, so the harness names none itself."""
+    """Send ``session/set_title`` once a session is open, so the program names none itself."""
     node_meta: dict[str, Any] | None = None
     """The ``_meta`` of ``session/new`` when the agent answers a node (``llm.agent_backend``), in
     place of :attr:`meta`: it also keeps the user's own instructions and memory out, so a graph
@@ -96,7 +96,7 @@ class Recipe:
             return {}
         return self.prepare(profile, recipe_folder(profile))
 
-    def locks(self, name: str | None) -> bool:
+    def sandboxes(self, name: str | None) -> bool:
         """Return whether the agent that answered ``initialize`` as ``name`` is the one this recipe sandboxes."""
         return name == self.agent
 

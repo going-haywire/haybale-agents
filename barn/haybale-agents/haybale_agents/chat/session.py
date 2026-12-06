@@ -252,7 +252,7 @@ def bridge_command(project_root: Path, principal: str) -> list[str]:
     """Return the command that starts the Farmhand bridge for ``project_root``.
 
     The project's own environment, as its ``.mcp.json`` starts the bridge for a terminal
-    harness (``uv run --frozen haywire farmhand bridge``), with ``--directory``
+    program (``uv run --frozen haywire farmhand bridge``), with ``--directory``
     because an agent starts its MCP servers in its own folder. Otherwise the studio's
     interpreter, while it still exists: a studio run from a temporary uv environment
     outlives the environment's folder.
@@ -706,7 +706,7 @@ class Chat:
         if info is not None:
             self.agent_name = " ".join(part for part in (info.title or info.name, info.version) if part)
         identity = info.name if info is not None else None
-        if recipe is not None and not recipe.locks(identity):
+        if recipe is not None and not recipe.sandboxes(identity):
             started = f"{info.title or info.name}" if info is not None else "an agent that gives no name"
             raise StartError(
                 f"This command started {started}, not {recipe.label}: Haywire's {recipe.label} "
