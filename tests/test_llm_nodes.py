@@ -53,7 +53,7 @@ def _context(pin: str = "") -> MagicMock:
 
 
 def _warnings(node: Any) -> list[str]:
-    return [w.message for w in node.wrapper.state.warnings if w.kind == "llm"]
+    return [w.message for w in node.wrapper.state.warnings if w.kind in ("llm", "llm-features")]
 
 
 # --- Ask LLM ------------------------------------------------------------------------------------
@@ -146,7 +146,7 @@ def test_ask_through_an_agent_program(graph: Any, chat_home: Path) -> None:
     node.worker(_context(), prompt="the prompt")
 
     assert node.ports["text"].get_value() == "SYSTEM the prompt"
-    assert _warnings(node) == ["Temperature and Max tokens do not reach an agent; it answers with its own"]
+    assert _warnings(node) == ["Max tokens: Sub does not support it, so it is not sent"]
 
 
 def test_a_chat_agent_is_a_node_error_never_a_fallback(graph: Any, chat_home: Path) -> None:
@@ -349,3 +349,233 @@ def test_a_chunk_event_connects_only_to_stream_llm(graph: Any) -> None:
 
     edge = graph.create_edge_wrapper(event.node_id, "listen_callback", ask.node_id, "prompt")
     assert edge is None or not edge.state.is_valid()
+
+
+# --- What the endpoint supports ------------------------------------------------------------------
+
+
+def _with_features(fake_openai: Any, *features: tuple[str, bool]) -> None:
+    save_endpoint(
+        LlmEndpoint("fake", "Fake", fake_openai.base_url, "fake-model", timeout_s=5, features=features),
+        profiles_path(),
+    )
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_a_setting_the_endpoint_does_not_support_is_left_out_with_a_warning(
+    graph: Any, chat_home: Path, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    _with_features(fake_openai, ("temperature", False), ("max_tokens", True))
+    node = _node(graph, *module)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.settings.max_tokens = 40
+
+    node.worker(_context(), prompt="Q")
+
+    body = fake_openai.requests[-1]["body"]
+    assert "temperature" not in body and body["max_tokens"] == 40  # the call still runs
+    assert node.ports["text"].get_value() == "Hello"
+    assert _warnings(node) == ["Temperature: Fake does not support it, so it is not sent"]
+
+
+def test_a_refused_unknown_setting_is_named_with_where_to_mark_it(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.settings.max_tokens = 40
+    fake_openai.reply = Reply(
+        status=400, body={"error": {"message": "Unsupported parameter: 'temperature'"}}
+    )
+
+    with pytest.raises(LlmError) as raised:
+        node.worker(_context(), prompt="Q")
+
+    message = str(raised.value)
+    assert message.startswith("Temperature: Fake refused the request (Unsupported parameter: 'temperature')")
+    assert "Agents editor → LLM endpoints → Fake → Edit → Features" in message
+
+
+def test_a_refusal_that_names_nothing_names_every_unknown_setting_sent(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("temperature", True))
+    node = _node(graph, *STREAM)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.settings.max_tokens = 40
+    fake_openai.reply = Reply(status=422, body={"detail": "bad request"})
+
+    with pytest.raises(LlmError, match=r"^Max tokens: Fake refused the request \(bad request\)\. If it"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_a_refusal_without_an_unknown_setting_stays_the_servers_error(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    _with_features(fake_openai, ("temperature", True))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    fake_openai.reply = Reply(status=400, body={"error": {"message": "prompt too long"}})
+
+    with pytest.raises(LlmError, match=r"^fake: .*HTTP 400.*prompt too long"):
+        node.worker(_context(), prompt="Q")
+
+
+def test_marking_a_setting_not_supported_asks_again_without_it(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+    node.worker(_context(), prompt="Q")
+    assert fake_openai.requests[-1]["body"]["temperature"] == 0.3
+
+    _with_features(fake_openai, ("temperature", False))
+    node.worker(_context(), prompt="Q")
+
+    posts = [r for r in fake_openai.requests if r["method"] == "POST"]
+    assert len(posts) == 2 and "temperature" not in posts[-1]["body"]
+
+
+def test_a_kept_answer_still_warns_about_a_setting_left_out(graph: Any, chat_home: Path) -> None:
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "sub"
+    node.worker(_context(), prompt="the prompt")
+    assert _warnings(node) == []
+
+    node.settings.temperature = 0.4  # left out, so the request is the same: the kept answer
+    node.worker(_context(), prompt="the prompt")
+    assert node.ports["text"].get_value() == "the prompt"
+    assert _warnings(node) == ["Temperature: Sub does not support it, so it is not sent"]
+
+    node.settings.temperature = None
+    node.worker(_context(), prompt="the prompt")
+    assert _warnings(node) == []
+
+
+def test_a_kept_answer_keeps_its_cut_off_warning(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["Once"], finish_reason="length")
+    node.worker(_context(), prompt="A story")
+    node.worker(_context(), prompt="A story")
+
+    assert len([r for r in fake_openai.requests if r["method"] == "POST"]) == 1
+    assert _warnings(node) == ["The answer was cut off at Max tokens"]
+
+
+# --- The check while the settings change (no run, no call) ---------------------------------------
+
+
+def _state(node: Any, name: str) -> Any:
+    return node.settings._effective_ui_state(name)
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_a_setting_the_endpoint_does_not_support_is_greyed_out_while_empty(
+    graph: Any, chat_home: Path, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    from haywire.api import UiState
+
+    _with_features(fake_openai, ("temperature", False))
+    node = _node(graph, *module)
+    assert _state(node, "temperature") == UiState.NORMAL  # no endpoint picked: nothing known
+
+    node.settings.endpoint = "fake"
+
+    assert _state(node, "temperature") == UiState.DISABLED
+    assert _state(node, "max_tokens") == UiState.NORMAL  # unknown: it may be sent
+    assert _warnings(node) == []
+    assert fake_openai.requests == []
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_a_set_setting_the_endpoint_does_not_support_warns_as_soon_as_it_is_set(
+    graph: Any, chat_home: Path, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    from haywire.api import UiState
+
+    _with_features(fake_openai, ("temperature", False))
+    node = _node(graph, *module)
+    node.settings.temperature = 0.3  # set before the endpoint, so it stays editable to clear it
+    node.settings.endpoint = "fake"
+
+    assert _state(node, "temperature") == UiState.NORMAL
+    assert _warnings(node) == ["Temperature: Fake does not support it, so it is not sent"]
+
+    node.settings.temperature = None
+
+    assert _state(node, "temperature") == UiState.DISABLED
+    assert _warnings(node) == []
+    assert fake_openai.requests == []
+
+
+def test_another_endpoint_checks_the_settings_again(graph: Any, chat_home: Path, fake_openai: Any) -> None:
+    from haywire.api import UiState
+
+    _with_features(fake_openai, ("temperature", True))
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.temperature = 0.3
+    node.settings.endpoint = "sub"
+
+    assert _warnings(node) == ["Temperature: Sub does not support it, so it is not sent"]
+    assert _state(node, "max_tokens") == UiState.DISABLED  # an agent program never takes it
+
+    node.settings.endpoint = "fake"
+
+    assert _warnings(node) == []
+    assert _state(node, "max_tokens") == UiState.NORMAL
+
+
+def test_an_endpoint_not_on_this_machine_marks_nothing(
+    graph: Any, chat_home: Path, fake_openai: Any
+) -> None:
+    from haywire.api import UiState
+
+    _with_features(fake_openai, ("temperature", False))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.endpoint = "gpt-at-work"  # the run says it is missing
+
+    assert _state(node, "temperature") == UiState.NORMAL
+    assert _warnings(node) == []
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_opening_a_graph_checks_its_settings(
+    graph: Any, chat_home: Path, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    from haywire.api import UiState
+
+    _with_features(fake_openai, ("temperature", False), ("max_tokens", False))
+    saved = _node(graph, *module)
+    saved.settings.endpoint = "fake"
+    saved.settings.temperature = 0.3
+    data = saved._to_dict()
+
+    cls = getattr(importlib.import_module(module[0]), module[1])
+    opened = graph.create_node_wrapper(cls.class_identity.registry_key, node_data=data).node
+
+    assert _warnings(opened) == ["Temperature: Fake does not support it, so it is not sent"]
+    assert _state(opened, "max_tokens") == UiState.DISABLED
+    assert fake_openai.requests == []
+
+
+def test_a_run_says_it_once(graph: Any, chat_home: Path, fake_openai: Any) -> None:
+    _with_features(fake_openai, ("temperature", False))
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.temperature = 0.3
+
+    node.worker(_context(), prompt="Q")
+    node.worker(_context(), prompt="Q")  # the kept answer
+
+    assert _warnings(node) == ["Temperature: Fake does not support it, so it is not sent"]

@@ -70,9 +70,22 @@ def test_a_variable_the_studio_lacks_is_noted(chat_home: Path, monkeypatch: pyte
     assert result.notes == ("Not set in the studio's environment, so not passed: SCRIPTED_SECRET",)
 
 
-def test_temperature_and_max_tokens_are_noted_not_sent(chat_home: Path) -> None:
-    _, result = _ask(_backend(), "hi", temperature=0.2)
-    assert result.notes == ("Temperature and Max tokens do not reach an agent; it answers with its own",)
+def test_an_agent_never_supports_what_acp_cannot_carry(chat_home: Path) -> None:
+    endpoint = _endpoint(features=(("temperature", True), ("image_input", True)))
+    assert endpoint.supports("temperature") is False  # whatever the table says
+    assert endpoint.supports("max_tokens") is False
+    assert endpoint.supports("image_input") is True
+    assert endpoint.supports("reasoning_effort") is None
+
+
+@pytest.mark.parametrize(("image", "expected"), [("1", True), ("0", False)])
+def test_the_probe_reads_what_the_agent_takes_in_a_prompt(
+    chat_home: Path, monkeypatch: pytest.MonkeyPatch, image: str, expected: bool
+) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_IMAGE", image)
+    probe = _backend(env=("SCRIPTED_AGENT_IMAGE",)).probe()
+    assert probe.features.values == {"image_input": expected}
+    assert probe.features.source == "the agent's start"
 
 
 def test_a_permission_request_is_refused(chat_home: Path) -> None:

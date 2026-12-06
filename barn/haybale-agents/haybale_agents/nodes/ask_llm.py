@@ -9,12 +9,18 @@ from typing import Any
 from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget, bag, node
 
 from haybale_agents.llm.backend import Cancelled, open_backend
+from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.node_support import (
+    CHECKED_SETTINGS,
     LlmCallSettings,
     LlmProgress,
     call,
+    check_settings,
     endpoint_name,
     request_of,
+    result_notes,
+    show,
+    show_features,
 )
 
 
@@ -61,8 +67,15 @@ class AskLlmNode(BaseNode):
     - `System` (a setting): instructions the model reads first. Promote it to an inlet to
       feed it from the graph, to an outlet to pass it on, or to the card.
     - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
-      at `Max tokens` shows a warning on the card. An agent program takes neither (the card says
-      so when one is set); it gets `System` as the first part of the prompt.
+      at `Max tokens` shows a warning on the card. An agent program gets `System` as the
+      first part of the prompt.
+
+    Each endpoint knows which of these settings it supports (*Features* in its Edit form in
+    the Agents editor). A setting it does not support is greyed out while empty; set, it
+    carries a warning on the card as soon as it is set, and it is left out of the request,
+    so the call still runs; an agent program never takes Temperature
+    or Max tokens. A setting whose support is unknown is sent: if the server refuses the
+    request, the error names the setting and where to mark it.
 
     Without an endpoint picked, the node asks nothing and says so on its card.
 
@@ -92,9 +105,12 @@ class AskLlmNode(BaseNode):
 
     def post_init(self) -> None:
         self.settings._subscribe(self._on_settings_changed)
+        check_settings(self)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
-        """Another endpoint or setting asks again at the next run."""
+        """Another endpoint or setting asks again at the next run, and is checked now."""
+        if name in CHECKED_SETTINGS:
+            check_settings(self)
         self.run_again()
 
     def worker(self, context: ExecutionContext, prompt: str = "") -> None:
@@ -108,8 +124,12 @@ class AskLlmNode(BaseNode):
             return None
         request = request_of(self.settings, prompt)
         backend = open_backend(name)
-        key = _answer_key(name, backend.identity, request)
+        checked = check_request(backend.endpoint, request)
+        key = _answer_key(name, backend.identity, checked.request)
         if getattr(self.store, "answer_key", None) == key:
+            # The kept answer: what is left out now is still said, beside the notes of that answer.
+            show_features(self, backend.endpoint)
+            show(self, list(getattr(self.store, "answer_notes", [])))
             self.out("text", getattr(self.store, "answer", ""))
             return None
         try:
@@ -118,6 +138,7 @@ class AskLlmNode(BaseNode):
             return None
         self.store.answer_key = key
         self.store.answer = result.text
+        self.store.answer_notes = result_notes(result)
         self.out("text", result.text)
         return None
 

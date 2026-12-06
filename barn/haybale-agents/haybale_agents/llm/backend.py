@@ -23,7 +23,7 @@ from typing import Protocol
 
 from haybale_agents.chat import profiles
 from haybale_agents.chat.profiles import ProfileError
-from haybale_agents.llm.endpoints import endpoints_from
+from haybale_agents.llm.endpoints import LlmEndpoint, endpoints_from
 
 ADD_HINT = "add it under LLM endpoints in the Agents editor"
 
@@ -61,6 +61,15 @@ class LlmError(RuntimeError):
     """A call failed; the message says why, in words a node error can show."""
 
 
+class Refused(LlmError):
+    """The server refused the request as wrong (HTTP 400 or 422): perhaps a setting it does not take."""
+
+    def __init__(self, message: str, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
+        """The server's own words, or the status when it gave none."""
+
+
 class EndpointMissing(LlmError):
     """No LLM endpoint of that name on this machine."""
 
@@ -71,6 +80,11 @@ class Cancelled(LlmError):
 
 class TextBackend(Protocol):
     """Answers a :class:`TextRequest`; one call at a time per caller, from any thread."""
+
+    @property
+    def endpoint(self) -> LlmEndpoint:
+        """The endpoint it answers for: its features decide what a node sends."""
+        ...
 
     @property
     def identity(self) -> tuple[str, ...]:
@@ -91,6 +105,7 @@ class TextBackend(Protocol):
 
         Raises:
             Cancelled: ``cancel`` was set.
+            Refused: The server refused the request as wrong.
             LlmError: The call failed; the message says why.
         """
         ...

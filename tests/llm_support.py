@@ -42,6 +42,8 @@ class FakeOpenAI:
         self.reply: Reply | list[str] = Reply()
         self.models = ["fake-model", "other-model"]
         self.requests: list[dict[str, Any]] = []
+        self.native: dict[str, Any] = {}
+        """A server's own API beside ``/v1``: ``"POST /api/show"`` → the JSON it answers."""
         self.release = threading.Event()
         """Set to end a reply that waits (``delay_s``) at once."""
         handler = _handler(self)
@@ -78,7 +80,9 @@ def _handler(fake: FakeOpenAI) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:  # noqa: N802
             fake.requests.append({"method": "GET", "path": self.path, "headers": dict(self.headers)})
             reply = fake.current()
-            if self.path != "/v1/models":
+            if f"GET {self.path}" in fake.native:
+                self._json(200, fake.native[f"GET {self.path}"])
+            elif self.path != "/v1/models":
                 self._json(404, {"error": {"message": f"no route {self.path}"}})
             elif reply.status != 200:
                 self._json(reply.status, reply.body)
@@ -94,6 +98,9 @@ def _handler(fake: FakeOpenAI) -> type[BaseHTTPRequestHandler]:
                 {"method": "POST", "path": self.path, "headers": dict(self.headers), "body": body}
             )
             reply = fake.current()
+            if f"POST {self.path}" in fake.native:
+                self._json(200, fake.native[f"POST {self.path}"])
+                return
             if self.path != "/v1/chat/completions":
                 self._json(404, {"error": {"message": f"no route {self.path}"}})
                 return

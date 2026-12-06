@@ -63,6 +63,7 @@ from acp import (
 from acp.interfaces import Client
 from acp.schema import (
     AgentCapabilities,
+    PromptCapabilities,
     AgentMessageChunk,
     AuthMethodAgent,
     LoadSessionResponse,
@@ -149,6 +150,7 @@ class ScriptedAgent(Agent):
             agent_info=Implementation(name="scripted-agent", title="Scripted agent", version="1.0"),
             auth_methods=[AuthMethodAgent(id="login", name="scripted login")],
             agent_capabilities=AgentCapabilities(
+                prompt_capabilities=PromptCapabilities(image=os.environ.get("SCRIPTED_AGENT_IMAGE") == "1"),
                 load_session=OFFERS.startswith("load"),
                 session_capabilities=SessionCapabilities(
                     resume=SessionResumeCapabilities() if OFFERS == "resume" else None

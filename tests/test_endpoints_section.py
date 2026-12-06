@@ -229,3 +229,116 @@ async def test_try_starts_an_agent_program_without_a_prompt(
     await user.should_not_see(marker="endpoint-tried-sub")  # never in the row
     user.find(marker="endpoint-try-gone").click()
     await _notified(user, "does not offer the model huge")
+
+
+# --- features -------------------------------------------------------------------------------
+
+
+def _toggle(user: User, key: str) -> Any:
+    return next(iter(user.find(marker=f"endpoint-feature-{key}").elements))
+
+
+@pytest.mark.anyio
+async def test_a_row_shows_what_its_endpoint_supports(user: User, state: ChatState) -> None:
+    save_endpoint(
+        LlmEndpoint(
+            "qwen",
+            "Qwen",
+            "http://localhost:11434/v1",
+            "q",
+            features=(("temperature", True), ("max_tokens", True), ("image_input", False)),
+        ),
+        state.profiles_path,
+    )
+    save_endpoint(LlmEndpoint("old", "Old", "http://localhost:11434/v1", "q"), state.profiles_path)
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+
+    await user.should_see(
+        marker="endpoint-features-qwen",
+        content="Supported: Temperature, Max tokens · Not supported: Image input · 5 unknown",
+    )
+    await user.should_see(marker="endpoint-features-old", content="Features: all unknown")
+
+
+@pytest.mark.anyio
+async def test_a_servers_features_are_read_when_its_model_is_set_and_the_owner_corrects_one(
+    user: User, state: ChatState, fake_openai: Any
+) -> None:
+    fake_openai.native["POST /api/show"] = {"capabilities": ["completion", "vision"]}
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="endpoint-add").click()
+    user.find(marker="endpoint-kind-server").click()
+    user.find(marker="endpoint-dialog-name").type("fake")
+    user.find(marker="endpoint-dialog-url").type(fake_openai.base_url)
+    user.find(marker="endpoint-dialog-model").type("fake-model").trigger("blur")
+
+    await user.should_see(
+        marker="endpoint-features-source", content="read from Ollama (fake-model)", retries=50
+    )
+    assert _toggle(user, "image_input").value == "yes"
+    assert _toggle(user, "temperature").value == "unknown"
+    _toggle(user, "temperature").set_value("no")
+    await user.should_see(marker="endpoint-feature-why-temperature", content="you set this")
+    user.find(marker="endpoint-dialog-save").click()
+
+    await until(lambda: _endpoints(state) != [])
+    [saved] = _endpoints(state)
+    assert dict(saved.features) == {
+        "temperature": False,
+        "image_input": True,
+        "reasoning_effort": False,
+        "embeddings": False,
+    }
+    assert saved.owner == ("temperature",)
+
+
+@pytest.mark.anyio
+async def test_reading_again_keeps_what_the_owner_set(
+    user: User, state: ChatState, fake_openai: Any
+) -> None:
+    fake_openai.native["POST /api/show"] = {"capabilities": ["vision"]}
+    save_endpoint(
+        LlmEndpoint(
+            "fake",
+            "Fake",
+            fake_openai.base_url,
+            "fake-model",
+            features=(("image_input", False),),
+            owner=("image_input",),
+        ),
+        state.profiles_path,
+    )
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    user.find(marker="endpoint-edit-fake").click()
+    await user.should_see(marker="endpoint-feature-why-image_input", content="you set this")
+
+    user.find(marker="endpoint-features-again").click()
+    await user.should_see(marker="endpoint-features-source", content="read from Ollama", retries=50)
+    assert _toggle(user, "image_input").value == "no"
+    assert _toggle(user, "embeddings").value == "no"
+
+
+@pytest.mark.anyio
+async def test_an_agent_programs_features_come_from_its_start(
+    user: User, state: ChatState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SCRIPTED_AGENT_IMAGE", "1")
+    save_endpoint(
+        LlmEndpoint("sub", "Sub", program="scripted", env=("SCRIPTED_AGENT_IMAGE",)), state.profiles_path
+    )
+    await open_editors(user, state, make_context(state, None), AgentsEditor)
+    await user.should_see(marker="endpoint-features-sub", content="Not supported: Temperature, Max tokens")
+
+    user.find(marker="endpoint-edit-sub").click()
+    await user.should_see(
+        marker="endpoint-features-source", content="read from the agent's start", retries=100
+    )
+    assert _toggle(user, "image_input").value == "yes"
+    assert _toggle(user, "temperature").value == "no" and not _toggle(user, "temperature").enabled
+    await user.should_see(
+        marker="endpoint-feature-why-temperature", content="the agent protocol cannot carry it"
+    )
+    user.find(marker="endpoint-dialog-save").click()
+
+    await until(lambda: _endpoints(state)[0].features != ())
+    assert _endpoints(state)[0].features == (("image_input", True),)

@@ -24,7 +24,9 @@ The endpoint's model is asked for once the session is open, as the chat does;
 :meth:`AgentBackend.probe` starts the agent with no prompt to list its models (the
 endpoint dialog's menu, and *Try*). ACP has no system prompt, temperature or token
 limit: the node's *System* goes first in the prompt as its own text block, and
-*Temperature* and *Max tokens* do not reach the agent (the node says so on its card).
+*Temperature* and *Max tokens* never reach the agent (``llm.capabilities.AGENT_FIXED``: the
+node leaves them out and says so on its card). The probe also reads what the agent takes in
+a prompt (``promptCapabilities``), for the endpoint's feature table.
 
 Every call runs on a thread of its own with its own event loop; the caller's thread
 waits for the text and checks ``cancel`` four times a second. A cancel sends
@@ -74,6 +76,7 @@ from haybale_agents.chat.session import (
     program_environment,
 )
 from haybale_agents.llm.backend import Cancelled, LlmError, TextRequest, TextResult
+from haybale_agents.llm.capabilities import NOTHING, Detection, from_prompt_capabilities
 from haybale_agents.llm.endpoints import LlmEndpoint
 from haywire.api import library_storage_dir
 
@@ -108,6 +111,8 @@ class AgentProbe:
     checked_text: str
     models: ModelChoice | None
     """The models the agent offers; ``None`` when it offers no choice."""
+    features: Detection = NOTHING
+    """What its ``initialize`` answer says it takes in a prompt."""
 
 
 class AgentBackend:
@@ -153,8 +158,6 @@ class AgentBackend:
     ) -> TextResult:
         parts: list[str] = []
         finish, notes, _ = self._run(request, cancel, lambda piece: _take(parts, on_text, piece))
-        if request.temperature is not None or request.max_tokens is not None:
-            notes.append("Temperature and Max tokens do not reach an agent; it answers with its own")
         return TextResult("".join(parts), finish, tuple(notes))
 
     def probe(self, cancel: threading.Event | None = None) -> AgentProbe:
@@ -438,6 +441,9 @@ class _AgentCall:
                     checked=recipe.checked_with(info.name if info else None, info.version if info else None),
                     checked_text=recipe.checked_text,
                     models=model_choice(getattr(session, "config_options", None)),
+                    features=from_prompt_capabilities(
+                        getattr(init.agent_capabilities, "prompt_capabilities", None)
+                    ),
                 ),
             )
             return session_id
