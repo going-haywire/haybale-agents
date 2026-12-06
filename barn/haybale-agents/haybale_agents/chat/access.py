@@ -40,7 +40,7 @@ def read_principals() -> Principals:
 
 
 OPEN_NEEDS = f"An open agent needs a principal with {OPEN_TIER.value} access."
-"""The rule an open agent breaks with a lower principal, as the Agents editor says it."""
+"""The rule an open agent breaks with a lower principal: how both of its messages open."""
 
 
 def open_allowed(*, sandboxed: bool, tier: AccessTier | None) -> bool:
@@ -78,8 +78,8 @@ def principal_problem(profile: AgentProfile, principals: Principals) -> str | No
         return f"The principal {profile.principal!r} is not in the roster; create it in Accounts."
     if not open_allowed(sandboxed=profile.sandboxed, tier=tier):
         return (
-            f"An open agent needs a principal with {OPEN_TIER.value}; {profile.principal} has "
-            f"{tier.value}. Choose another in Edit, or make the agent Sandboxed."
+            f"{OPEN_NEEDS} {profile.principal} has {tier.value}."
+            " Choose another in Edit, or make the agent Sandboxed."
         )
     return None
 
