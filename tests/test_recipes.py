@@ -232,7 +232,7 @@ def test_a_recipe_counts_as_checked_only_with_the_versions_it_names(
     ],
 )
 def test_the_search_compares_the_version_it_found(version: str, checked: bool) -> None:
-    assert RECIPES["claude"].checked_version(version) is checked
+    assert RECIPES["claude"].is_checked_version(version) is checked
 
 
 def test_a_recipe_never_checked_live_says_so() -> None:

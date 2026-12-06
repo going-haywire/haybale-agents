@@ -12,6 +12,7 @@ from editor_support import backends
 from harness_support import Bin, fake_bin
 from haybale_agents.chat import harnesses as h
 from haybale_agents.chat.profiles import check_profile
+from haybale_agents.chat.recipes import RECIPES
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
@@ -51,13 +52,18 @@ async def detect(hid: str, tmp_path: Path, timeout: float = 10.0) -> h.Finding:
 
 def test_the_list_is_the_programs_haywire_has_a_recipe_for_with_their_commands() -> None:
     assert [x.id for x in h.HARNESSES] == ["opencode", "claude", "codex", "goose"]
-    assert {x.id: x.acp for x in h.HARNESSES} == {
+    assert {x.id: x.recipe.command for x in h.HARNESSES} == {
         "opencode": ("opencode", "acp"),
         "claude": ("claude-agent-acp",),
         "codex": ("codex-acp",),
         "goose": ("goose", "acp"),
     }
     assert [x.id for x in h.HARNESSES if x.adapter] == ["claude", "codex"]
+
+
+def test_the_list_holds_every_recipe_in_its_order() -> None:
+    shipped = [recipe for key, recipe in RECIPES.items() if key != "scripted"]  # conftest adds scripted
+    assert [x.recipe for x in h.HARNESSES] == shipped
 
 
 @pytest.mark.anyio

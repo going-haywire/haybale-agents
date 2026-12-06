@@ -21,9 +21,10 @@ from typing import TYPE_CHECKING
 from nicegui import background_tasks, ui
 
 from haybale_agents.chat.access import (
-    OPEN_TIER,
     Principals,
     agent_tier,
+    open_allowed,
+    open_needs_text,
     principal_problem,
     principal_tier,
     read_principals,
@@ -40,8 +41,8 @@ from haybale_agents.chat.harnesses import (
     Harness,
     find_harnesses,
 )
-from haybale_agents.chat.profiles import OPEN, SANDBOXED, AgentProfile, ProfileError, own_folder
-from haybale_agents.chat.recipes import RECIPES, mode_text, mode_words
+from haybale_agents.chat.profiles import AgentProfile, ProfileError, own_folder
+from haybale_agents.chat.recipes import OPEN, RECIPES, SANDBOXED, mode_text, mode_words
 from haybale_agents.chat.signals import ChatChanged, ConversationsChanged, ProfilesChanged, ShowChat
 from haybale_agents.chat.volumes import OWN, folder_volume, folder_volume_request, volume_choices
 from haybale_agents.editors.chat_editor import ChatEditor
@@ -88,8 +89,6 @@ OPEN_TEXT = (
     "Agent can use the studio tools with the access level of the set principal, combined with its own "
     "tools (like shell, files, web), and the ones found in the specified folder"
 )
-
-OPEN_NEEDS = f"An open agent needs a principal with {OPEN_TIER.value} access."
 
 OTHER_PAGE = "other-programs"
 """The guide's page on programs Haywire has no recipe for."""
@@ -554,10 +553,8 @@ class AgentsEditor(BaseEditor):
 
             def allowed() -> bool:
                 """Open needs a principal with ``OPEN_TIER``; Add and Save wait for one."""
-                if is_sandboxed():
-                    return True
                 tier = principal_tier(str(principal.value or ""), principals)
-                return tier is not None and tier.satisfies(OPEN_TIER)
+                return open_allowed(sandboxed=is_sandboxed(), tier=tier)
 
             def show() -> None:
                 sandboxed = is_sandboxed()
@@ -848,24 +845,6 @@ def local_text(local_only: bool) -> str:
 def rights_text(sandboxed: bool) -> str:
     """Return what the agent may do, Sandboxed or Open, in one sentence."""
     return SANDBOXED_TEXT if sandboxed else OPEN_TEXT
-
-
-def open_needs_text(principal: object, principals: Principals, *, can_sandbox: bool) -> str:
-    """Return why an open agent cannot be added with ``principal``, and what to do.
-
-    Args:
-        principal: the principal field's value: a name, or ``None`` while none is chosen.
-        principals: the roster, as :func:`read_principals` answered it.
-        can_sandbox: whether the program has a recipe, so *Sandboxed* is a way out too.
-    """
-    tier = principal_tier(str(principal or ""), principals)
-    has = f" {principal} has {tier.value}." if principal and tier is not None else ""
-    fix = (
-        " Choose a principal with it, or make the agent Sandboxed."
-        if can_sandbox
-        else " Choose a principal with it."
-    )
-    return f"{OPEN_NEEDS}{has}{fix}"
 
 
 def guide_headings(slug: str) -> set[str]:

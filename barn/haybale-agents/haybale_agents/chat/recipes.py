@@ -38,19 +38,26 @@ import sys
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from haybale_agents.chat.profiles import AgentProfile
 from haywire.api import library_storage_dir
+
+if TYPE_CHECKING:
+    from haybale_agents.chat.profiles import AgentProfile
 
 BRIDGE_SERVER_NAME = "farmhand"
 """The name the chat gives the Farmhand bridge; recipes allow its tools by it."""
 
+SANDBOXED = "sandboxed"
+OPEN = "open"
+"""The two words for what an agent may do with its own tools (shell, files, web)."""
+
 SESSION_TITLE = "Haywire conversation"
 """The title a recipe that names the session gives it; the chat ignores its echo."""
 
-Prepare = Callable[[AgentProfile, Path], dict[str, str]]
+Prepare = Callable[["AgentProfile", Path], dict[str, str]]
 """Return the variables a recipe sets for ``profile``; may write into the folder it gets."""
 
 
@@ -97,9 +104,9 @@ class Recipe:
         """Return whether the agent that answered ``initialize`` is one this recipe was checked with."""
         if self.agent and name != self.agent:
             return False
-        return self.checked_version(version)
+        return self.is_checked_version(version)
 
-    def checked_version(self, version: str | None) -> bool:
+    def is_checked_version(self, version: str | None) -> bool:
         """Return whether ``version`` (``2.4.3``, ``v0.113.0``) is a ``major.minor`` it was checked with."""
         if not self.checked or not version:
             return False
@@ -383,24 +390,49 @@ def recipe_for(profile: AgentProfile) -> Recipe | None:
     return RECIPES.get(profile.program)
 
 
+class Case(Enum):
+    """Which case an agent's profile is in, for what it may do with its own tools."""
+
+    SANDBOXED = "sandboxed"
+    """A program's, sandboxed: its recipe applies."""
+    OTHER = "other"
+    """Another program, without a recipe: always open."""
+    OPEN_IN_VOLUME = "open in a volume"
+    """A program's, open, started in a volume."""
+    OPEN = "open"
+    """A program's, open, started in its own folder."""
+
+
+def case_of(profile: AgentProfile) -> tuple[Case, Recipe | None]:
+    """Return which case ``profile`` is in, and the recipe that applies (only when sandboxed)."""
+    recipe = recipe_for(profile)
+    if recipe is not None:
+        return Case.SANDBOXED, recipe
+    if profile.program is None:
+        return Case.OTHER, None
+    if not profile.uses_own_folder:
+        return Case.OPEN_IN_VOLUME, None
+    return Case.OPEN, None
+
+
 def mode_words(profile: AgentProfile) -> str:
     """Return the Agents editor row's short words: ``sandboxed``, ``open`` or ``open · from folder``."""
-    if profile.sandboxed:
-        return "sandboxed"
-    return "open" if profile.uses_own_folder else "open · from folder"
+    if profile.sandboxed or profile.uses_own_folder:
+        return profile.mode
+    return f"{OPEN} · from folder"
 
 
 def mode_text(profile: AgentProfile) -> str:
     """Return, in words, what the agent may do with its own tools (the row's tooltip)."""
-    recipe = recipe_for(profile)
+    case, recipe = case_of(profile)
     if recipe is not None:
         return f"Sandboxed: Haywire's {recipe.label} recipe turns off {recipe.turns_off}."
-    if profile.program is None:
+    if case is Case.OTHER:
         return (
             "Open: Haywire does not restrict another program. What it may do on this machine is "
             "set in its own settings."
         )
-    if not profile.uses_own_folder:
+    if case is Case.OPEN_IN_VOLUME:
         return (
             f"Open, from folder: its own tools are what {profile.volume_key} sets up for it, merged "
             "with your global settings."
@@ -410,15 +442,15 @@ def mode_text(profile: AgentProfile) -> str:
 
 def start_notice(profile: AgentProfile, name: str | None, version: str | None) -> tuple[str, str]:
     """Return the chat's notice on what the started agent may do with its own tools, and its tone."""
-    recipe = recipe_for(profile)
+    case, recipe = case_of(profile)
     if recipe is None:
-        if profile.program is None:
+        if case is Case.OTHER:
             return (
                 "Open: Haywire does not restrict this program. What it may do on this machine is set "
                 "in its own settings, and is your responsibility.",
                 "info",
             )
-        if not profile.uses_own_folder:
+        if case is Case.OPEN_IN_VOLUME:
             return (
                 f"Open, from folder: it starts in {profile.volume_key}, and its own tools are what that "
                 "folder sets up for it, merged with your global settings. Haywire adds nothing.",

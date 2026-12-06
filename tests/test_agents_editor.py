@@ -15,7 +15,8 @@ from chat_support import FakeRoster, process_gone, scripted_profile, scripted_pr
 from editor_support import backends, make_context, make_state, open_editors, stop_all
 from harness_support import Bin, fake_bin
 from haybale_agents.chat.harnesses import HARNESSES
-from haybale_agents.chat.profiles import OPEN, PROJECT_VOLUME, SANDBOXED, load_profiles, own_folder
+from haybale_agents.chat.profiles import PROJECT_VOLUME, load_profiles, own_folder
+from haybale_agents.chat.recipes import OPEN, SANDBOXED
 from haybale_agents.chat.session import READY, STOPPED
 from haybale_agents.chat.signals import ShowChat
 from haybale_agents.chat.volumes import folder_volume
