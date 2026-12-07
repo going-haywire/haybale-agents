@@ -2,8 +2,8 @@
 graphs, and it works in the studio with you: it reads your graphs, adds and connects nodes,
 checks errors and starts a graph. You watch every step it takes in the chat.
 
-Haywire does not contain the agent. It starts an agent program that is already on your
-machine, a **harness** such as OpenCode, Claude Code, Codex or goose, and talks to it over the
+Haywire does not contain the agent. It starts an agent **program** that is already on your
+machine, such as OpenCode, Claude Code, Codex or goose, and talks to it over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP). The agent reaches the studio
 only through the Farmhand bridge, as an agent principal you create for it.
 
@@ -33,7 +33,7 @@ An agent has two kinds of rights:
 1. **In the studio**, its principal's tier (`view`, `operate`, `edit`, `admin`) caps what
    it may do, as for a person. With authentication off (the default), every caller is admin,
    the agent included.
-2. **On your machine**, the harness has its own tools: a shell, files, the web. A
+2. **On your machine**, the program has its own tools: a shell, files, the web. A
    *sandboxed* agent starts with Haywire's recipe, which turns them off (OpenCode, Claude
    Code, Codex, goose). An *open* agent keeps them, as its settings and those of the folder
    it starts in allow; it needs a principal with `admin`.
@@ -43,12 +43,12 @@ Before you rely on an agent, read
 
 ## Get started
 
-You need a harness installed and signed in on the studio's machine. Read the guide first: in
+You need a program installed and signed in on the studio's machine. Read the guide first: in
 the studio, the **Agents** editor (left bar) → the guide button. On GitHub:
 
 1. [What you get](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/10-what-you-get.md):
    the two kinds of rights an agent has, in the studio and on your machine.
-2. [Choose a harness](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/20-choose-a-harness.md).
+2. [Choose a program](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/20-choose-a-program.md).
 3. [Install it and sign in](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/30-install-and-sign-in.md).
 4. [Add the agent in the studio](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/40-add-the-agent.md).
 5. [Other programs](https://github.com/going-haywire/haybale-agents/blob/master/barn/haybale-agents/haybale_agents/guide/45-other-programs.md):

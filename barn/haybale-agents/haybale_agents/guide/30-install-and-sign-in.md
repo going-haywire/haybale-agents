@@ -1,7 +1,7 @@
 # Install it and sign in
 
-Install the harness and sign in to it in a terminal, as you would to use it there. Haywire
-installs nothing itself. The studio starts the harness from its own `PATH`, so a harness
+Install the program and sign in to it in a terminal, as you would to use it there. Haywire
+installs nothing itself. The studio starts the program from its own `PATH`, so a program
 installed into a folder the studio's `PATH` lacks is not found.
 
 Try it once in the terminal before you add it to the studio: if it answers there, the studio
@@ -24,7 +24,7 @@ OpenCode speaks ACP itself (`opencode acp`).
 
 1. Install Claude Code: see [code.claude.com/docs](https://code.claude.com/docs/en/setup).
 2. Sign in: run `claude` once and follow its login, or set `ANTHROPIC_API_KEY` in the
-   environment you start the studio from ([Choose a harness](20-choose-a-harness.md) on
+   environment you start the studio from ([Choose a program](20-choose-a-program.md) on
    subscriptions).
 3. Install its ACP adapter, which the studio starts:
    `npm install -g @agentclientprotocol/claude-agent-acp`.
@@ -56,23 +56,23 @@ Haywire stores no key itself.
 
 ## Installed with mise
 
-If mise manages your tools, install the harness and its adapter with mise too. With mise's
+If mise manages your tools, install the program and its adapter with mise too. With mise's
 Node, `npm install -g` puts a package in the folder of one Node version, and the package is
 gone once mise moves to a newer Node. mise keeps each tool in a folder of its own:
 
-| Harness | Install it with |
+| Program | Install it with |
 |---|---|
 | OpenCode | `mise use -g opencode` |
 | Claude Code | `mise use -g claude npm:@agentclientprotocol/claude-agent-acp` |
 | Codex | `mise use -g codex npm:@agentclientprotocol/codex-acp` |
 | goose | `mise use -g goose-agent` |
 
-Leave out a harness you already have, such as `claude` when mise installs it for you already.
+Leave out a program you already have, such as `claude` when mise installs it for you already.
 Then open a new terminal, so that its `PATH` holds the new tools, and start the studio from
-it. Sign in as the harness's section above says.
+it. Sign in as the program's section above says.
 
-A harness installed through mise works when its tool is active in the studio's environment.
+A program installed through mise works when its tool is active in the studio's environment.
 *Add an agent* does not run a mise shim whose tool is not active, because mise would install
-it on its first run; it shows such a harness as *not run*.
+it on its first run; it shows such a program as *not run*.
 
 Next: [Add the agent in the studio](40-add-the-agent.md).

@@ -46,7 +46,7 @@ def test_identity_opens_one_closable_tab_in_the_main_slot_for_everyone() -> None
 
 def test_the_pages_come_in_number_order_with_their_first_heading_as_title() -> None:
     pages = guide_pages()
-    assert [p.slug for p in pages][:3] == ["what-you-get", "choose-a-harness", "install-and-sign-in"]
+    assert [p.slug for p in pages][:3] == ["what-you-get", "choose-a-program", "install-and-sign-in"]
     assert pages[0].title == "What you get"
     assert all(p.path.parent == GUIDE_DIR for p in pages)
 
@@ -106,8 +106,8 @@ async def test_the_editor_shows_the_first_page_and_turns_pages(user: User, state
     await user.should_see(marker="guide-page-what-you-get")
     await user.should_see(marker="guide-contents")
     user.find(marker="guide-next").click()
-    await user.should_see(marker="guide-page-choose-a-harness")
-    assert context.data[GuideView].page == "choose-a-harness"
+    await user.should_see(marker="guide-page-choose-a-program")
+    assert context.data[GuideView].page == "choose-a-program"
     user.find(marker="guide-previous").click()
     await user.should_see(marker="guide-page-what-you-get")
     user.find(marker="guide-to-where-it-starts").click()

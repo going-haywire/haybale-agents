@@ -10,8 +10,8 @@ Read this before you rely on an agent.
   every agent principal's token) and run the `haywire` command line. So it can reach
   anything in the studio you can, whatever its principal. The same holds for anyone who may
   edit a Python node. Only the program's own settings or sandbox confine it.
-- **A recipe is only as good as the harness.** Haywire checks each recipe against the
-  versions it names; a newer harness may honour it differently, or add a side path the
+- **A recipe is only as good as the program.** Haywire checks each recipe against the
+  versions it names; a newer program may honour it differently, or add a side path the
   recipe does not know of. Codex's conversation titles were one.
 - **A sandboxed agent keeps a little.** Claude Code keeps only the studio's tools. OpenCode
   keeps Code Mode, JavaScript that calls only the studio's tools. Codex keeps file edits
