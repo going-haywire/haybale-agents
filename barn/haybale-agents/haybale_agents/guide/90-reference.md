@@ -100,6 +100,24 @@ and llama.cpp honour. Either way Ask LLM reads the answer, checks it against the
 and gives it out on *Data*; an answer that is not JSON or does not fit gives an empty
 *Data* and a warning that says where, and the node does not ask again.
 
+### Embeddings
+
+*Embed Text* asks a server endpoint's `/v1/embeddings` for the vector of a text, and
+*Cosine Similarity* compares two vectors (1 alike, 0 unrelated, -1 opposite). A chat
+model does not embed: add an endpoint of its own whose model is an embedding model, such
+as Ollama with `nomic-embed-text` (`ollama pull nomic-embed-text`) or OpenAI with
+`text-embedding-3-small`, beside the one the chat nodes use. Its *Embeddings* feature
+decides:
+
+- *Yes*: the node asks. Ollama and LM Studio say which of their models embed.
+- *?*: the node asks; if the server refuses, the error says Embeddings may be why and where
+  to mark it.
+- *No*, or an agent program: the node's picker leaves it out, and a graph that names it
+  shows an error on the node, before any call.
+
+Vectors of different models do not compare, so keep one embedding endpoint for texts
+you mean to compare.
+
 In the file it is a sub-table; a feature left out is unknown, and an older file without the
 table has every feature unknown:
 
