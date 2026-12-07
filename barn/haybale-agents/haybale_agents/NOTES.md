@@ -25,6 +25,10 @@ only through the Farmhand bridge, as an agent principal you create for it.
   The endpoints are set in the Agents editor. An endpoint can also be an *agent program*,
   so a Claude Code or Codex subscription serves a graph: it starts sandboxed, with no MCP
   servers and none of your own settings for it, and cannot reach the studio.
+- **Embeddings**: *Embed Text* turns a text into its embedding vector through a server
+  endpoint whose model is an embedding model (Ollama's `nomic-embed-text`, OpenAI's
+  `text-embedding-3-small`, …), and *Cosine Similarity* compares two vectors, to search,
+  sort or group texts by meaning. Agent programs give no embeddings.
 
 ## What an agent may do
 

@@ -5,6 +5,8 @@ Chat with AI agents that work in the studio, and LLM nodes for your graphs
 ## Nodes
 ### Agents
 - **Ask LLM** — Sends a prompt to an LLM endpoint and gives out the whole answer
+- **Cosine Similarity** — Gives how alike two vectors point, from -1 to 1, such as two texts' embeddings
+- **Embed Text** — Turns a text into its embedding vector through an LLM server endpoint
 - **LLM Chunk Event** — Triggered for each chunk of an answer Stream LLM sends, cut by its Split
 - **Stream LLM** — Sends a prompt to an LLM endpoint and gives out the answer in chunks while it arrives
 

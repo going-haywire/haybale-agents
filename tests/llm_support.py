@@ -43,11 +43,13 @@ class Reply:
 
 
 class FakeOpenAI:
-    """A threading HTTP server on 127.0.0.1 serving ``/v1/chat/completions`` and ``/v1/models``."""
+    """A threading HTTP server on 127.0.0.1 serving ``/v1/chat/completions``, ``/v1/embeddings`` and ``/v1/models``."""
 
     def __init__(self) -> None:
         self.reply: Reply | list[str] = Reply()
         self.models = ["fake-model", "other-model"]
+        self.vector: Any = [0.25, -0.5, 1.0]
+        """What ``/v1/embeddings`` answers as the text's embedding (unless ``reply`` is an error)."""
         self.requests: list[dict[str, Any]] = []
         self.refuse: set[str] = set()
         """Request fields the server refuses with HTTP 400, naming the field, as OpenAI does."""
@@ -109,6 +111,12 @@ def _handler(fake: FakeOpenAI) -> type[BaseHTTPRequestHandler]:
             reply = fake.current()
             if f"POST {self.path}" in fake.native:
                 self._json(200, fake.native[f"POST {self.path}"])
+                return
+            if self.path == "/v1/embeddings":
+                if reply.status != 200 or reply.body is not None:
+                    self._json(reply.status, reply.body)
+                else:
+                    self._json(200, {"object": "list", "data": [{"index": 0, "embedding": fake.vector}]})
                 return
             if self.path != "/v1/chat/completions":
                 self._json(404, {"error": {"message": f"no route {self.path}"}})

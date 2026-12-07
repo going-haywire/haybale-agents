@@ -1,4 +1,4 @@
-"""The HTTP client of an LLM endpoint: OpenAI-compatible chat completions, streamed.
+"""The HTTP client of an LLM endpoint: OpenAI-compatible chat completions, streamed, and embeddings.
 
 Standard library only (``http.client``). The request runs on a reader thread of its
 own; the caller's thread waits for its pieces and checks ``cancel`` four times a
@@ -108,6 +108,22 @@ class HttpEndpointBackend:
                 finish = value
         return TextResult("".join(parts), finish, thinking="".join(thinking), usage=usage)
 
+    def embed(self, text: str, cancel: threading.Event | None = None) -> list[float]:
+        """Return the embedding vector of ``text`` (``POST /embeddings``) from the endpoint's model.
+
+        Raises:
+            Cancelled: ``cancel`` was set.
+            Refused: The server refused the request as wrong (HTTP 400 or 422): perhaps its
+                model does not embed.
+            LlmError: The call failed, or the answer holds no vector.
+        """
+        body = {"model": self.endpoint.model, "input": text}
+        call = _Call(self.endpoint, self._headers(), "POST", "/embeddings", body, embedding=True)
+        vectors = [value for kind, value in call.run(cancel) if kind == "vector"]
+        if not vectors:
+            raise LlmError(f"{self.endpoint.name}: the answer holds no embedding")
+        return vectors[0]
+
     def list_models(self, cancel: threading.Event | None = None) -> list[str]:
         """Return the model names the server lists (``GET /models``); it costs no tokens.
 
@@ -150,8 +166,12 @@ class _Call:
         method: str,
         path: str,
         body: dict[str, Any] | None,
+        *,
+        embedding: bool = False,
     ) -> None:
         self.endpoint = endpoint
+        self.embedding = embedding
+        """The answer is an embeddings list, not a chat completion."""
         self.headers = headers
         self.method = method
         parts = urlsplit(endpoint.base_url)
@@ -285,6 +305,9 @@ class _Call:
                 if isinstance(model, dict) and isinstance(model.get("id"), str):
                     put(("model", model["id"]))
             return
+        if self.embedding:
+            put(("vector", self._vector(message)))
+            return
         usage = usage_of(message.get("usage"))
         if usage:
             put(("usage", usage))
@@ -306,6 +329,19 @@ class _Call:
         finish = choice.get("finish_reason")
         if isinstance(finish, str):
             put(("finish", finish))
+
+    def _vector(self, message: dict[str, Any]) -> list[float]:
+        """Return the first vector of an embeddings answer: ``{"data": [{"embedding": [...]}]}``."""
+        data = message.get("data")
+        item = data[0] if isinstance(data, list) and data and isinstance(data[0], dict) else {}
+        vector = item.get("embedding")
+        if (
+            not isinstance(vector, list)
+            or not vector
+            or not all(isinstance(x, int | float) and not isinstance(x, bool) for x in vector)
+        ):
+            raise LlmError(f"{self.endpoint.name}: {self.url} answered no embedding of numbers")
+        return [float(x) for x in vector]
 
     def _http_error(self, response: http.client.HTTPResponse) -> tuple[str, str]:
         """Return an error answer in words, and the server's own message (or the status)."""
