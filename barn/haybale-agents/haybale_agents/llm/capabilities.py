@@ -70,10 +70,11 @@ class Feature:
 
 FEATURES: tuple[Feature, ...] = (
     Feature("temperature", "Temperature", "temperature"),
+    Feature("top_p", "Top P", "top_p"),
     Feature("max_tokens", "Max tokens", "max_tokens"),
-    Feature("seed", "Seed"),
-    Feature("stop", "Stop sequences"),
-    Feature("reasoning_effort", "Reasoning effort"),
+    Feature("seed", "Seed", "seed"),
+    Feature("stop", "Stop sequences", "stop"),
+    Feature("reasoning_effort", "Reasoning effort", "reasoning_effort"),
     Feature(
         "structured_output",
         "Structured output",
@@ -89,7 +90,18 @@ FEATURES: tuple[Feature, ...] = (
 
 FEATURE_KEYS = frozenset(f.key for f in FEATURES)
 
-AGENT_FIXED = frozenset({"temperature", "max_tokens", "seed", "stop", "structured_output", "embeddings"})
+AGENT_FIXED = frozenset(
+    {
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "seed",
+        "stop",
+        "reasoning_effort",
+        "structured_output",
+        "embeddings",
+    }
+)
 """What an agent program never supports: the agent protocol cannot carry it."""
 
 AGENT_FIXED_WHY = "the agent protocol cannot carry it"
@@ -251,6 +263,7 @@ def _openrouter(endpoint: LlmEndpoint, headers: dict[str, str]) -> Detection:
         modalities = (model.get("architecture") or {}).get("input_modalities") or []
         values = {
             "temperature": "temperature" in params,
+            "top_p": "top_p" in params,
             "max_tokens": "max_tokens" in params,
             "seed": "seed" in params,
             "stop": "stop" in params,

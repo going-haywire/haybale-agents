@@ -9,6 +9,11 @@ while streaming, for that long fails the call.
 Ollama (``/v1``), llama-server, LM Studio, vLLM and the hosted OpenAI-compatible APIs
 all take this request, a *Schema* included as ``response_format`` (``json_schema``). A
 server that ignores ``stream`` and answers in one piece works too.
+
+Each call asks for the token counts (``stream_options.include_usage``); a server that
+refuses that option is asked again once without it. The model's reasoning, where the
+server gives it out (``reasoning_content``, or ``reasoning`` on Ollama and OpenRouter),
+is kept apart from the answer.
 """
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ from haybale_agents.llm.endpoints import LlmEndpoint
 CANCEL_POLL_S = 0.25
 ERROR_BODY_MAX = 64 * 1024
 USER_AGENT = "haybale-agents"
+USAGE_OPTION = {"include_usage": True}
+"""``stream_options``: the last chunk of a stream carries the token counts."""
 
 _DONE = object()
 
@@ -57,26 +64,49 @@ class HttpEndpointBackend:
             "messages": _messages(request),
             "stream": True,
         }
-        if request.temperature is not None:
-            body["temperature"] = request.temperature
-        if request.max_tokens is not None:
-            body["max_tokens"] = request.max_tokens
+        for name in ("temperature", "top_p", "max_tokens", "seed", "reasoning_effort"):
+            value = getattr(request, name)
+            if value is not None:
+                body[name] = value
+        if request.stop:
+            body["stop"] = list(request.stop)
         if request.schema is not None:
             body["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "answer", "schema": request.schema},
             }
-        call = _Call(self.endpoint, self._headers(), "POST", "/chat/completions", body)
+        headers = self._headers()
+        try:
+            return self._complete(headers, {**body, "stream_options": USAGE_OPTION}, cancel, on_text)
+        except Refused as exc:
+            if "stream_options" not in exc.reason and "include_usage" not in exc.reason:
+                raise
+        return self._complete(headers, body, cancel, on_text)
+
+    def _complete(
+        self,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        cancel: threading.Event | None,
+        on_text: Callable[[str], None] | None,
+    ) -> TextResult:
+        call = _Call(self.endpoint, headers, "POST", "/chat/completions", body)
         parts: list[str] = []
+        thinking: list[str] = []
+        usage: dict[str, int] = {}
         finish: str | None = None
         for kind, value in call.run(cancel):
             if kind == "text":
                 parts.append(value)
                 if on_text is not None:
                     on_text(value)
+            elif kind == "thinking":
+                thinking.append(value)
+            elif kind == "usage":
+                usage = value
             elif kind == "finish":
                 finish = value
-        return TextResult("".join(parts), finish)
+        return TextResult("".join(parts), finish, thinking="".join(thinking), usage=usage)
 
     def list_models(self, cancel: threading.Event | None = None) -> list[str]:
         """Return the model names the server lists (``GET /models``); it costs no tokens.
@@ -255,6 +285,9 @@ class _Call:
                 if isinstance(model, dict) and isinstance(model.get("id"), str):
                     put(("model", model["id"]))
             return
+        usage = usage_of(message.get("usage"))
+        if usage:
+            put(("usage", usage))
         choices = message.get("choices")
         if not isinstance(choices, list):
             raise LlmError(f"{self.endpoint.name}: the answer has no choices")
@@ -262,7 +295,12 @@ class _Call:
             return  # a usage-only chunk at the end of a stream
         choice = choices[0] if isinstance(choices[0], dict) else {}
         part = choice.get("delta" if streamed else "message") or {}
-        text = part.get("content") if isinstance(part, dict) else None
+        if not isinstance(part, dict):
+            part = {}
+        thought = part.get("reasoning_content") or part.get("reasoning")
+        if isinstance(thought, str) and thought:
+            put(("thinking", thought))
+        text = part.get("content")
         if isinstance(text, str) and text:
             put(("text", text))
         finish = choice.get("finish_reason")
@@ -304,6 +342,21 @@ class _Call:
                 f"{where}: the connection to {self.endpoint.base_url} broke off: {exc or type(exc).__name__}"
             )
         return f"{where}: the call to {self.url} failed: {exc or type(exc).__name__}"
+
+
+def usage_of(usage: Any) -> dict[str, int]:
+    """Return an OpenAI-style ``usage`` object as ``prompt``, ``completion``, ``total`` and
+    ``reasoning`` counts, leaving out what it lacks; empty for anything else."""
+    if not isinstance(usage, dict):
+        return {}
+    details = usage.get("completion_tokens_details")
+    counts = {
+        "prompt": usage.get("prompt_tokens"),
+        "completion": usage.get("completion_tokens"),
+        "total": usage.get("total_tokens"),
+        "reasoning": details.get("reasoning_tokens") if isinstance(details, dict) else None,
+    }
+    return {k: v for k, v in counts.items() if isinstance(v, int) and not isinstance(v, bool)}
 
 
 def _error_text(error: Any) -> str:

@@ -196,6 +196,7 @@ def test_openrouter_tells_each_models_parameters_and_inputs(
         "OpenRouter (fake-model)",
         {
             "temperature": True,
+            "top_p": False,
             "max_tokens": True,
             "seed": False,
             "stop": False,

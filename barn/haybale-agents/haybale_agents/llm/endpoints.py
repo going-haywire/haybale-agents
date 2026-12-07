@@ -35,7 +35,7 @@ owner set, which the editor's detection leaves alone::
     image_input = false
     owner = ["image_input"]
 
-The features are ``temperature``, ``max_tokens``, ``seed``, ``stop``, ``reasoning_effort``,
+The features are ``temperature``, ``top_p``, ``max_tokens``, ``seed``, ``stop``, ``reasoning_effort``,
 ``structured_output``, ``image_input`` and ``embeddings``. A name this version does not know
 is kept and ignored, so a file written by a newer version still loads.
 
