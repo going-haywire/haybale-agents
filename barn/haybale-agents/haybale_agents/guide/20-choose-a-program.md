@@ -1,6 +1,6 @@
-# Choose a harness
+# Choose a program
 
-Pick the harness that fits what you already have. You can add several and try them side by
+Pick the program that fits what you already have. You can add several and try them side by
 side; each gets its own tab in the chat.
 
 | You have | Take | Its model runs |
@@ -10,9 +10,9 @@ side; each gets its own tab in the chat.
 | A ChatGPT plan or an OpenAI API key | **Codex** | OpenAI's servers |
 | A model on your own machine (Ollama, LM Studio) | **goose** or **OpenCode** | your machine |
 
-Haywire has a **recipe** for these four harnesses: it knows their command and can sandbox
+Haywire has a **recipe** for these four programs: it knows their command and can sandbox
 them, turning their own shell, file and web tools off so that the agent reaches only the
-studio ([Where it starts and what it may do](50-where-it-starts.md)). Other harnesses work
+studio ([Where it starts and what it may do](50-where-it-starts.md)). Other programs work
 too, as *Other program…*, but they are always open: their own tools stay as their own
 settings leave them ([Other programs](45-other-programs.md)).
 

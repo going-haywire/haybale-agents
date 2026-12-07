@@ -11,7 +11,7 @@ offers; nothing is answered for you. A profile *only for local users* takes
 prompts and answers only from a browser on the studio's machine. Admins start or stop
 an agent (▶/■ in the header) or close its chat here. The header's ⋮ menu
 copies the conversation to the clipboard as Markdown. The agent's own tools
-(shell, files, web) are the harness's: the chat shows what the agent reports,
+(shell, files, web) are the program's: the chat shows what the agent reports,
 but cannot stop what it does outside the studio.
 
 Conversations are stored and shared by everyone who sees the agent. Admins pick

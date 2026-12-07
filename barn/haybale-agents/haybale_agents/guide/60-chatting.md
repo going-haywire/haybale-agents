@@ -18,11 +18,11 @@ conversation and copied with it. The agent receives neither.
 
 ## The model
 
-When the harness offers a choice of models, an admin picks one in the **Model** menu at the
+When the program offers a choice of models, an admin picks one in the **Model** menu at the
 bottom of the chat. It applies from the agent's next turn and is remembered for that agent:
-the chat asks for it again each time the agent starts. Without a choice, the harness uses
+the chat asks for it again each time the agent starts. Without a choice, the program uses
 its own default, from your settings for it. The chat offers only the model, never the
-harness's other modes: a mode such as *full access* could undo the sandbox.
+program's other modes: a mode such as *full access* could undo the sandbox.
 
 ## Permission cards
 
@@ -48,7 +48,7 @@ a time.
   can. When it cannot, the chat shows the transcript, says the agent does not know it, and
   starts a fresh session.
 - **Deleting** a conversation removes it for everyone; deleting an agent deletes its
-  conversations too. Neither deletes the harness's own copy of its sessions.
+  conversations too. Neither deletes the program's own copy of its sessions.
 - **What a transcript holds** is what the chat shows, tool input and output included, so it
   may hold whatever the agent read.
 
