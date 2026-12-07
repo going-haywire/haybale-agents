@@ -50,6 +50,7 @@ def test_the_request_is_an_openai_chat_completion(fake_openai: Any) -> None:
         "stream": True,
         "temperature": 0.2,
         "max_tokens": 50,
+        "stream_options": {"include_usage": True},
     }
     assert "Authorization" not in request["headers"]
 
@@ -58,7 +59,8 @@ def test_server_defaults_are_left_alone(fake_openai: Any) -> None:
     _backend(fake_openai).complete(TextRequest("Hi"))
 
     body = fake_openai.requests[-1]["body"]
-    assert "temperature" not in body and "max_tokens" not in body
+    for name in ("temperature", "top_p", "max_tokens", "seed", "stop", "reasoning_effort"):
+        assert name not in body
     assert [m["role"] for m in body["messages"]] == ["user"]
 
 
@@ -184,3 +186,81 @@ def test_list_models_carries_an_error(fake_openai: Any) -> None:
 
     with pytest.raises(LlmError, match="HTTP 403.*forbidden"):
         _backend(fake_openai).list_models()
+
+
+def test_the_small_settings_reach_the_server(fake_openai: Any) -> None:
+    request = TextRequest("Hi", top_p=0.9, seed=7, stop=("###", "END"), reasoning_effort="low")
+
+    _backend(fake_openai).complete(request)
+
+    body = fake_openai.requests[-1]["body"]
+    assert body["top_p"] == 0.9
+    assert body["seed"] == 7
+    assert body["stop"] == ["###", "END"]
+    assert body["reasoning_effort"] == "low"
+
+
+_USAGE = {
+    "prompt_tokens": 12,
+    "completion_tokens": 80,
+    "total_tokens": 92,
+    "completion_tokens_details": {"reasoning_tokens": 40},
+}
+
+
+def test_a_stream_gives_the_token_counts_of_its_last_chunk(fake_openai: Any) -> None:
+    fake_openai.reply = Reply(pieces=["Hello"], usage=_USAGE)
+
+    result = _backend(fake_openai).complete(TextRequest("Hi"))
+
+    assert result.text == "Hello"
+    assert result.usage == {"prompt": 12, "completion": 80, "total": 92, "reasoning": 40}
+
+
+def test_a_whole_answer_gives_its_token_counts(fake_openai: Any) -> None:
+    fake_openai.reply = Reply(pieces=["Hello"], stream=False, usage={"prompt_tokens": 3, "total_tokens": 5})
+
+    result = _backend(fake_openai).complete(TextRequest("Hi"))
+
+    assert result.usage == {"prompt": 3, "total": 5}
+
+
+def test_no_counts_from_the_server_give_none(fake_openai: Any) -> None:
+    result = _backend(fake_openai).complete(TextRequest("Hi"))
+
+    assert result.usage == {}
+
+
+def test_a_server_that_refuses_the_usage_option_is_asked_again_without_it(fake_openai: Any) -> None:
+    fake_openai.refuse = {"stream_options"}
+    fake_openai.reply = Reply(pieces=["Hello"])
+
+    result = _backend(fake_openai).complete(TextRequest("Hi"))
+
+    assert result.text == "Hello"
+    asked = [r["body"] for r in fake_openai.requests if r["method"] == "POST"]
+    assert ["stream_options" in body for body in asked] == [True, False]
+
+
+def test_another_refusal_is_not_asked_again(fake_openai: Any) -> None:
+    fake_openai.refuse = {"seed"}
+
+    with pytest.raises(LlmError, match="seed"):
+        _backend(fake_openai).complete(TextRequest("Hi", seed=1))
+
+    assert len([r for r in fake_openai.requests if r["method"] == "POST"]) == 1
+
+
+@pytest.mark.parametrize("key", ["reasoning_content", "reasoning"])
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_reasoning_is_kept_apart_from_the_answer(fake_openai: Any, key: str, stream: bool) -> None:
+    fake_openai.reply = Reply(
+        pieces=["42"], thinking=["Six ", "times seven."], thinking_key=key, stream=stream
+    )
+    pieces: list[str] = []
+
+    result = _backend(fake_openai).complete(TextRequest("Hi"), on_text=pieces.append)
+
+    assert result.text == "42"
+    assert "".join(pieces) == "42"
+    assert result.thinking == "Six times seven."

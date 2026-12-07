@@ -7,16 +7,19 @@ from collections.abc import Callable
 from typing import Any
 
 from haywire.api import (
+    CHOICES,
     FLOAT,
     INT,
     OPTIONAL,
     STRING,
     ExecutionContext,
+    LabelWidget,
     MenuWidget,
     NodeSettings,
     NodeWarning,
     ProgressSettings,
     Promotable,
+    StoreStrategy,
     TextWidget,
     UiState,
     progress_field,
@@ -35,6 +38,7 @@ from haybale_agents.llm.backend import (
 )
 from haybale_agents.llm.capabilities import FEATURES, check_request, left_out_text, refusal_text
 from haybale_agents.llm.endpoints import LlmEndpoint, load_endpoints
+from haybale_agents.widgets.text_peek_widget import TextPeekWidget
 
 KIND = "llm"
 """Warning kind of the notes the LLM nodes put on their card."""
@@ -45,6 +49,16 @@ FEATURES_KIND = "llm-features"
 
 CHECKED_SETTINGS = frozenset({"endpoint", *(f.field for f in FEATURES if f.field)})
 """The settings whose change re-checks the node's settings against its endpoint."""
+
+ANSWER_SETTINGS = frozenset({"usage", "thinking"})
+"""The settings the node writes itself, from each answer: their change asks nothing again."""
+
+DEFAULT_EFFORT = "default"
+"""*Reasoning effort*'s choice that sends none, so the server's default holds."""
+
+EFFORTS = [DEFAULT_EFFORT, "none", "minimal", "low", "medium", "high"]
+
+USAGE_ORDER = ("prompt", "completion", "total", "reasoning")
 
 PROGRESS_INTERVAL_S = 0.5
 
@@ -99,6 +113,68 @@ class LlmCallSettings(NodeSettings):
         label="Max tokens",
         description="The longest answer, in tokens; none leaves the server's default",
     )
+    top_p = setting[OPTIONAL[FLOAT]](
+        None,
+        min=0.0,
+        max=1.0,
+        label="Top P",
+        description=(
+            "Picks only among the likeliest words that together reach this share (0.9: the top 90%); "
+            "none leaves the server's default. Change this or Temperature, rarely both"
+        ),
+    )
+    seed = setting[OPTIONAL[INT]](
+        None,
+        min=0,
+        max=2**31 - 1,
+        label="Seed",
+        description=(
+            "The same seed and request give the same answer, where the server honours it; none sends no seed"
+        ),
+    )
+    stop = setting[STRING](
+        "",
+        label="Stop sequences",
+        description=(
+            "One per line: the answer ends before the first of them the model writes, which is left out; "
+            "empty sends none"
+        ),
+        widget=TextWidget.config(),
+    )
+    reasoning_effort = setting[CHOICES](
+        DEFAULT_EFFORT,
+        label="Reasoning effort",
+        description=(
+            "How hard a reasoning model thinks before it answers: more takes longer and costs more tokens; "
+            "default leaves the server's"
+        ),
+        widget_config={"options": EFFORTS},
+    )
+    usage = setting[STRING](
+        "",
+        label="Usage",
+        category="Answer",
+        description=(
+            "The tokens the last call took, as the server counts them: prompt=12 completion=80 total=92, "
+            "and reasoning= where it gives it; empty when it gives no count (an agent program never "
+            "does). Promote it to config to show it on the card, or to an outlet to read it in the graph"
+        ),
+        widget=LabelWidget.config(),
+        promotable=Promotable.OUTLET | Promotable.CONFIG,
+        store=StoreStrategy.NEVER,
+    )
+    thinking = setting[STRING](
+        "",
+        label="Thinking",
+        category="Answer",
+        description=(
+            "The model's reasoning before its last answer, where the server or agent gives it out; "
+            "empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on"
+        ),
+        widget=TextPeekWidget.config(properties={"title": "Thinking"}),
+        promotable=Promotable.OUTLET | Promotable.CONFIG,
+        store=StoreStrategy.NEVER,
+    )
 
 
 class LlmProgress(ProgressSettings):
@@ -114,8 +190,39 @@ def request_of(settings: Any, prompt: str, schema: dict[str, Any] | None = None)
         system=str(settings.system or ""),
         temperature=settings.temperature,
         max_tokens=settings.max_tokens,
+        top_p=settings.top_p,
+        seed=settings.seed,
+        stop=stop_sequences(settings.stop),
+        reasoning_effort=effort(settings.reasoning_effort),
         schema=schema,
     )
+
+
+def stop_sequences(text: Any) -> tuple[str, ...] | None:
+    """Return *Stop sequences*' lines, blank ones skipped; ``None`` when there are none."""
+    lines = tuple(line for line in str(text or "").splitlines() if line.strip())
+    return lines or None
+
+
+def effort(choice: Any) -> str | None:
+    """Return *Reasoning effort* as sent, or ``None`` for the default (nothing sent)."""
+    value = str(choice or "").strip()
+    return None if value in ("", DEFAULT_EFFORT) else value
+
+
+def usage_text(usage: dict[str, int]) -> str:
+    """Return token counts as *Usage* shows them: ``prompt=12 completion=80 total=92``."""
+    return " ".join(f"{key}={usage[key]}" for key in USAGE_ORDER if key in usage)
+
+
+def give_answer(node: Any, usage: dict[str, int], thinking: str) -> None:
+    """Write an answer's token counts and reasoning into ``node``'s *Usage* and *Thinking*."""
+    settings = node.settings
+    text = usage_text(usage)
+    if settings.usage != text:
+        settings.usage = text
+    if settings.thinking != thinking:
+        settings.thinking = thinking
 
 
 def endpoint_name(node: Any) -> str | None:
@@ -160,6 +267,7 @@ def call(
     backend = backend if backend is not None else open_backend(name)
     checked = check_request(backend.endpoint, request)
     show_features(node, backend.endpoint)
+    give_answer(node, {}, "")  # a failed call leaves no counts of an earlier one
     received = 0
     shown = 0.0
 
@@ -183,6 +291,7 @@ def call(
                 raise
             raise LlmError(named) from exc
     show(node, result_notes(result))
+    give_answer(node, result.usage, result.thinking)
     return result
 
 
@@ -230,7 +339,7 @@ def show_features(node: Any, endpoint: LlmEndpoint | None) -> None:
             continue
         state = UiState.NORMAL
         if endpoint is not None and endpoint.supports(item.key) is False:
-            if getattr(settings, item.field) in (None, ""):
+            if getattr(settings, item.field) in (None, "", DEFAULT_EFFORT):
                 state = UiState.NORMAL if item.in_prompt else UiState.DISABLED
             else:
                 warnings.append(left_out_text(endpoint, item))

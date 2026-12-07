@@ -66,6 +66,7 @@ from acp.schema import (
     AgentCapabilities,
     PromptCapabilities,
     AgentMessageChunk,
+    AgentThoughtChunk,
     AuthMethodAgent,
     LoadSessionResponse,
     ResumeSessionResponse,
@@ -318,6 +319,13 @@ class ScriptedAgent(Agent):
             except TimeoutError:
                 return PromptResponse(stop_reason="end_turn")
             return PromptResponse(stop_reason="cancelled")
+        elif text == "/think":
+            for thought in ("Six ", "times seven."):
+                await self._conn.session_update(
+                    session_id=session_id,
+                    update=AgentThoughtChunk(content=TextContentBlock(type="text", text=thought)),
+                )
+            await self._say(session_id, "42")
         elif text == "/give-up":
             await self._say(session_id, "giving up")
             return PromptResponse(stop_reason="cancelled")

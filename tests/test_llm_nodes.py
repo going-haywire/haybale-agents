@@ -747,3 +747,184 @@ def test_stream_llm_has_no_schema(graph: Any, endpoint: LlmEndpoint, fake_openai
 
     assert not hasattr(node.settings, "schema")
     assert "response_format" not in fake_openai.requests[-1]["body"]
+
+
+# --- The small settings, Usage and Thinking (#25) ---------------------------------------------------
+
+_USAGE = {
+    "prompt_tokens": 12,
+    "completion_tokens": 80,
+    "total_tokens": 92,
+    "completion_tokens_details": {"reasoning_tokens": 40},
+}
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_the_small_settings_reach_the_server(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    node = _node(graph, *module)
+    node.settings.endpoint = "fake"
+    node.settings.top_p = 0.9
+    node.settings.seed = 7
+    node.settings.stop = "###\n\nEND"
+    node.settings.reasoning_effort = "low"
+
+    node.worker(_context(), prompt="Q")
+
+    body = fake_openai.requests[-1]["body"]
+    assert (body["top_p"], body["seed"], body["stop"], body["reasoning_effort"]) == (
+        0.9,
+        7,
+        ["###", "END"],
+        "low",
+    )
+
+
+def test_the_default_reasoning_effort_sends_none(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    assert node.settings.reasoning_effort == "default"
+
+    node.worker(_context(), prompt="Q")
+
+    body = fake_openai.requests[-1]["body"]
+    for name in ("top_p", "seed", "stop", "reasoning_effort"):
+        assert name not in body
+
+
+@pytest.mark.parametrize("module", [ASK, STREAM])
+def test_usage_and_thinking_are_written_after_the_call(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any, module: tuple[str, str]
+) -> None:
+    node = _node(graph, *module)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["42"], thinking=["Six ", "times seven."], usage=_USAGE)
+
+    node.worker(_context(), prompt="Q")
+
+    assert node.ports["text"].get_value() == "42"
+    assert node.settings.usage == "prompt=12 completion=80 total=92 reasoning=40"
+    assert node.settings.thinking == "Six times seven."
+
+
+def test_a_kept_answer_keeps_its_usage_and_thinking(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["42"], thinking=["Hmm."], usage=_USAGE)
+    node.worker(_context(), prompt="Q")
+    node.settings.usage = ""
+    node.settings.thinking = ""
+
+    node.worker(_context(), prompt="Q")
+
+    assert len([r for r in fake_openai.requests if r["method"] == "POST"]) == 1
+    assert node.settings.usage == "prompt=12 completion=80 total=92 reasoning=40"
+    assert node.settings.thinking == "Hmm."
+
+
+def test_writing_usage_and_thinking_asks_nothing_again(graph: Any, endpoint: LlmEndpoint) -> None:
+    node = _node(graph, *ASK)
+    node.run_again = MagicMock()
+
+    node.settings.usage = "total=3"
+    node.settings.thinking = "Hmm."
+    node.run_again.assert_not_called()
+
+    node.settings.seed = 3
+    node.run_again.assert_called_once()
+
+
+def test_a_new_seed_asks_again(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.worker(_context(), prompt="Q")
+    node.worker(_context(), prompt="Q")
+    node.settings.seed = 1
+    node.worker(_context(), prompt="Q")
+
+    assert len([r for r in fake_openai.requests if r["method"] == "POST"]) == 2
+
+
+def test_a_failed_call_leaves_no_usage_of_an_earlier_one(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    node = _node(graph, *STREAM)
+    node.settings.endpoint = "fake"
+    fake_openai.reply = Reply(pieces=["42"], thinking=["Hmm."], usage=_USAGE)
+    node.worker(_context(), prompt="Q")
+    fake_openai.reply = Reply(status=500, body={"error": "down"})
+
+    with pytest.raises(LlmError):
+        node.worker(_context(), prompt="Q")
+
+    assert node.settings.usage == "" and node.settings.thinking == ""
+
+
+@pytest.mark.parametrize("field", ["usage", "thinking"])
+def test_usage_and_thinking_promote_to_config_or_an_outlet_never_an_inlet(graph: Any, field: str) -> None:
+    from haywire.api import PortType
+    from haywire.core.node.promotion import eligible_promotion_directions
+
+    node = _node(graph, *ASK)
+    descriptor = getattr(type(node.settings), field)
+
+    assert set(eligible_promotion_directions(descriptor)) == {PortType.OUTLET, PortType.CONFIG}
+
+
+def test_a_promoted_usage_outlet_carries_the_counts_of_this_run(
+    graph: Any, endpoint: LlmEndpoint, fake_openai: Any
+) -> None:
+    from haywire.api import PortType
+    from haywire.core.node.promotion import promote_setting
+
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    promote_setting(node, "settings", "usage", PortType.OUTLET)
+    promote_setting(node, "settings", "thinking", PortType.OUTLET)
+    [usage] = [p for pid, p in node.ports.items() if pid.endswith("usage")]
+    [thinking] = [p for pid, p in node.ports.items() if pid.endswith("thinking")]
+    fake_openai.reply = Reply(pieces=["42"], thinking=["Hmm."], usage=_USAGE)
+
+    node.worker(_context(), prompt="Q")
+
+    assert usage.get_value() == "prompt=12 completion=80 total=92 reasoning=40"
+    assert thinking.get_value() == "Hmm."
+
+
+def test_an_agent_program_gives_its_thoughts_and_leaves_out_the_small_settings(
+    graph: Any, chat_home: Path
+) -> None:
+    from haywire.api import UiState
+
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "sub"
+    for name in ("top_p", "seed", "stop", "reasoning_effort"):
+        assert _state(node, name) == UiState.DISABLED  # greyed out while empty
+    node.settings.seed = 3
+    node.settings.reasoning_effort = "high"
+
+    node.worker(_context(), prompt="/think")
+
+    assert node.ports["text"].get_value() == "42"
+    assert node.settings.thinking == "Six times seven."
+    assert node.settings.usage == ""
+    assert _warnings(node) == [
+        "Seed: Sub does not support it, so it is not sent",
+        "Reasoning effort: Sub does not support it, so it is not sent",
+    ]
+
+
+def test_a_refused_unknown_stop_is_named(graph: Any, endpoint: LlmEndpoint, fake_openai: Any) -> None:
+    node = _node(graph, *ASK)
+    node.settings.endpoint = "fake"
+    node.settings.stop = "END"
+    fake_openai.refuse = {"stop"}
+
+    with pytest.raises(LlmError, match=r"^Stop sequences: Fake refused the request \(Unrecognized"):
+        node.worker(_context(), prompt="Q")

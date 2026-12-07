@@ -38,8 +38,10 @@ class StreamLlmNode(BaseNode):
     voice by sentences and a display by words at once.
 
     `Done` fires once the answer is complete, with the whole answer on `Text`. The
-    `Endpoint`, `Prompt`, `System`, `Temperature` and `Max tokens` are as on Ask LLM,
-    which also says how a setting the endpoint does not support is shown. No
+    `Endpoint`, `Prompt`, `System`, `Temperature`, `Top P`, `Max tokens`, `Seed`,
+    `Stop sequences` and `Reasoning effort` are as on Ask LLM, which also says how a
+    setting the endpoint does not support is shown. `Usage` and `Thinking` are written
+    once the answer is complete, as on Ask LLM; the reasoning never goes to the chunks. No
     endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
     missing endpoint or a failed call is an error on the node, with the reason, and
     stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask`

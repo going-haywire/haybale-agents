@@ -10,6 +10,9 @@
 ## type
 - `haybale-agents:type:LLM_CHUNK_CALLBACK` — LLM Chunk Callback — Subscription for the chunks of a streamed LLM answer
 
+## widget
+- `haybale-agents:widget:TextPeekWidget` — TextPeekWidget — Shows a long read-only text as one line, and the whole text in a dialog
+
 ## state
 - `haybale-agents:state:ChatState` — Chat — The chats with agents: each agent process, its session and its transcript
 - `haybale-agents:state:ChatView` — Chat view — The chat this session's chat editor shows
