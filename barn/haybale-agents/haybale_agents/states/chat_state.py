@@ -314,7 +314,7 @@ class ChatState(AppState):
         """Delete stored conversation ``conversation_id``, for everyone.
 
         A chat showing it stops its agent and goes back to the picker. The agent's own
-        copy of the session (in the harness's data) stays.
+        copy of the session (in the program's data) stays.
 
         Raises:
             HistoryError: If the file cannot be removed.

@@ -82,7 +82,7 @@ install itself); no answer within the timeout; the check itself failed."""
 
 @dataclass(frozen=True)
 class SignIn:
-    """Whether a harness is signed in, by its own status command; never who."""
+    """Whether a program is signed in, by its own status command; never who."""
 
     signed_in: bool | None
     """``None``: the answer could not be read."""
@@ -119,7 +119,7 @@ StatusReader = Callable[[Ran], SignIn]
 
 
 @dataclass(frozen=True)
-class Harness:
+class ProgramSearch:
     """How the search finds a program Haywire has a recipe for: its CLI and its own commands."""
 
     recipe: Recipe
@@ -165,15 +165,15 @@ class Harness:
 
 @dataclass
 class Finding:
-    """What the search found for one harness."""
+    """What the search found for one program."""
 
-    harness: Harness
+    program: ProgramSearch
     state: str
     reason: str = ""
     version: str = ""
     sign_in: SignIn | None = None
     adapter_found: bool | None = None
-    """For a harness with an adapter: whether the adapter is installed and may run."""
+    """For a program with an adapter: whether the adapter is installed and may run."""
     adapter_reason: str = ""
     adapter_version: str = ""
     """The adapter's version, from its ``package.json``; empty when unknown."""
@@ -186,7 +186,7 @@ class Finding:
         """Return whether a profile made from this finding can start."""
         if self.state != FOUND:
             return False
-        return self.harness.adapter is None or bool(self.adapter_found)
+        return self.program.adapter is None or bool(self.adapter_found)
 
     @property
     def why_not_ready(self) -> str:
@@ -200,21 +200,21 @@ class Finding:
     @property
     def checked_version(self) -> str:
         """Return the version the recipe's check is about: the adapter's when there is one."""
-        return self.adapter_version if self.harness.adapter is not None else self.version
+        return self.adapter_version if self.program.adapter is not None else self.version
 
     @property
     def checked(self) -> bool:
         """Return whether Haywire checked the program's recipe with the version found."""
-        return self.harness.recipe.is_checked_version(self.checked_version)
+        return self.program.recipe.is_checked_version(self.checked_version)
 
     def profile(self, taken: Collection[str] = ()) -> AgentProfile:
         """Return the profile this finding suggests, under a name not in ``taken``: sandboxed."""
-        name = _free_name(self.harness.id, taken)
+        name = _free_name(self.program.id, taken)
         return AgentProfile(
             name=name,
-            label=self.harness.label,
+            label=self.program.label,
             principal=f"chat-{name}",
-            program=self.harness.id,
+            program=self.program.id,
             sandboxed=True,
             env=self.keys_set,
         )
@@ -315,15 +315,15 @@ CLAUDE_TERMS = (
     "an API key (ANTHROPIC_API_KEY) is the documented path."
 )
 
-HARNESSES: tuple[Harness, ...] = (
-    Harness(
+PROGRAMS: tuple[ProgramSearch, ...] = (
+    ProgramSearch(
         RECIPES["opencode"],
         "opencode",
         status=("auth", "list"),
         read_status=_read_opencode,
         keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"),
     ),
-    Harness(
+    ProgramSearch(
         RECIPES["claude"],
         "claude",
         status=("auth", "status"),
@@ -332,7 +332,7 @@ HARNESSES: tuple[Harness, ...] = (
         keys=("ANTHROPIC_API_KEY",),
         note=CLAUDE_TERMS,
     ),
-    Harness(
+    ProgramSearch(
         RECIPES["codex"],
         "codex",
         status=("login", "status"),
@@ -340,7 +340,7 @@ HARNESSES: tuple[Harness, ...] = (
         adapter_package="@agentclientprotocol/codex-acp",
         keys=("OPENAI_API_KEY", "CODEX_API_KEY"),
     ),
-    Harness(RECIPES["goose"], "goose"),
+    ProgramSearch(RECIPES["goose"], "goose"),
 )
 """The programs Haywire has a recipe for, in the order the Add dialog lists them: every recipe
 of :data:`RECIPES`, in its order (a test keeps the two in step)."""
@@ -462,58 +462,58 @@ def _first_line(ran: Ran) -> str:
     return ""
 
 
-async def detect(harness: Harness, *, cwd: str, timeout: float = COMMAND_TIMEOUT_S) -> Finding:
-    """Find ``harness`` and ask it its version and sign-in; never raises for a harness's fault."""
-    keys = tuple(name for name in harness.keys if os.environ.get(name))
+async def detect(program: ProgramSearch, *, cwd: str, timeout: float = COMMAND_TIMEOUT_S) -> Finding:
+    """Find ``program`` and ask it its version and sign-in; never raises for a program's fault."""
+    keys = tuple(name for name in program.keys if os.environ.get(name))
     env = probe_environment(keys)
-    finding = Finding(harness, FOUND, keys_set=keys)
+    finding = Finding(program, FOUND, keys_set=keys)
     try:
-        resolved = await resolve(harness.executable, env=env, cwd=cwd, timeout=timeout)
+        resolved = await resolve(program.executable, env=env, cwd=cwd, timeout=timeout)
         finding.ran.extend(resolved.via)
         if resolved.path is None:
             finding.state = MISSING if not resolved.found else NOT_RUN
             finding.reason = resolved.reason
             return finding
-        if harness.version is not None:
-            finding.ran.append(" ".join((harness.executable, *harness.version)))
-            ran = await run([resolved.path, *harness.version], env=env, cwd=cwd, timeout=timeout)
+        if program.version is not None:
+            finding.ran.append(" ".join((program.executable, *program.version)))
+            ran = await run([resolved.path, *program.version], env=env, cwd=cwd, timeout=timeout)
             if ran.returncode is None:
                 finding.state = SLOW
                 finding.reason = f"no answer within {timeout:.0f} s"
                 return finding
             finding.version = _first_line(ran) if ran.returncode == 0 else ""
-        if harness.status is not None and harness.read_status is not None:
-            finding.ran.append(" ".join((harness.executable, *harness.status)))
-            ran = await run([resolved.path, *harness.status], env=env, cwd=cwd, timeout=timeout)
+        if program.status is not None and program.read_status is not None:
+            finding.ran.append(" ".join((program.executable, *program.status)))
+            ran = await run([resolved.path, *program.status], env=env, cwd=cwd, timeout=timeout)
             if ran.returncode is None:
                 finding.sign_in = SignIn(None, f"no answer within {timeout:.0f} s")
             else:
-                finding.sign_in = harness.read_status(ran)
-        if harness.adapter is not None:
-            adapter = await resolve(harness.adapter, env=env, cwd=cwd, timeout=timeout)
+                finding.sign_in = program.read_status(ran)
+        if program.adapter is not None:
+            adapter = await resolve(program.adapter, env=env, cwd=cwd, timeout=timeout)
             finding.ran.extend(adapter.via)
             finding.adapter_found = adapter.path is not None
             if adapter.path is not None:
-                finding.adapter_version = package_version(adapter.path, harness.adapter_package)
+                finding.adapter_version = package_version(adapter.path, program.adapter_package)
             else:
                 finding.adapter_reason = (
-                    f"needs its ACP adapter {harness.adapter} (npm package {harness.adapter_package}), "
+                    f"needs its ACP adapter {program.adapter} (npm package {program.adapter_package}), "
                     + ("which is not installed" if not adapter.found else adapter.reason)
                 )
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        # Boundary: one harness's check failing never stops the others.
-        logger.exception("Add an agent: checking %s failed", harness.id)
+        # Boundary: one program's check failing never stops the others.
+        logger.exception("Add an agent: checking %s failed", program.id)
         finding.state = FAILED
         finding.reason = f"the check failed: {type(exc).__name__}"
     return finding
 
 
-async def find_harnesses(
+async def find_programs(
     on_found: Callable[[Finding], None] | None = None,
     *,
-    harnesses: Iterable[Harness] = HARNESSES,
+    programs: Iterable[ProgramSearch] = PROGRAMS,
     timeout: float | None = None,
     concurrency: int = CONCURRENCY,
 ) -> list[Finding]:
@@ -522,11 +522,11 @@ async def find_harnesses(
     gate = asyncio.Semaphore(concurrency)
     with tempfile.TemporaryDirectory(prefix="haybale-agents-find-") as cwd:
 
-        async def one(harness: Harness) -> Finding:
+        async def one(program: ProgramSearch) -> Finding:
             async with gate:
-                finding = await detect(harness, cwd=cwd, timeout=limit)
+                finding = await detect(program, cwd=cwd, timeout=limit)
             if on_found is not None:
                 on_found(finding)
             return finding
 
-        return list(await asyncio.gather(*(one(h) for h in harnesses)))
+        return list(await asyncio.gather(*(one(h) for h in programs)))

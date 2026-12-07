@@ -390,7 +390,7 @@ class _AgentCall:
                 f"the agent speaks ACP version {init.protocol_version}; this studio speaks {PROTOCOL_VERSION}"
             )
         info = init.agent_info
-        if not recipe.locks(info.name if info is not None else None):
+        if not recipe.sandboxes(info.name if info is not None else None):
             started = (info.title or info.name) if info is not None else "an agent that gives no name"
             raise self._error(
                 f"its command started {started}, not {recipe.label}: Haywire's {recipe.label} recipe would "

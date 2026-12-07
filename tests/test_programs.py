@@ -9,8 +9,8 @@ import pytest
 
 from chat_support import process_gone, until
 from editor_support import backends
-from harness_support import Bin, fake_bin
-from haybale_agents.chat import harnesses as h
+from program_support import Bin, fake_bin
+from haybale_agents.chat import programs as h
 from haybale_agents.chat.profiles import check_profile
 from haybale_agents.chat.recipes import RECIPES
 
@@ -40,34 +40,34 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bin:
     return fake_bin(tmp_path, monkeypatch)
 
 
-def harness(hid: str) -> h.Harness:
-    return next(x for x in h.HARNESSES if x.id == hid)
+def program(hid: str) -> h.ProgramSearch:
+    return next(x for x in h.PROGRAMS if x.id == hid)
 
 
 async def detect(hid: str, tmp_path: Path, timeout: float = 10.0) -> h.Finding:
     cwd = tmp_path / "cwd"
     cwd.mkdir(exist_ok=True)
-    return await h.detect(harness(hid), cwd=str(cwd), timeout=timeout)
+    return await h.detect(program(hid), cwd=str(cwd), timeout=timeout)
 
 
 def test_the_list_is_the_programs_haywire_has_a_recipe_for_with_their_commands() -> None:
-    assert [x.id for x in h.HARNESSES] == ["opencode", "claude", "codex", "goose"]
-    assert {x.id: x.recipe.command for x in h.HARNESSES} == {
+    assert [x.id for x in h.PROGRAMS] == ["opencode", "claude", "codex", "goose"]
+    assert {x.id: x.recipe.command for x in h.PROGRAMS} == {
         "opencode": ("opencode", "acp"),
         "claude": ("claude-agent-acp",),
         "codex": ("codex-acp",),
         "goose": ("goose", "acp"),
     }
-    assert [x.id for x in h.HARNESSES if x.adapter] == ["claude", "codex"]
+    assert [x.id for x in h.PROGRAMS if x.adapter] == ["claude", "codex"]
 
 
 def test_the_list_holds_every_recipe_in_its_order() -> None:
     shipped = [recipe for key, recipe in RECIPES.items() if key != "scripted"]  # conftest adds scripted
-    assert [x.recipe for x in h.HARNESSES] == shipped
+    assert [x.recipe for x in h.PROGRAMS] == shipped
 
 
 @pytest.mark.anyio
-async def test_a_missing_harness_runs_nothing(fake: Bin, tmp_path: Path) -> None:
+async def test_a_missing_program_runs_nothing(fake: Bin, tmp_path: Path) -> None:
     finding = await detect("opencode", tmp_path)
     assert finding.state == h.MISSING
     assert not finding.ready
@@ -98,11 +98,11 @@ async def test_claude_keeps_only_whether_and_how_never_the_account(fake: Bin, tm
     assert finding.sign_in == h.SignIn(True, "claude.ai subscription", "firstParty")
     assert "someone@example.com" not in repr(finding)
     assert "Some Org" not in repr(finding)
-    assert finding.harness.note == h.CLAUDE_TERMS
+    assert finding.program.note == h.CLAUDE_TERMS
 
 
 @pytest.mark.anyio
-async def test_a_harness_without_its_adapter_is_not_ready_and_says_which(fake: Bin, tmp_path: Path) -> None:
+async def test_a_program_without_its_adapter_is_not_ready_and_says_which(fake: Bin, tmp_path: Path) -> None:
     fake.add("codex", '[ "$1" = login ] && { echo "Not logged in"; exit 1; }\necho "codex-cli 0.172.0"')
     finding = await detect("codex", tmp_path)
     assert finding.state == h.FOUND
@@ -184,7 +184,7 @@ async def test_goose_has_no_login_to_ask_about(fake: Bin, tmp_path: Path) -> Non
 
 
 @pytest.mark.anyio
-async def test_a_slow_harness_is_reported_and_its_whole_group_killed(fake: Bin, tmp_path: Path) -> None:
+async def test_a_slow_program_is_reported_and_its_whole_group_killed(fake: Bin, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     fake.add("opencode", f'sleep 30 &\necho $! > "{pidfile}"\nwait')
     finding = await detect("opencode", tmp_path, timeout=0.5)
@@ -200,7 +200,7 @@ async def test_cancelling_the_search_kills_what_runs(fake: Bin, tmp_path: Path) 
 
     pidfile = tmp_path / "child.pid"
     fake.add("goose", f'sleep 30 &\necho $! > "{pidfile}"\nwait')
-    task = asyncio.ensure_future(h.find_harnesses(harnesses=[harness("goose")], timeout=30))
+    task = asyncio.ensure_future(h.find_programs(programs=[program("goose")], timeout=30))
     await until(pidfile.exists, timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -227,7 +227,7 @@ async def test_cancelling_while_the_command_starts_kills_its_whole_group(
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", slow_exec)
-    task = asyncio.ensure_future(h.find_harnesses(harnesses=[harness("goose")], timeout=30))
+    task = asyncio.ensure_future(h.find_programs(programs=[program("goose")], timeout=30))
     await until(pidfile.exists, timeout=5)
     await asyncio.sleep(0.1)
     task.cancel()
@@ -296,7 +296,7 @@ async def test_commands_run_in_an_empty_folder_with_the_agents_environment_and_t
     monkeypatch.setenv("STUDIO_ONLY_SECRET", "nope")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
     monkeypatch.chdir(tmp_path)
-    finding = await h.find_harnesses(harnesses=[harness("opencode")], timeout=10)
+    finding = await h.find_programs(programs=[program("opencode")], timeout=10)
     env = dict(line.split("=", 1) for line in Path(f"{out}.env").read_text().splitlines() if "=" in line)
     assert env["MISE_OFFLINE"] == "1"
     assert env["MISE_AUTO_INSTALL"] == "0"
@@ -318,12 +318,12 @@ async def test_output_beyond_the_limit_is_dropped(fake: Bin, tmp_path: Path) -> 
 
 
 @pytest.mark.anyio
-async def test_the_search_reports_each_harness_as_it_finishes(fake: Bin, tmp_path: Path) -> None:
+async def test_the_search_reports_each_program_as_it_finishes(fake: Bin, tmp_path: Path) -> None:
     fake.add("goose", "echo 1.61.1")
     seen: list[str] = []
-    findings = await h.find_harnesses(lambda f: seen.append(f.harness.id), timeout=10)
-    assert sorted(seen) == sorted(x.id for x in h.HARNESSES)
-    states = {f.harness.id: f.state for f in findings}
+    findings = await h.find_programs(lambda f: seen.append(f.program.id), timeout=10)
+    assert sorted(seen) == sorted(x.id for x in h.PROGRAMS)
+    states = {f.program.id: f.state for f in findings}
     assert states["goose"] == h.FOUND
     assert {s for k, s in states.items() if k != "goose"} == {h.MISSING}
 

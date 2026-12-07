@@ -5,7 +5,7 @@ and no conversations, so nothing here touches the agent rows.
 
 *Add* is a wizard. Its first step picks the kind: a **server** (an OpenAI-compatible
 API) goes straight to its form; an **agent program** lists the programs Haywire has a
-recipe for, found on this machine as *Add an agent* finds them (``chat.harnesses``), and
+recipe for, found on this machine as *Add an agent* finds them (``chat.programs``), and
 picking one opens its form. That form starts the program once, with no prompt, to offer
 the models it has as a menu (``LlmState.probe_agent``). *Edit* opens a row's form directly.
 
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from nicegui import background_tasks, ui
 
-from haybale_agents.chat.harnesses import FOUND, HARNESSES, MISSING, Finding, find_harnesses
+from haybale_agents.chat.programs import FOUND, PROGRAMS, MISSING, Finding, find_programs
 from haybale_agents.chat.profiles import AgentProfile, ProfileError
 from haybale_agents.chat.recipes import RECIPES
 from haybale_agents.chat.session import ModelChoice
@@ -245,18 +245,18 @@ class EndpointsSection:
                 self._back(dialog, body, self._draw_kinds)
                 hui.heading("Add an agent program").classes("flex-1")
             with ui.column().classes("w-full gap-2 overflow-auto").style("max-height: 60vh"):
-                for harness in HARNESSES:
-                    rows[harness.id] = (
-                        ui.column().classes("w-full gap-0").mark(f"endpoint-program-{harness.id}")
+                for program in PROGRAMS:
+                    rows[program.id] = (
+                        ui.column().classes("w-full gap-0").mark(f"endpoint-program-{program.id}")
                     )
-                    with rows[harness.id]:
-                        _draw_checking(harness)
+                    with rows[program.id]:
+                        _draw_checking(program)
             hui.hint(SEARCH_HINT).classes("w-full")
             with hui.action_row().classes("mt-2"):
                 ui.button("Cancel", on_click=dialog.close).props("flat dense")
 
         def found(finding: Finding) -> None:
-            row = rows.get(finding.harness.id)
+            row = rows.get(finding.program.id)
             if row is None or row.is_deleted:
                 return
             row.clear()
@@ -264,7 +264,7 @@ class EndpointsSection:
                 self._draw_finding(dialog, body, finding)
 
         self._search = background_tasks.create(
-            find_harnesses(found), name="haybale-agents find endpoint programs"
+            find_programs(found), name="haybale-agents find endpoint programs"
         )
 
     def _draw_finding(self, dialog: ui.dialog, body: ui.element, finding: Finding) -> None:
@@ -278,13 +278,13 @@ class EndpointsSection:
             summary_text,
         )
 
-        harness = finding.harness
-        pid = harness.id
+        program = finding.program
+        pid = program.id
         block = _program_block(clickable=finding.ready)
         if finding.ready:
             block.on("click", lambda _e=None: self._pick(dialog, body, finding))
         with block.mark(f"endpoint-pick-{pid}" if finding.ready else f"endpoint-line-{pid}"):
-            with _program_head(harness.label, summary_text(finding)):
+            with _program_head(program.label, summary_text(finding)):
                 if finding.ready:
                     _pick_affordance("Model")
                 else:
@@ -295,7 +295,7 @@ class EndpointsSection:
                     )
                     hui.tag(text, color=color).classes("shrink-0")
             if finding.state == MISSING:
-                hui.hint(f"{harness.executable} is not on the studio's PATH").classes("w-full")
+                hui.hint(f"{program.executable} is not on the studio's PATH").classes("w-full")
             elif not finding.ready and finding.why_not_ready:
                 _warning(finding.why_not_ready)
 
@@ -308,9 +308,9 @@ class EndpointsSection:
                 taken = {e.name for e in state.endpoints()} | {p.name for p in self.editor_profiles()}
             except ProfileError:
                 pass
-        name = free_name(finding.harness.id, taken)
+        name = free_name(finding.program.id, taken)
         proposal = LlmEndpoint(
-            name=name, label=finding.harness.label, program=finding.harness.id, env=finding.keys_set
+            name=name, label=finding.program.label, program=finding.program.id, env=finding.keys_set
         )
         self._draw_agent_form(dialog, body, proposal, new=True)
 

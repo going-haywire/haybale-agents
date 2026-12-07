@@ -1,10 +1,10 @@
 """Agents: chat in the studio with AI agents, and LLM nodes for graphs.
 
-The studio starts an agent harness already on this machine (OpenCode, Claude Code, Codex,
+The studio starts an agent program already on this machine (OpenCode, Claude Code, Codex,
 goose and other ACP agents), talks to it over the Agent Client Protocol and shows the chat;
 the agent reaches the studio through the Farmhand bridge as its own principal.
 
-- chat/     — agent profiles, harnesses, recipes, sessions and stored conversations
+- chat/     — agent profiles, programs, recipes, sessions and stored conversations
 - editors/  — the Agents, Chat and Agents guide editors
 - states/   — the chats, each session's view of them, the LLM endpoints
 - llm/      — the OpenAI-compatible client the LLM nodes call

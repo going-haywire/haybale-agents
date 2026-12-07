@@ -13,8 +13,8 @@ from nicegui.testing.user_simulation import user_simulation
 
 from chat_support import FakeRoster, process_gone, scripted_profile, scripted_profile_toml, until
 from editor_support import backends, make_context, make_state, open_editors, stop_all
-from harness_support import Bin, fake_bin
-from haybale_agents.chat.harnesses import HARNESSES
+from program_support import Bin, fake_bin
+from haybale_agents.chat.programs import PROGRAMS
 from haybale_agents.chat.profiles import PROJECT_VOLUME, load_profiles, own_folder
 from haybale_agents.chat.recipes import OPEN, SANDBOXED, mode_text, mode_words
 from haybale_agents.chat.session import READY, STOPPED
@@ -409,12 +409,12 @@ async def test_deleting_a_profile_closes_its_chat(user: User, state: ChatState) 
 
 @pytest.fixture
 def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bin:
-    """Fake harnesses on a PATH of their own: the search never meets a real CLI."""
+    """Fake programs on a PATH of their own: the search never meets a real CLI."""
     return fake_bin(tmp_path, monkeypatch)
 
 
 def test_the_guide_has_an_install_section_for_each_program_and_a_page_for_the_others() -> None:
-    assert {heading_id(harness.label) for harness in HARNESSES} <= guide_headings(INSTALL_PAGE)
+    assert {heading_id(program.label) for program in PROGRAMS} <= guide_headings(INSTALL_PAGE)
     assert heading_id("Gemini CLI") not in guide_headings(INSTALL_PAGE)
     assert heading_id("Gemini CLI") in guide_headings(OTHER_PAGE) or "gemini --acp" in _page_text(OTHER_PAGE)
     assert guide_headings("no-such-page") == set()
