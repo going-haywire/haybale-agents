@@ -63,8 +63,10 @@ again:
   your settings, CLAUDE.md files and memory (`settingSources` empty); for OpenCode the
   Claude Code files it would read and a project's config. OpenCode's own global
   `AGENTS.md`, and Codex's and goose's own instructions, are not cut yet.
-- **No temperature or token limit**: ACP has none, so the node greys out *Temperature*
-  and *Max tokens*, or, when set, leaves them out and says so on its card. *System* goes first in the prompt,
+- **No sampling settings or token limit**: ACP has none, so the node greys out
+  *Temperature*, *Top P*, *Max tokens*, *Seed*, *Stop sequences* and *Reasoning effort*, or,
+  when set, leaves them out and says so on its card. The agent's thoughts come out on
+  *Thinking*; ACP gives no token counts, so *Usage* stays empty. *System* goes first in the prompt,
   and with a *Schema* the request to answer in it.
 - **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
 
@@ -73,7 +75,7 @@ A chat agent never answers a node; a node that names one shows an error.
 ### What an endpoint supports
 
 Each endpoint keeps a feature table: *Features* in its form, one line in its row. Each
-feature is *Yes*, *No* or *?* (unknown): `temperature`, `max_tokens`, `seed`, `stop`,
+feature is *Yes*, *No* or *?* (unknown): `temperature`, `top_p`, `max_tokens`, `seed`, `stop`,
 `reasoning_effort`, `structured_output`, `image_input`, `embeddings`.
 
 - **Read for you, at no cost in tokens**: an agent program's start says whether it takes
@@ -82,11 +84,13 @@ feature is *Yes*, *No* or *?* (unknown): `temperature`, `max_tokens`, `seed`, `s
   A server's features are read when its model is set, and again with the refresh button.
 - **You correct a row** with its toggle; it then says *you set this*, and reading again
   leaves it alone. Back to *?* hands it to the next read.
-- **An agent program never takes** Temperature, Max tokens, Seed, Stop sequences,
+- **An agent program never takes** Temperature, Top P, Max tokens, Seed, Stop sequences,
+  Reasoning effort,
   Structured output or Embeddings: ACP cannot carry them, so those rows are fixed.
 
 A node checks its settings against its endpoint when the graph opens and whenever you
-change its Endpoint, Temperature, Max tokens or Schema; no run needed. *No*: the setting is
+change its Endpoint or one of these settings (Temperature, Top P, Max tokens, Seed, Stop
+sequences, Reasoning effort, Schema); no run needed. *No*: the setting is
 greyed out while empty; set, it stays editable so you can clear it, and the card warns
 that it is not sent. When the node runs, such a setting is left out and the call still
 runs. *?*: it is sent; if the server refuses the request, the error names the setting
@@ -109,6 +113,26 @@ temperature = true
 image_input = false
 owner = ["image_input"]   # the values you set; reading again leaves them alone
 ```
+
+### What a node sends and gets back
+
+The node's settings go out under the request's own names: *Top P* as `top_p`, *Seed* as
+`seed`, *Stop sequences* (one per line) as `stop`, *Reasoning effort* as `reasoning_effort`
+(*default* sends none). Each call also asks for the token counts
+(`stream_options.include_usage`); a server that refuses that option is asked again once
+without it.
+
+After each call the node writes two settings of its own:
+
+- **Usage**: the tokens the call took, `prompt=12 completion=80 total=92`, with
+  `reasoning=` where the server counts it; empty when it gives no count.
+- **Thinking**: the model's reasoning before the answer, where the server gives it out
+  (`reasoning_content`, or `reasoning` on Ollama and OpenRouter) or the agent sends its
+  thoughts; empty otherwise. The panel shows its start on one line; the expand button
+  opens all of it, with *Copy*.
+
+Both stay in the panel; promote one to config to show it on the card, or to an outlet to
+use it in the graph. Writing them asks nothing again.
 
 ## What the agent gets
 

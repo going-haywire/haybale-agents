@@ -33,6 +33,13 @@ class Reply:
     """Waited before each piece (and before the headers)."""
     error_mid_stream: Any = None
     """An ``error`` object sent after the pieces, instead of the end."""
+    thinking: list[str] = field(default_factory=list)
+    """Reasoning sent before the text, in these pieces."""
+    thinking_key: str = "reasoning_content"
+    """The name the reasoning goes by: ``reasoning_content``, or ``reasoning`` (Ollama, OpenRouter)."""
+    usage: dict[str, Any] | None = None
+    """An OpenAI ``usage`` object: in a last chunk of its own when the request asks for it
+    (``stream_options.include_usage``), or in the whole answer."""
 
 
 class FakeOpenAI:
@@ -42,6 +49,8 @@ class FakeOpenAI:
         self.reply: Reply | list[str] = Reply()
         self.models = ["fake-model", "other-model"]
         self.requests: list[dict[str, Any]] = []
+        self.refuse: set[str] = set()
+        """Request fields the server refuses with HTTP 400, naming the field, as OpenAI does."""
         self.native: dict[str, Any] = {}
         """A server's own API beside ``/v1``: ``"POST /api/show"`` → the JSON it answers."""
         self.release = threading.Event()
@@ -105,30 +114,33 @@ def _handler(fake: FakeOpenAI) -> type[BaseHTTPRequestHandler]:
                 self._json(404, {"error": {"message": f"no route {self.path}"}})
                 return
             self._wait(reply.delay_s)
+            refused = sorted(fake.refuse & set(body))
+            if refused:
+                message = f"Unrecognized request argument supplied: {refused[0]}"
+                self._json(400, {"error": {"message": message, "type": "invalid_request_error"}})
+                return
             if reply.status != 200 or reply.body is not None:
                 self._json(reply.status, reply.body)
                 return
             stream = body.get("stream", False) if reply.stream is None else reply.stream
             if not stream:
-                self._json(
-                    200,
-                    {
-                        "choices": [
-                            {
-                                "index": 0,
-                                "message": {"role": "assistant", "content": "".join(reply.pieces)},
-                                "finish_reason": reply.finish_reason,
-                            }
-                        ]
-                    },
-                )
+                message: dict[str, Any] = {"role": "assistant", "content": "".join(reply.pieces)}
+                if reply.thinking:
+                    message[reply.thinking_key] = "".join(reply.thinking)
+                whole: dict[str, Any] = {
+                    "choices": [{"index": 0, "message": message, "finish_reason": reply.finish_reason}]
+                }
+                if reply.usage is not None:
+                    whole["usage"] = reply.usage
+                self._json(200, whole)
                 return
+            with_usage = bool((body.get("stream_options") or {}).get("include_usage"))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Connection", "close")
             self.end_headers()
             try:
-                for event in _events(reply):
+                for event in _events(reply, with_usage):
                     if event is None:
                         self._wait(reply.delay_s)
                         continue
@@ -157,9 +169,12 @@ def _handler(fake: FakeOpenAI) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def _events(reply: Reply) -> Iterator[str | None]:
+def _events(reply: Reply, with_usage: bool = False) -> Iterator[str | None]:
     """The stream's ``data:`` payloads; ``None`` marks where to wait ``delay_s``."""
     yield json.dumps({"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]})
+    for thought in reply.thinking:
+        delta = {"content": None, reply.thinking_key: thought}
+        yield json.dumps({"choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
     for piece in reply.pieces:
         yield None
         yield json.dumps({"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]})
@@ -167,6 +182,8 @@ def _events(reply: Reply) -> Iterator[str | None]:
         yield json.dumps({"error": reply.error_mid_stream})
         return
     yield json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": reply.finish_reason}]})
+    if with_usage and reply.usage is not None:
+        yield json.dumps({"choices": [], "usage": reply.usage})
     yield "[DONE]"
 
 

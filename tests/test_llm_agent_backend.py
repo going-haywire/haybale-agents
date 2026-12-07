@@ -75,7 +75,9 @@ def test_an_agent_never_supports_what_acp_cannot_carry(chat_home: Path) -> None:
     assert endpoint.supports("temperature") is False  # whatever the table says
     assert endpoint.supports("max_tokens") is False
     assert endpoint.supports("image_input") is True
-    assert endpoint.supports("reasoning_effort") is None
+    assert endpoint.supports("reasoning_effort") is False
+    assert endpoint.supports("structured_output") is False
+    assert endpoint.supports("embeddings") is False
 
 
 @pytest.mark.parametrize(("image", "expected"), [("1", True), ("0", False)])
@@ -98,6 +100,16 @@ def test_a_permission_request_is_refused(chat_home: Path) -> None:
 def test_tool_calls_and_thoughts_stay_out_of_the_answer(chat_home: Path) -> None:
     text, _ = _ask(_backend(), "/tool")
     assert text == "done"
+
+
+def test_the_agents_thoughts_come_out_apart_from_the_answer(chat_home: Path) -> None:
+    pieces: list[str] = []
+
+    result = _backend().complete(TextRequest("/think"), on_text=pieces.append)
+
+    assert result.text == "".join(pieces) == "42"
+    assert result.thinking == "Six times seven."
+    assert result.usage == {}
 
 
 def test_each_call_is_a_new_session(chat_home: Path) -> None:

@@ -25,8 +25,9 @@ The endpoint's model is asked for once the session is open, as the chat does;
 endpoint dialog's menu, and *Try*). ACP has no system prompt, temperature or token
 limit: the node's *System* goes first in the prompt as its own text block (with a
 *Schema*, the request to answer in it: ``llm.structured``), and
-*Temperature* and *Max tokens* never reach the agent (``llm.capabilities.AGENT_FIXED``: the
-node leaves them out and says so on its card). The probe also reads what the agent takes in
+*Temperature*, *Top P*, *Max tokens*, *Seed*, *Stop sequences* and *Reasoning effort* never
+reach the agent (``llm.capabilities.AGENT_FIXED``: the node leaves them out and says so on its
+card). The agent's thoughts come out as the node's *Thinking*; ACP gives no token counts. The probe also reads what the agent takes in
 a prompt (``promptCapabilities``), for the endpoint's feature table.
 
 Every call runs on a thread of its own with its own event loop; the caller's thread
@@ -158,8 +159,11 @@ class AgentBackend:
         on_text: Callable[[str], None] | None = None,
     ) -> TextResult:
         parts: list[str] = []
-        finish, notes, _ = self._run(request, cancel, lambda piece: _take(parts, on_text, piece))
-        return TextResult("".join(parts), finish, tuple(notes))
+        thoughts: list[str] = []
+        finish, notes, _ = self._run(
+            request, cancel, lambda piece: _take(parts, on_text, piece), thoughts.append
+        )
+        return TextResult("".join(parts), finish, tuple(notes), thinking="".join(thoughts))
 
     def probe(self, cancel: threading.Event | None = None) -> AgentProbe:
         """Start the agent, open a session and stop it again, with no prompt: it costs no tokens.
@@ -177,6 +181,7 @@ class AgentBackend:
         request: TextRequest | None,
         cancel: threading.Event | None,
         on_text: Callable[[str], None] | None,
+        on_thought: Callable[[str], None] | None = None,
     ) -> tuple[str | None, list[str], AgentProbe | None]:
         events: queue.Queue[Any] = queue.Queue()
         call = _AgentCall(self, request, events)
@@ -199,6 +204,8 @@ class AgentBackend:
                 break
             if kind == "text" and not cancelled and on_text is not None:
                 on_text(value)
+            elif kind == "thinking" and on_thought is not None:
+                on_thought(value)
             elif kind == "note":
                 notes.append(value)
             elif kind == "finish":
@@ -229,11 +236,14 @@ class _NodeClient:
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         self._call.updated()
-        if getattr(update, "session_update", None) != "agent_message_chunk":
-            return  # thoughts, tool calls, plans: a node gives out only the answer
+        kind = {"agent_message_chunk": "text", "agent_thought_chunk": "thinking"}.get(
+            getattr(update, "session_update", None) or ""
+        )
+        if kind is None:
+            return  # tool calls, plans: a node gives out only the answer and its thoughts
         content = update.content
         if getattr(content, "type", None) == "text":
-            self._call.put("text", str(content.text))
+            self._call.put(kind, str(content.text))
 
     async def request_permission(
         self, session_id: str, tool_call: Any, options: list[PermissionOption], **kwargs: Any

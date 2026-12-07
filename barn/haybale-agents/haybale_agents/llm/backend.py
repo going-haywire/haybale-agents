@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -39,6 +39,16 @@ class TextRequest:
     """``None`` leaves the server's default."""
     max_tokens: int | None = None
     """``None`` leaves the server's default."""
+    top_p: float | None = None
+    """Nucleus sampling: only the likeliest words that add up to this share; ``None`` leaves the
+    server's default."""
+    seed: int | None = None
+    """Asks a server that honours it for the same answer to the same request; ``None`` sends none."""
+    stop: tuple[str, ...] | None = None
+    """Where the answer ends: the model stops before any of these; ``None`` sends none."""
+    reasoning_effort: str | None = None
+    """How hard a reasoning model thinks (``low``, ``medium``, ``high``, …); ``None`` leaves the
+    server's default."""
     schema: dict[str, Any] | None = None
     """A JSON schema of an object the answer must fit (``llm.structured``); ``None`` asks for text."""
 
@@ -52,6 +62,11 @@ class TextResult:
     """Why the model stopped, as the server says: ``stop``, ``length`` (cut off), …"""
     notes: tuple[str, ...] = ()
     """What the node should show on its card about this answer, beside a cut-off."""
+    thinking: str = ""
+    """The model's reasoning before the answer, where it gives it out; empty otherwise."""
+    usage: dict[str, int] = field(default_factory=dict)
+    """The tokens the call took, as the server counts them (``prompt``, ``completion``,
+    ``total``, ``reasoning``); empty when it gives no count."""
 
     @property
     def cut_off(self) -> bool:

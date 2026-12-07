@@ -255,7 +255,7 @@ async def test_a_row_shows_what_its_endpoint_supports(user: User, state: ChatSta
 
     await user.should_see(
         marker="endpoint-features-qwen",
-        content="Supported: Temperature, Max tokens · Not supported: Image input · 5 unknown",
+        content="Supported: Temperature, Max tokens · Not supported: Image input · 6 unknown",
     )
     await user.should_see(marker="endpoint-features-old", content="Features: all unknown")
 
@@ -327,7 +327,9 @@ async def test_an_agent_programs_features_come_from_its_start(
         LlmEndpoint("sub", "Sub", program="scripted", env=("SCRIPTED_AGENT_IMAGE",)), state.profiles_path
     )
     await open_editors(user, state, make_context(state, None), AgentsEditor)
-    await user.should_see(marker="endpoint-features-sub", content="Not supported: Temperature, Max tokens")
+    await user.should_see(
+        marker="endpoint-features-sub", content="Not supported: Temperature, Top P, Max tokens"
+    )
 
     user.find(marker="endpoint-edit-sub").click()
     await user.should_see(

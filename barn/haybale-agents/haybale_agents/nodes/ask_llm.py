@@ -12,12 +12,14 @@ from haywire.api import STRING, BaseNode, ExecutionContext, NodeType, TextWidget
 from haybale_agents.llm.backend import Cancelled, LlmError, open_backend
 from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.node_support import (
+    ANSWER_SETTINGS,
     CHECKED_SETTINGS,
     LlmCallSettings,
     LlmProgress,
     call,
     check_settings,
     endpoint_name,
+    give_answer,
     request_of,
     result_notes,
     show,
@@ -89,6 +91,25 @@ class AskLlmNode(BaseNode):
     - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
       at `Max tokens` shows a warning on the card. An agent program gets `System` as the
       first part of the prompt.
+    - `Top P`: picks only among the likeliest words that together reach this share; empty,
+      the server's default. Change it or `Temperature`, rarely both.
+    - `Seed`: the same seed and request give the same answer, where the server honours it.
+    - `Stop sequences`: one per line; the answer ends before the first of them the model
+      writes.
+    - `Reasoning effort`: how hard a reasoning model thinks before it answers (none,
+      minimal, low, medium, high); default sends nothing.
+
+    Two settings the node writes itself, after each call:
+
+    - `Usage`: the tokens the call took, as the server counts them
+      (`prompt=12 completion=80 total=92`, and `reasoning=` where the server gives it);
+      empty when it gives no count, as an agent program never does.
+    - `Thinking`: the model's reasoning before the answer, where the server or the agent
+      gives it out; empty otherwise. The panel shows its start on one line; the expand
+      button opens all of it.
+
+    Both stay in the panel; promote one to config to show it on the card, or to an outlet
+    to use it in the graph.
 
     - `Schema`: a JSON schema of an object (top-level `"type": "object"`). Set, the answer
       also comes out on `Data` as a dict, checked against the schema; `Text` keeps the
@@ -102,8 +123,8 @@ class AskLlmNode(BaseNode):
     Each endpoint knows which of these settings it supports (*Features* in its Edit form in
     the Agents editor). A setting it does not support is greyed out while empty; set, it
     carries a warning on the card as soon as it is set, and it is left out of the request,
-    so the call still runs; an agent program never takes Temperature
-    or Max tokens. A setting whose support is unknown is sent: if the server refuses the
+    so the call still runs; an agent program never takes Temperature, Top P, Max tokens,
+    Seed, Stop sequences or Reasoning effort. A setting whose support is unknown is sent: if the server refuses the
     request, the error names the setting and where to mark it.
 
     Without an endpoint picked, the node asks nothing and says so on its card.
@@ -145,6 +166,8 @@ class AskLlmNode(BaseNode):
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         """Another endpoint or setting asks again at the next run, and is checked now."""
+        if name in ANSWER_SETTINGS:
+            return  # written by the node from its own answer
         if name in CHECKED_SETTINGS:
             check_settings(self)
         self.run_again()
@@ -170,6 +193,11 @@ class AskLlmNode(BaseNode):
             # The kept answer: what is left out now is still said, beside the notes of that answer.
             show_features(self, backend.endpoint)
             show(self, list(getattr(self.store, "answer_notes", [])))
+            give_answer(
+                self,
+                dict(getattr(self.store, "answer_usage", {}) or {}),
+                str(getattr(self.store, "answer_thinking", "") or ""),
+            )
             self._give(getattr(self.store, "answer", ""), dict(getattr(self.store, "answer_data", {}) or {}))
             return None
         try:
@@ -187,6 +215,8 @@ class AskLlmNode(BaseNode):
         self.store.answer = result.text
         self.store.answer_data = data
         self.store.answer_notes = notes
+        self.store.answer_usage = dict(result.usage)
+        self.store.answer_thinking = result.thinking
         self._give(result.text, data)
         return None
 
@@ -210,4 +240,12 @@ def _answer_key(name: str, identity: tuple[str, ...], request: Any, schema: dict
         request.max_tokens,
         schema,
     ]
+    extra = {
+        "top_p": request.top_p,
+        "seed": request.seed,
+        "stop": list(request.stop) if request.stop else None,
+        "reasoning_effort": request.reasoning_effort,
+    }
+    if any(value is not None for value in extra.values()):
+        data.append(extra)  # left out while unset, so a kept answer from before these settings holds
     return hashlib.sha256(json.dumps(data).encode("utf-8")).hexdigest()

@@ -11,6 +11,9 @@ Chat with AI agents that work in the studio, and LLM nodes for your graphs
 ## Types
 - **LLM Chunk Callback** — Subscription for the chunks of a streamed LLM answer
 
+## Widgets
+- **TextPeekWidget** — Shows a long read-only text as one line, and the whole text in a dialog
+
 ## States
 - **Chat** — The chats with agents: each agent process, its session and its transcript
 - **Chat view** — The chat this session's chat editor shows

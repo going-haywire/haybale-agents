@@ -26,6 +26,25 @@ A chat agent never answers a node.
 - `Temperature` and `Max tokens`: left empty, the server's defaults. An answer cut off
   at `Max tokens` shows a warning on the card. An agent program gets `System` as the
   first part of the prompt.
+- `Top P`: picks only among the likeliest words that together reach this share; empty,
+  the server's default. Change it or `Temperature`, rarely both.
+- `Seed`: the same seed and request give the same answer, where the server honours it.
+- `Stop sequences`: one per line; the answer ends before the first of them the model
+  writes.
+- `Reasoning effort`: how hard a reasoning model thinks before it answers (none,
+  minimal, low, medium, high); default sends nothing.
+
+Two settings the node writes itself, after each call:
+
+- `Usage`: the tokens the call took, as the server counts them
+  (`prompt=12 completion=80 total=92`, and `reasoning=` where the server gives it);
+  empty when it gives no count, as an agent program never does.
+- `Thinking`: the model's reasoning before the answer, where the server or the agent
+  gives it out; empty otherwise. The panel shows its start on one line; the expand
+  button opens all of it.
+
+Both stay in the panel; promote one to config to show it on the card, or to an outlet
+to use it in the graph.
 
 - `Schema`: a JSON schema of an object (top-level `"type": "object"`). Set, the answer
   also comes out on `Data` as a dict, checked against the schema; `Text` keeps the
@@ -39,8 +58,8 @@ A chat agent never answers a node.
 Each endpoint knows which of these settings it supports (*Features* in its Edit form in
 the Agents editor). A setting it does not support is greyed out while empty; set, it
 carries a warning on the card as soon as it is set, and it is left out of the request,
-so the call still runs; an agent program never takes Temperature
-or Max tokens. A setting whose support is unknown is sent: if the server refuses the
+so the call still runs; an agent program never takes Temperature, Top P, Max tokens,
+Seed, Stop sequences or Reasoning effort. A setting whose support is unknown is sent: if the server refuses the
 request, the error names the setting and where to mark it.
 
 Without an endpoint picked, the node asks nothing and says so on its card.
@@ -73,10 +92,16 @@ Stream LLM.
 - **Endpoint** (settings) · default `''` — The LLM endpoint that answers, a server or an agent program, by its name in the Agents editor; resolved on each machine, so a graph from another machine keeps the name
 - **Temperature** (settings) · default `None` — How freely the model picks its words; none leaves the server's default
 - **Max tokens** (settings) · default `None` — The longest answer, in tokens; none leaves the server's default
+- **Top P** (settings) · default `None` — Picks only among the likeliest words that together reach this share (0.9: the top 90%); none leaves the server's default. Change this or Temperature, rarely both
+- **Seed** (settings) · default `None` — The same seed and request give the same answer, where the server honours it; none sends no seed
+- **Stop sequences** (settings) · default `''` — One per line: the answer ends before the first of them the model writes, which is left out; empty sends none
+- **Reasoning effort** (settings) · default `'default'` — How hard a reasoning model thinks before it answers: more takes longer and costs more tokens; default leaves the server's
+- **Usage** (settings) · default `''` — The tokens the last call took, as the server counts them: prompt=12 completion=80 total=92, and reasoning= where it gives it; empty when it gives no count (an agent program never does). Promote it to config to show it on the card, or to an outlet to read it in the graph
+- **Thinking** (settings) · default `''` — The model's reasoning before its last answer, where the server or agent gives it out; empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on
 - **Schema** (settings) · default `''` — A JSON schema of an object the answer must fit, given out on Data; empty asks for text only. Promote it to an inlet to feed it from the graph
 - **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
 
 ## Reference
 
 - Ports: `prompt` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `data` (`haybale-core:type:DICT`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.schema`, `progress.main`
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.usage`, `settings.thinking`, `settings.schema`, `progress.main`
