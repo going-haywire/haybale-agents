@@ -4,11 +4,11 @@
 [[haybales]]
 name = "haybale-agents"
 label = "Agents"
-version = "0.0.8"
+version = "0.0.9"
 require = "haywire-core>=0.6.10"
 description = "Chat with AI agents that work in the studio, and LLM nodes for your graphs"
 source = "pypi"
-install_spec = "haybale-agents==0.0.8"
+install_spec = "haybale-agents==0.0.9"
 tags = [ "agents", "ai", "llm", "chat", "acp", "experimental",]
 on_reload = "none"
 linked_libraries = [ "haybale_core",]
