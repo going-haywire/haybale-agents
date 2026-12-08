@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from llm_support import Reply
 
-from haybale_agents.llm.backend import Cancelled, LlmError, TextRequest
+from haybale_agents.llm.backend import Cancelled, LlmError, TextRequest, Turn
 from haybale_agents.llm.client import HttpEndpointBackend
 from haybale_agents.llm.endpoints import LlmEndpoint
 
@@ -53,6 +53,21 @@ def test_the_request_is_an_openai_chat_completion(fake_openai: Any) -> None:
         "stream_options": {"include_usage": True},
     }
     assert "Authorization" not in request["headers"]
+
+
+def test_earlier_turns_go_between_system_and_prompt(fake_openai: Any) -> None:
+    history = (Turn("Who?", "Me."), Turn("This", "A cat.", image=True))
+
+    _backend(fake_openai).complete(TextRequest("And now?", system="Be brief", history=history))
+
+    assert fake_openai.requests[-1]["body"]["messages"] == [
+        {"role": "system", "content": "Be brief"},
+        {"role": "user", "content": "Who?"},
+        {"role": "assistant", "content": "Me."},
+        {"role": "user", "content": "This\n[image]"},
+        {"role": "assistant", "content": "A cat."},
+        {"role": "user", "content": "And now?"},
+    ]
 
 
 def test_server_defaults_are_left_alone(fake_openai: Any) -> None:

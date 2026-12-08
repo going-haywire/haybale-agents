@@ -1,12 +1,13 @@
 # LLM Chunk Event
 
-Triggered for each chunk of an answer Stream LLM sends, cut by its Split
+Triggered for each chunk of an answer Stream LLM or LLM Conversation sends, cut by its Split
 
-Runs its flow once per chunk of the answer Stream LLM sends, cut the way `Split` says.
+Runs its flow once per chunk of the answer Stream LLM (or LLM Conversation) sends, cut
+the way `Split` says.
 
-Connect `Listen` to Stream LLM's `Chunks`. `Split` decides what a chunk is for this
-listener: a `sentence` (the default, what a voice needs), a `line`, a `word`, or a
-`piece` as the server sends it, a few characters. A chunk comes only once it is
+Connect `Listen` to the `Chunks` of Stream LLM or LLM Conversation. `Split` decides what
+a chunk is for this listener: a `sentence` (the default, what a voice needs), a `line`, a
+`word`, or a `piece` as the server sends it, a few characters. A chunk comes only once it is
 complete, so the flow waits for the end of a sentence; a list's number ("1. ") stays
 with its sentence. Several Chunk Events on one Stream LLM can each split their own way:
 one speaks sentences while another shows the words as they come.

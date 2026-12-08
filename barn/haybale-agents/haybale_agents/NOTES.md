@@ -20,11 +20,13 @@ only through the Farmhand bridge, as an agent principal you create for it.
   continue, rename, copy as Markdown or delete them.
 - **Agents guide**: how to set this machine up, step by step. It opens from the Agents
   editor.
-- **LLM endpoints and nodes**: *Ask LLM*, *Stream LLM* and *LLM Chunk Event* call any
+- **LLM endpoints and nodes**: *Ask LLM*, *Stream LLM*, *LLM Conversation* and *LLM Chunk Event* call any
   OpenAI-compatible endpoint from a graph, a hosted API or a local server such as Ollama.
   The endpoints are set in the Agents editor. An endpoint can also be an *agent program*,
   so a Claude Code or Codex subscription serves a graph: it starts sandboxed, with no MCP
   servers and none of your own settings for it, and cannot reach the studio.
+  *LLM Conversation* remembers: each *Ask* is a turn that the model answers knowing the
+  earlier ones, while the studio runs.
 - **Embeddings**: *Embed Text* turns a text into its embedding vector through a server
   endpoint whose model is an embedding model (Ollama's `nomic-embed-text`, OpenAI's
   `text-embedding-3-small`, …), and *Cosine Similarity* compares two vectors, to search,

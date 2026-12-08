@@ -30,6 +30,22 @@ ADD_HINT = "add it under LLM endpoints in the Agents editor"
 
 
 @dataclass(frozen=True)
+class Turn:
+    """One earlier turn of a conversation: what was asked, and what came back."""
+
+    prompt: str
+    answer: str
+    image: bool = False
+    """Whether the prompt came with a picture. An earlier picture is never sent again: the
+    turn says ``[image]`` in its place."""
+
+    @property
+    def asked(self) -> str:
+        """Return the prompt as an earlier turn carries it: ``[image]`` where a picture was."""
+        return f"{self.prompt}\n[image]" if self.image else self.prompt
+
+
+@dataclass(frozen=True)
 class TextRequest:
     """What a node asks: a prompt, and how to answer it."""
 
@@ -54,6 +70,8 @@ class TextRequest:
     """A JSON schema of an object the answer must fit (``llm.structured``); ``None`` asks for text."""
     image: EncodedImage | None = None
     """A picture the model looks at with the prompt (``llm.images``); ``None`` sends text only."""
+    history: tuple[Turn, ...] = ()
+    """The conversation's earlier turns, oldest first (LLM Conversation); empty for a single question."""
 
 
 @dataclass(frozen=True)

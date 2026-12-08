@@ -42,7 +42,7 @@ principal = "chat-gemini"
 
 ## LLM endpoints
 
-The same file holds the LLM endpoints that *Ask LLM* and *Stream LLM* call,
+The same file holds the LLM endpoints that *Ask LLM*, *Stream LLM* and *LLM Conversation* call,
 `[endpoints.<name>]`, of two kinds. Add them with *Add* under *LLM endpoints*: the wizard
 asks for the kind first.
 
@@ -135,7 +135,7 @@ owner = ["image_input"]   # the values you set; reading again leaves them alone
 
 ### Pictures
 
-Turn on *Image input* on Ask LLM or Stream LLM and the node gets an *Image* inlet: the
+Turn on *Image input* on Ask LLM, Stream LLM or LLM Conversation and the node gets an *Image* inlet: the
 model looks at the picture with the prompt, so a camera frame from a vision graph can be
 described, classified or counted. The endpoint's *Image input* feature decides as for any
 other setting: *No* greys the switch out, and a node that has it on anyway sends the
@@ -171,6 +171,24 @@ After each call the node writes two settings of its own:
 
 Both stay in the panel; promote one to config to show it on the card, or to an outlet to
 use it in the graph. Writing them asks nothing again.
+
+### A conversation
+
+Ask LLM and Stream LLM forget each call. *LLM Conversation* remembers: each *Ask* sends
+*Prompt* as the next turn, with the earlier turns, and *History* gives the turns out.
+
+- **What it keeps**: the last *Turns kept* turns (20 by default; empty keeps all). Each
+  turn kept is sent again with every call, so it costs tokens at every turn.
+- **When it ends**: on *Reset*, and when *Endpoint* or *System* changes, or the endpoint's
+  server, model or program does. Not when the graph stops.
+- **Where it lives**: in the studio's memory only. It is not saved with the graph; save
+  *History* yourself to keep it.
+- **Pictures**: only the turn's own picture is sent; an earlier turn carries `[image]`.
+- **An agent program** stays open between turns, so only the first waits for its
+  start-up. It stops after *Keep open (s)* (300 by default) without a turn, when the graph
+  stops, on *Reset* and when the node is removed. The next turn starts it again and sends
+  it the earlier turns as one transcript first. Once it holds twice the *Turns kept*, it
+  starts again with those, so its memory follows the same limit.
 
 ## What the agent gets
 

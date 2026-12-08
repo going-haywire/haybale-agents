@@ -8,8 +8,8 @@ the agent reaches the studio through the Farmhand bridge as its own principal.
 - editors/  — the Agents, Chat and Agents guide editors
 - states/   — the chats, each session's view of them, the LLM endpoints
 - llm/      — the OpenAI-compatible client the LLM nodes call
-- nodes/    — Ask LLM, Stream LLM, LLM Chunk Event
-- types/    — the chunk callback Stream LLM sends
+- nodes/    — Ask LLM, Stream LLM, LLM Conversation, LLM Chunk Event
+- types/    — the chunk callback Stream LLM and LLM Conversation send
 - guide/    — the Agents guide, as Markdown pages
 """
 
