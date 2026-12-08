@@ -9,7 +9,6 @@ from haybale_core.types import LIST, POOLED
 from haywire.api import (
     EXEC,
     INT,
-    OPTIONAL,
     STRING,
     BaseNode,
     ExecutionContext,
@@ -25,8 +24,8 @@ from haywire.api import (
 )
 
 from haybale_agents.chat.profiles import ProfileError
-from haybale_agents.llm.agent_backend import AgentBackend, AgentSession
-from haybale_agents.llm.backend import Cancelled, TextBackend, Turn, open_backend
+from haybale_agents.llm.agent_backend import PROGRAM_STOPPED, AgentBackend, AgentSession
+from haybale_agents.llm.backend import Cancelled, LlmError, TextBackend, Turn, open_backend
 from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.endpoints import load_endpoints
 from haybale_agents.llm.node_support import (
@@ -45,46 +44,57 @@ from haybale_agents.llm.node_support import (
 from haybale_agents.nodes.stream_llm import _streams
 from haybale_agents.types.llm_chunk_callback import LLM_CHUNK_CALLBACK
 
-DEFAULT_TURNS_KEPT = 20
-DEFAULT_KEEP_OPEN_S = 300
+NEW = "new"
+ASKING = "asking"
+READY = "ready"
+FAILED = "failed"
+STATES = (NEW, ASKING, READY, FAILED)
+"""What *State* says: no turns yet, a turn under way, turns held and waiting, the last Ask failed."""
 
 ENDING_SETTINGS = frozenset({"endpoint", "system"})
 """The settings whose change ends the conversation: its turns were made under others."""
 
-WRITTEN_SETTINGS = frozenset({"usage", "thinking", "turns"})
+WRITTEN_SETTINGS = frozenset({"usage", "thinking", "state", "program", "turns"})
 """The settings the node writes itself."""
 
 
 class LlmConversationSettings(LlmCallSettings):
-    """LLM Conversation's call settings, and how much of the conversation it keeps."""
+    """LLM Conversation's call settings, and what the conversation is doing now."""
 
-    turns_kept = setting[OPTIONAL[INT]](
-        DEFAULT_TURNS_KEPT,
-        min=0,
-        max=10_000,
-        label="Turns kept",
+    state = setting[STRING](
+        NEW,
+        label="State",
+        category="Conversation",
         description=(
-            "How many earlier turns (a prompt and its answer) go with each call; none keeps them all. "
-            "More turns cost more tokens at every call"
+            "new: no turns yet; asking: a turn is under way; ready: it holds Turns turns and waits for "
+            "the next Ask; failed: the last Ask failed, the turn was not kept and the conversation is "
+            "unchanged. Promote it to config to show it on the card, or to an outlet to read it in the graph"
         ),
+        widget=LabelWidget.config(),
+        promotable=Promotable.OUTLET | Promotable.CONFIG,
+        store=StoreStrategy.NEVER,
     )
-    keep_open = setting[OPTIONAL[INT]](
-        DEFAULT_KEEP_OPEN_S,
-        min=0,
-        max=86_400,
-        label="Keep open (s)",
+    program = setting[STRING](
+        PROGRAM_STOPPED,
+        label="Program",
+        category="Conversation",
         description=(
-            "How long an agent program stays open with no turn, in seconds; none keeps it open until the "
-            "graph stops, 0 stops it after each turn. Shown only for an agent program"
+            "An agent program's state: stopped, starting or running. While stopped, the next Ask starts "
+            "it and sends it the earlier turns first, which takes longer and costs their tokens again. "
+            "Hidden for a server"
         ),
+        widget=LabelWidget.config(),
+        promotable=Promotable.OUTLET | Promotable.CONFIG,
+        store=StoreStrategy.NEVER,
     )
     turns = setting[INT](
         0,
         label="Turns",
-        category="Answer",
+        category="Conversation",
         description=(
-            "The turns the conversation keeps now; Reset, a new Endpoint or System set it to 0. Promote it "
-            "to config to show it on the card, or to an outlet to read it in the graph"
+            "The turns the conversation holds, each a prompt and its answer, all sent again with each "
+            "Ask; Reset, a new Endpoint or System set it to 0. Promote it to an outlet to Reset from "
+            "the graph at a count, or to config to show it on the card"
         ),
         widget=LabelWidget.config(),
         promotable=Promotable.OUTLET | Promotable.CONFIG,
@@ -130,34 +140,40 @@ class LlmConversationNode(BaseNode):
     `Stop sequences`, `Reasoning effort` and `Image input` (with its `Image` inlet and
     `Max image size`) are as on Ask LLM, which also says how a setting the endpoint does
     not support is shown. `Usage` and `Thinking` are written once the answer is complete,
-    as on Ask LLM, and `Turns` says how many turns the conversation keeps.
+    as on Ask LLM.
 
-    - `Turns kept` (20 by default): how many earlier turns go with each call; empty keeps
-      them all. Every turn kept is sent again at each call, so a long conversation costs
-      more tokens at every turn.
-    - `Reset` ends the conversation: the next `Ask` starts a new one. So does a change
-      of `Endpoint` or `System`, or of the endpoint's server, model or program in the
-      Agents editor: the earlier turns were made under other instructions or another model.
+    What the conversation is doing shows under *Conversation* in the panel; promote any
+    of these to the card, or to an outlet so the graph can act on it:
+
+    - `State`: `new` (no turns yet), `asking` (a turn is under way), `ready` (it holds
+      `Turns` turns and waits) or `failed` (the last `Ask` failed: the turn was not kept,
+      the conversation is unchanged and the error is on the node).
+    - `Turns`: how many turns it holds. Every turn is sent again with each `Ask`, so a
+      long conversation costs more tokens at every turn: to keep it short, `Reset` from
+      the graph at a count of your choice.
+    - `Program` (an agent program only): `stopped`, `starting` or `running`.
+
+    The conversation changes only through what you or the graph do:
+
+    - `Reset` ends it: the next `Ask` starts a new one. So does a change of `Endpoint` or
+      `System`, or of the endpoint's server, model or program in the Agents editor: the
+      earlier turns were made under other instructions or another model.
     - A picture is sent only with its own turn: an earlier turn carries `[image]` in its
-      place, so a camera loop does not resend every frame it saw. An agent program that
-      stays open keeps in mind what it has seen.
+      place, so a camera loop does not resend every frame it saw. A running agent program
+      keeps in mind what it has seen.
+    - It lives while the studio runs: it is not saved with the graph, so opening the graph
+      again starts a new one, and opening it makes no call. To keep one, save `History`
+      yourself. Stopping the graph keeps it, and ends a call under way once the graph's
+      stop grace (2 s) is over.
 
-    The conversation lives while the studio runs: it is not saved with the graph, so
-    opening the graph again starts a new one, and opening it makes no call. To keep a
-    conversation, save `History` yourself. Stopping the graph keeps the conversation and
-    ends a call under way once the graph's stop grace (2 s) is over.
+    An agent program (Claude Code, Codex), sandboxed as on Ask LLM, starts at the first
+    `Ask` and keeps running between turns, so only that one waits for its start-up. It
+    stops when the graph stops, on `Reset`, on a change that ends the conversation, when
+    an `Ask` fails, and when the node is removed. While it is stopped, the next `Ask`
+    starts it again and sends it the earlier turns first, as one transcript. A server
+    keeps nothing between calls: it gets every turn with each one.
 
-    An agent program (Claude Code, Codex) stays open between turns, sandboxed as on Ask
-    LLM, so only the first turn waits for its start-up. It stops after `Keep open (s)`
-    (300 by default) without a turn, when the graph stops, on `Reset`, and when the node
-    is removed; the next turn starts it again and sends it the earlier turns first. Once
-    it holds twice the `Turns kept`, it starts again with the turns kept, so its memory
-    follows the same limit. A server keeps nothing between calls: it gets the turns kept
-    with each one.
-
-    No endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
-    missing endpoint or a failed call is an error on the node, with the reason, and the
-    failed turn is not kept.
+    No endpoint picked, or no prompt, is a warning on the card and nothing is asked.
     """
 
     settings = bag(LlmConversationSettings)
@@ -208,7 +224,7 @@ class LlmConversationNode(BaseNode):
         self.settings._subscribe(self._on_settings_changed)
         check_settings(self)
         show_image_size(self)
-        self._show_keep_open()
+        self._show_program()
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         if name in WRITTEN_SETTINGS:
@@ -218,12 +234,9 @@ class LlmConversationNode(BaseNode):
         if name in CHECKED_SETTINGS:
             check_settings(self)
         if name == "endpoint":
-            self._show_keep_open()
+            self._show_program()
         if name in ENDING_SETTINGS:
             self.end_conversation()
-        elif name == "turns_kept":
-            self._trim()
-            self._give_history()
 
     def on_shutdown(self, context: ExecutionContext) -> None:
         """The graph stops: the agent program stops too; the conversation stays."""
@@ -238,6 +251,7 @@ class LlmConversationNode(BaseNode):
         self.cache.turns = []
         self.cache.key = None
         self._give_history()
+        self._set("state", NEW)
 
     def worker(
         self, context: ExecutionContext, prompt: str = "", chunks: Any = None, image: Any = None
@@ -252,7 +266,11 @@ class LlmConversationNode(BaseNode):
             warn(self, "No prompt: connect or type one")
             return None
         request = request_of(self.settings, prompt or "", image=image)
-        backend = open_backend(name)
+        try:
+            backend = open_backend(name)
+        except LlmError:
+            self._set("state", FAILED)
+            raise
         key = (name, backend.identity, request.system)
         if self.cache.key != key:
             self.end_conversation()  # another model, program or instructions: a new conversation
@@ -266,15 +284,20 @@ class LlmConversationNode(BaseNode):
                     stream.send(context, chunk, last=False)
 
         sent_image = check_request(backend.endpoint, request).request.image is not None
+        self._set("state", ASKING)
         try:
             result = call(self, context, name, request, on_text=take, backend=self._answerer(backend))
         except Cancelled:
+            self._set("state", READY if self.cache.turns else NEW)
             return None
+        except LlmError:
+            self._set("state", FAILED)
+            raise
         for stream in streams:
             stream.send(context, stream.splitter.flush(), last=True)
         self.cache.turns.append(Turn(request.prompt, result.text, image=sent_image))
-        self._trim()
         self._give_history()
+        self._set("state", READY)
         self.out("text", result.text)
         return "done"
 
@@ -283,11 +306,9 @@ class LlmConversationNode(BaseNode):
         if not isinstance(backend, AgentBackend):
             self._close_session()
             return backend
-        keep_open = self.settings.keep_open
         session: AgentSession | None = self.cache.session
         if session is None:
-            session = self.cache.session = AgentSession(backend, _seconds(keep_open))
-        session.keep_open = _seconds(keep_open)  # a program started from now on waits this long
+            session = self.cache.session = AgentSession(backend, lambda state: self._set("program", state))
         return session
 
     def _close_session(self) -> None:
@@ -296,12 +317,6 @@ class LlmConversationNode(BaseNode):
         if session is not None:
             session.close()
 
-    def _trim(self) -> None:
-        kept = self.settings.turns_kept
-        turns: list[Turn] = self.cache.turns
-        if kept is not None and len(turns) > kept:
-            del turns[: len(turns) - kept]
-
     def _give_history(self) -> None:
         turns: list[Turn] = self.cache.turns
         history: list[dict[str, str]] = []
@@ -309,11 +324,14 @@ class LlmConversationNode(BaseNode):
             history.append({"role": "user", "text": turn.asked})
             history.append({"role": "assistant", "text": turn.answer})
         self.out("history", history)
-        if self.settings.turns != len(turns):
-            self.settings.turns = len(turns)
+        self._set("turns", len(turns))
 
-    def _show_keep_open(self) -> None:
-        """Show *Keep open (s)* unless the endpoint is known to be a server."""
+    def _set(self, name: str, value: Any) -> None:
+        if getattr(self.settings, name) != value:
+            setattr(self.settings, name, value)
+
+    def _show_program(self) -> None:
+        """Show *Program* unless the endpoint is known to be a server."""
         name = str(self.settings.endpoint or "").strip()
         server = False
         if name:
@@ -322,8 +340,4 @@ class LlmConversationNode(BaseNode):
             except ProfileError:
                 found = None
             server = found is not None and not found.is_agent
-        self.settings._set_ui_state("keep_open", UiState.HIDDEN if server else UiState.NORMAL)
-
-
-def _seconds(value: int | None) -> float | None:
-    return None if value is None else float(value)
+        self.settings._set_ui_state("program", UiState.HIDDEN if server else UiState.NORMAL)

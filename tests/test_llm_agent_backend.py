@@ -127,7 +127,7 @@ def _turn(session: AgentSession, prompt: str, *history: Turn, **request: Any) ->
 
 
 def test_a_kept_open_session_remembers_its_turns(chat_home: Path) -> None:
-    session = AgentSession(_backend(), keep_open=None)
+    session = AgentSession(_backend())
     try:
         assert _turn(session, "first") == "first"
         assert session.is_open
@@ -138,7 +138,7 @@ def test_a_kept_open_session_remembers_its_turns(chat_home: Path) -> None:
 
 
 def test_system_goes_only_with_a_sessions_first_turn(chat_home: Path) -> None:
-    session = AgentSession(_backend(), keep_open=None)
+    session = AgentSession(_backend())
     try:
         assert _turn(session, "a", system="SYS ") == "SYS a"
         assert _turn(session, "b", Turn("a", "SYS a"), system="SYS ") == "b"
@@ -147,37 +147,36 @@ def test_system_goes_only_with_a_sessions_first_turn(chat_home: Path) -> None:
 
 
 def test_a_closed_session_starts_again_with_the_transcript(chat_home: Path) -> None:
-    session = AgentSession(_backend(), keep_open=0)
+    states: list[str] = []
+    session = AgentSession(_backend(), states.append)
     try:
         assert _turn(session, "first") == "first"
-        deadline = time.monotonic() + 5
-        while session.is_open and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not session.is_open  # Keep open 0: the program stops after the turn
+        assert states == ["starting", "running"]
+        session.close()
+        assert states[-1] == "stopped" and not session.is_open
 
         answer = _turn(session, "next", Turn("first", "an answer", image=True), system="SYS ")
     finally:
         session.close()
+    assert states == ["starting", "running", "stopped", "starting", "running", "stopped"]
     assert (
         answer
         == "SYS " + "\n\n".join([TRANSCRIPT_INTRO, "User: first\n[image]", "Assistant: an answer"]) + "next"
     )
 
 
-def test_a_session_holding_twice_the_turns_kept_starts_again(chat_home: Path) -> None:
-    session = AgentSession(_backend(), keep_open=None)
-    one, two = Turn("one", "one"), Turn("two", "two")
-    try:
-        _turn(session, "one")
-        assert _turn(session, "/recall", one) == "recall: one"  # it holds 2 turns, 1 kept: still open
-        answer = _turn(session, "three", two)  # it would hold 3, twice 1 kept: a new session
-    finally:
-        session.close()
-    assert answer.startswith(TRANSCRIPT_INTRO) and "User: two" in answer and "one" not in answer
+def test_a_program_that_exits_by_itself_says_it_stopped(chat_home: Path) -> None:
+    states: list[str] = []
+    session = AgentSession(_backend(), states.append)
+    _turn(session, "first")
+
+    with pytest.raises(LlmError, match="exited"):
+        _turn(session, "/exit", Turn("first", "first"))
+    assert states[-1] == "stopped" and not session.is_open
 
 
 def test_a_cancelled_turn_closes_the_session(chat_home: Path) -> None:
-    session = AgentSession(_backend(), keep_open=None)
+    session = AgentSession(_backend())
     cancel = threading.Event()
     threading.Timer(0.5, cancel.set).start()
 
@@ -185,16 +184,6 @@ def test_a_cancelled_turn_closes_the_session(chat_home: Path) -> None:
         session.complete(TextRequest("/slow"), cancel=cancel)
     assert not session.is_open
     assert _turn(session, "again") == "again"
-    session.close()
-
-
-def test_a_failed_turn_closes_the_session(chat_home: Path) -> None:
-    session = AgentSession(_backend(), keep_open=None)
-    _turn(session, "first")
-
-    with pytest.raises(LlmError, match="exited"):
-        _turn(session, "/exit", Turn("first", "first"))
-    assert not session.is_open
     session.close()
 
 

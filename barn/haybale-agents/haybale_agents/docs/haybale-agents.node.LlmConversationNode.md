@@ -16,34 +16,40 @@ The `Endpoint`, `Prompt`, `System`, `Temperature`, `Top P`, `Max tokens`, `Seed`
 `Stop sequences`, `Reasoning effort` and `Image input` (with its `Image` inlet and
 `Max image size`) are as on Ask LLM, which also says how a setting the endpoint does
 not support is shown. `Usage` and `Thinking` are written once the answer is complete,
-as on Ask LLM, and `Turns` says how many turns the conversation keeps.
+as on Ask LLM.
 
-- `Turns kept` (20 by default): how many earlier turns go with each call; empty keeps
-  them all. Every turn kept is sent again at each call, so a long conversation costs
-  more tokens at every turn.
-- `Reset` ends the conversation: the next `Ask` starts a new one. So does a change
-  of `Endpoint` or `System`, or of the endpoint's server, model or program in the
-  Agents editor: the earlier turns were made under other instructions or another model.
+What the conversation is doing shows under *Conversation* in the panel; promote any
+of these to the card, or to an outlet so the graph can act on it:
+
+- `State`: `new` (no turns yet), `asking` (a turn is under way), `ready` (it holds
+  `Turns` turns and waits) or `failed` (the last `Ask` failed: the turn was not kept,
+  the conversation is unchanged and the error is on the node).
+- `Turns`: how many turns it holds. Every turn is sent again with each `Ask`, so a
+  long conversation costs more tokens at every turn: to keep it short, `Reset` from
+  the graph at a count of your choice.
+- `Program` (an agent program only): `stopped`, `starting` or `running`.
+
+The conversation changes only through what you or the graph do:
+
+- `Reset` ends it: the next `Ask` starts a new one. So does a change of `Endpoint` or
+  `System`, or of the endpoint's server, model or program in the Agents editor: the
+  earlier turns were made under other instructions or another model.
 - A picture is sent only with its own turn: an earlier turn carries `[image]` in its
-  place, so a camera loop does not resend every frame it saw. An agent program that
-  stays open keeps in mind what it has seen.
+  place, so a camera loop does not resend every frame it saw. A running agent program
+  keeps in mind what it has seen.
+- It lives while the studio runs: it is not saved with the graph, so opening the graph
+  again starts a new one, and opening it makes no call. To keep one, save `History`
+  yourself. Stopping the graph keeps it, and ends a call under way once the graph's
+  stop grace (2 s) is over.
 
-The conversation lives while the studio runs: it is not saved with the graph, so
-opening the graph again starts a new one, and opening it makes no call. To keep a
-conversation, save `History` yourself. Stopping the graph keeps the conversation and
-ends a call under way once the graph's stop grace (2 s) is over.
+An agent program (Claude Code, Codex), sandboxed as on Ask LLM, starts at the first
+`Ask` and keeps running between turns, so only that one waits for its start-up. It
+stops when the graph stops, on `Reset`, on a change that ends the conversation, when
+an `Ask` fails, and when the node is removed. While it is stopped, the next `Ask`
+starts it again and sends it the earlier turns first, as one transcript. A server
+keeps nothing between calls: it gets every turn with each one.
 
-An agent program (Claude Code, Codex) stays open between turns, sandboxed as on Ask
-LLM, so only the first turn waits for its start-up. It stops after `Keep open (s)`
-(300 by default) without a turn, when the graph stops, on `Reset`, and when the node
-is removed; the next turn starts it again and sends it the earlier turns first. Once
-it holds twice the `Turns kept`, it starts again with the turns kept, so its memory
-follows the same limit. A server keeps nothing between calls: it gets the turns kept
-with each one.
-
-No endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
-missing endpoint or a failed call is an error on the node, with the reason, and the
-failed turn is not kept.
+No endpoint picked, or no prompt, is a warning on the card and nothing is asked.
 
 ## Inlets
 
@@ -76,12 +82,12 @@ failed turn is not kept.
 - **Max image size** (settings) · default `1024` — The longest side of the picture sent, in pixels: a larger one is shrunk first. Models shrink large pictures themselves, so more costs upload time, not quality; none sends it as it is
 - **Usage** (settings) · default `''` — The tokens the last call took, as the server counts them: prompt=12 completion=80 total=92, and reasoning= where it gives it; empty when it gives no count (an agent program never does). Promote it to config to show it on the card, or to an outlet to read it in the graph
 - **Thinking** (settings) · default `''` — The model's reasoning before its last answer, where the server or agent gives it out; empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on
-- **Turns kept** (settings) · default `20` — How many earlier turns (a prompt and its answer) go with each call; none keeps them all. More turns cost more tokens at every call
-- **Keep open (s)** (settings) · default `300` — How long an agent program stays open with no turn, in seconds; none keeps it open until the graph stops, 0 stops it after each turn. Shown only for an agent program
-- **Turns** (settings) · default `0` — The turns the conversation keeps now; Reset, a new Endpoint or System set it to 0. Promote it to config to show it on the card, or to an outlet to read it in the graph
+- **State** (settings) · default `'new'` — new: no turns yet; asking: a turn is under way; ready: it holds Turns turns and waits for the next Ask; failed: the last Ask failed, the turn was not kept and the conversation is unchanged. Promote it to config to show it on the card, or to an outlet to read it in the graph
+- **Program** (settings) · default `'stopped'` — An agent program's state: stopped, starting or running. While stopped, the next Ask starts it and sends it the earlier turns first, which takes longer and costs their tokens again. Hidden for a server
+- **Turns** (settings) · default `0` — The turns the conversation holds, each a prompt and its answer, all sent again with each Ask; Reset, a new Endpoint or System set it to 0. Promote it to an outlet to Reset from the graph at a count, or to config to show it on the card
 - **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
 
 ## Reference
 
 - Ports: `ask` (`haywire-core:type:EXEC`), `reset` (`haywire-core:type:EXEC`), `prompt` (`haywire-core:type:STRING`), `chunks` (`haybale-core:type:POOLED`), `done` (`haywire-core:type:EXEC`), `text` (`haywire-core:type:STRING`), `history` (`haybale-core:type:LIST`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.use_image`, `settings.max_image_size`, `settings.usage`, `settings.thinking`, `settings.turns_kept`, `settings.keep_open`, `settings.turns`, `progress.main`
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.use_image`, `settings.max_image_size`, `settings.usage`, `settings.thinking`, `settings.state`, `settings.program`, `settings.turns`, `progress.main`

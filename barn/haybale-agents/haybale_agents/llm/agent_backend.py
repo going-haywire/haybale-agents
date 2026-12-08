@@ -37,9 +37,10 @@ waits for the text and checks ``cancel`` four times a second. A cancel sends
 A conversation (LLM Conversation) keeps its program open between turns instead:
 :class:`AgentSession` sends each next prompt to the same session, so the agent remembers
 the turns itself and the program's start-up is paid once. The conversation's turns are the
-node's, not the agent's: a session that closed (idle for its *Keep open* time, the graph
-stopped, the program gone) is opened again with the earlier turns sent as one transcript
-before the prompt.
+node's, not the agent's: a session that closed (the graph stopped, a failed turn, the
+program gone) is opened again with the earlier turns sent as one transcript before the
+prompt. The session tells its owner whether the program is ``stopped``, ``starting`` or
+``running`` (:data:`PROGRAM_STATES`).
 """
 
 from __future__ import annotations
@@ -110,8 +111,16 @@ _FAILED_STOPS = {
 _DONE = object()
 _TURN_DONE = object()
 """A kept-open session answered its turn and waits for the next."""
+_OPENED = "opened"
+"""A kept-open session's program answered ``session/new``: it runs."""
 _CLOSED = "closed"
 """A turn sent to a session that closed before it took it: the turn starts a new one."""
+
+PROGRAM_STOPPED = "stopped"
+PROGRAM_STARTING = "starting"
+PROGRAM_RUNNING = "running"
+PROGRAM_STATES = (PROGRAM_STOPPED, PROGRAM_STARTING, PROGRAM_RUNNING)
+"""What :class:`AgentSession` says of its program."""
 
 TRANSCRIPT_INTRO = "The conversation so far, oldest first; the next message continues it."
 
@@ -212,22 +221,19 @@ class AgentSession:
     A :class:`~haybale_agents.llm.backend.TextBackend`: each :meth:`complete` is a turn.
     The first turn of a session sends the request's *System* and its earlier turns as a
     transcript; a later one sends only its prompt (and picture), since the agent holds the
-    rest. The session closes after ``keep_open`` seconds without a turn (``None``: only
-    when closed), on :meth:`close`, on a cancel and on a failed turn; the next turn then
-    opens a new one.
+    rest. The session stays open until :meth:`close`, a cancel, a failed turn or the
+    program's own exit; the next turn then opens a new one. Nothing closes it on a timer.
 
-    A session that holds twice the turns the request carries (the node keeps only its
-    *Turns kept*) is opened again with those, so an agent's memory follows the node's
-    limit without a restart at every turn.
+    ``on_program`` hears each change of the program's state (:data:`PROGRAM_STATES`): on
+    the caller's thread, except ``stopped`` after the program exited by itself, which comes
+    from the session's own thread.
     """
 
-    def __init__(self, backend: AgentBackend, keep_open: float | None) -> None:
+    def __init__(self, backend: AgentBackend, on_program: Callable[[str], None] | None = None) -> None:
         self.backend = backend
-        self.keep_open = keep_open
+        self._on_program = on_program
         self._call: _AgentCall | None = None
         self._thread: threading.Thread | None = None
-        self._held = 0
-        """The turns the open session's agent knows, replayed ones included."""
 
     @property
     def endpoint(self) -> LlmEndpoint:
@@ -250,8 +256,7 @@ class AgentSession:
         cancel: threading.Event | None = None,
         on_text: Callable[[str], None] | None = None,
     ) -> TextResult:
-        kept = len(request.history)
-        if self._call is not None and (not self.is_open or (self._held > kept and self._held >= 2 * kept)):
+        if self._call is not None and not self.is_open:
             self.close()
         for _ in range(2):  # a session that closed just as the turn came: once more, in a new one
             heard = self._turn(request, cancel, on_text)
@@ -266,8 +271,7 @@ class AgentSession:
             self.close()
             raise
         if heard.ended:
-            self.close()  # the session ended with its turn (Keep open 0)
-        self._held += 1
+            self.close()  # the program stopped with its turn
         return TextResult(
             "".join(heard.parts), heard.finish, tuple(heard.notes), thinking="".join(heard.thoughts)
         )
@@ -276,12 +280,21 @@ class AgentSession:
         """Stop the program, if it runs; the next turn opens a new session with the transcript."""
         call, thread = self._call, self._thread
         self._call = self._thread = None
-        self._held = 0
         if call is None:
             return
         call.stop()
         if thread is not None:
             thread.join(timeout=_KILL_GRACE_S + CANCEL_GRACE_S + 1)
+        self._tell(PROGRAM_STOPPED)
+
+    def _tell(self, state: str) -> None:
+        if self._on_program is not None:
+            self._on_program(state)
+
+    def _exited(self, call: _AgentCall) -> None:
+        """The session's program ended (on its own thread): say so, if it is still this session's."""
+        if call is self._call:
+            self._tell(PROGRAM_STOPPED)
 
     def _turn(
         self,
@@ -293,9 +306,12 @@ class AgentSession:
         events: queue.Queue[Any] = queue.Queue()
         call = self._call
         if call is None:
-            call = _AgentCall(self.backend, request, events, keep_open=self.keep_open, persistent=True)
-            self._call, self._thread = call, call.start()
-            self._held = len(request.history)
+            started = _AgentCall(self.backend, request, events, persistent=True)
+            started.on_open = lambda: self._tell(PROGRAM_RUNNING)
+            started.on_exit = lambda: self._exited(started)
+            self._tell(PROGRAM_STARTING)
+            self._call, self._thread = started, started.start()
+            call = started
         elif not call.submit(request, events):
             return None
         heard = _collect(call, events, cancel, on_text, None, keep_thoughts=True)
@@ -352,6 +368,9 @@ def _collect(
             break
         if kind == _CLOSED:
             heard.closed = True
+        elif kind == _OPENED:
+            if call.on_open is not None:
+                call.on_open()
         elif kind == "text" and not heard.cancelled:
             heard.parts.append(value)
             if on_text is not None:
@@ -418,7 +437,6 @@ class _AgentCall:
         request: TextRequest | None,
         events: queue.Queue[Any],
         *,
-        keep_open: float | None = None,
         persistent: bool = False,
     ) -> None:
         self.backend = backend
@@ -428,8 +446,10 @@ class _AgentCall:
         """Where the current call or turn hears of the agent; each turn of a session brings its own."""
         self.persistent = persistent
         """Kept open after the first turn for more (:class:`AgentSession`); else one call."""
-        self.keep_open = keep_open
-        """How long a kept-open session waits for its next turn; ``None``: until stopped."""
+        self.on_open: Callable[[], None] | None = None
+        """Called on the caller's thread once a kept-open session is open."""
+        self.on_exit: Callable[[], None] | None = None
+        """Called on the call's own thread once a kept-open session's program has stopped."""
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop: asyncio.Event | None = None
         self._next: asyncio.Queue[tuple[TextRequest, queue.Queue[Any]]] | None = None
@@ -485,6 +505,8 @@ class _AgentCall:
             with self._lock:
                 self._closed = True
             self.events.put((_DONE, None))
+            if self.persistent and self.on_exit is not None:
+                self.on_exit()
 
     def put(self, kind: str, value: Any) -> None:
         self.events.put((kind, value))
@@ -543,6 +565,8 @@ class _AgentCall:
             session_id = await self._open(conn, recipe, cwd, proc)
             if session_id is None or self.request is None:
                 return
+            if self.persistent:
+                self.put(_OPENED, None)
             await self._prompt(conn, session_id, proc, self.request)
             while self.persistent and not self._stopped:
                 self.events.put((_TURN_DONE, None))
@@ -561,14 +585,12 @@ class _AgentCall:
             await self._shutdown(conn, proc)
 
     async def _wait_next(self) -> tuple[TextRequest, queue.Queue[Any]] | None:
-        """Wait for a kept-open session's next turn; ``None`` once stopped or idle for ``keep_open``."""
+        """Wait for a kept-open session's next turn; ``None`` once stopped."""
         assert self._stop is not None and self._next is not None
         taken = asyncio.ensure_future(self._next.get())
         stopped = asyncio.ensure_future(self._stop.wait())
         try:
-            done, _ = await asyncio.wait(
-                {taken, stopped}, timeout=self.keep_open, return_when=asyncio.FIRST_COMPLETED
-            )
+            done, _ = await asyncio.wait({taken, stopped}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stopped.cancel()
         if taken in done:

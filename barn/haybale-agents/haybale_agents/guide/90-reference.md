@@ -175,20 +175,29 @@ use it in the graph. Writing them asks nothing again.
 ### A conversation
 
 Ask LLM and Stream LLM forget each call. *LLM Conversation* remembers: each *Ask* sends
-*Prompt* as the next turn, with the earlier turns, and *History* gives the turns out.
+*Prompt* as the next turn, with every earlier turn, and *History* gives the turns out.
 
-- **What it keeps**: the last *Turns kept* turns (20 by default; empty keeps all). Each
-  turn kept is sent again with every call, so it costs tokens at every turn.
-- **When it ends**: on *Reset*, and when *Endpoint* or *System* changes, or the endpoint's
+What it is doing shows under *Conversation* in the node's panel; promote any of these to
+the card, or to an outlet so the graph can act on it:
+
+- **State**: `new` (no turns yet), `asking`, `ready` (holds *Turns* turns and waits) or
+  `failed` (the last Ask failed; the turn was not kept and the error is on the node).
+- **Turns**: how many turns it holds. Each is sent again with every Ask, so it costs
+  tokens at every turn: to keep a conversation short, fire *Reset* from the graph at a
+  count of your choice.
+- **Program** (an agent program only): `stopped`, `starting` or `running`.
+
+It changes only through what you or the graph do:
+
+- **It ends** on *Reset*, and when *Endpoint* or *System* changes, or the endpoint's
   server, model or program does. Not when the graph stops.
-- **Where it lives**: in the studio's memory only. It is not saved with the graph; save
+- **It lives in the studio's memory** only. It is not saved with the graph; save
   *History* yourself to keep it.
 - **Pictures**: only the turn's own picture is sent; an earlier turn carries `[image]`.
-- **An agent program** stays open between turns, so only the first waits for its
-  start-up. It stops after *Keep open (s)* (300 by default) without a turn, when the graph
-  stops, on *Reset* and when the node is removed. The next turn starts it again and sends
-  it the earlier turns as one transcript first. Once it holds twice the *Turns kept*, it
-  starts again with those, so its memory follows the same limit.
+- **An agent program** starts at the first Ask and keeps running between turns, so only
+  that one waits for its start-up. It stops when the graph stops, on *Reset*, on a change
+  that ends the conversation, when an Ask fails and when the node is removed; the next
+  Ask starts it again and sends it the earlier turns first, as one transcript.
 
 ## What the agent gets
 

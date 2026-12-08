@@ -116,18 +116,64 @@ def test_the_same_prompt_twice_is_two_turns(conversation: Any, fake_openai: Any)
     assert conversation.settings.turns == 2
 
 
-def test_turns_kept_limits_what_each_call_carries(conversation: Any, fake_openai: Any) -> None:
-    conversation.settings.turns_kept = 1
+def test_every_turn_goes_with_each_ask_until_reset(conversation: Any, fake_openai: Any) -> None:
     for prompt in ("one", "two", "three"):
         _ask(conversation, prompt)
 
-    assert _messages(fake_openai) == [("user", "two"), ("assistant", "Hello"), ("user", "three")]
-    assert conversation.settings.turns == 1
+    assert [m for m in _messages(fake_openai) if m[0] == "user"] == [
+        ("user", "one"),
+        ("user", "two"),
+        ("user", "three"),
+    ]
+    assert conversation.settings.turns == 3
 
-    conversation.settings.turns_kept = 0
-    assert conversation.settings.turns == 0
-    _ask(conversation, "four")
-    assert _messages(fake_openai) == [("user", "four")]
+
+def test_state_says_what_the_conversation_does(conversation: Any, fake_openai: Any) -> None:
+    from llm_support import Reply
+
+    from haybale_agents.llm.backend import LlmError
+
+    seen: list[str] = []
+    conversation.settings._subscribe(
+        lambda name, value, old: seen.append(value) if name == "state" else None
+    )
+    assert conversation.settings.state == "new"
+
+    _ask(conversation, "one")
+    assert seen == ["asking", "ready"]
+
+    fake_openai.reply = Reply(status=500, body={"error": {"message": "boom"}})
+    with pytest.raises(LlmError):
+        _ask(conversation, "two")
+    assert conversation.settings.state == "failed"
+    assert conversation.settings.turns == 1  # the failed turn is not kept
+
+    conversation.worker(_context("reset"))
+    assert conversation.settings.state == "new"
+
+
+def test_a_missing_endpoint_is_a_failed_ask(conversation: Any) -> None:
+    from haybale_agents.llm.backend import LlmError
+
+    conversation.settings.endpoint = "nowhere"
+    with pytest.raises(LlmError):
+        _ask(conversation, "one")
+    assert conversation.settings.state == "failed"
+
+
+def test_state_and_turns_reach_the_graph_on_outlets(conversation: Any, fake_openai: Any) -> None:
+    from haywire.core.types.enums import PortType
+
+    ports = {}
+    for name in ("state", "turns"):
+        conversation.settings._promote(name, PortType.OUTLET)
+        ports[name] = conversation.ports[type(conversation.settings).__dict__[name].storage_key]
+        assert ports[name].is_outlet()
+
+    _ask(conversation, "one")
+
+    assert ports["state"].get_value() == "ready"
+    assert ports["turns"].get_value() == 1
 
 
 def test_reset_ends_the_conversation(conversation: Any, fake_openai: Any) -> None:
@@ -220,13 +266,13 @@ def test_chunks_go_to_each_listener(graph: Any, conversation: Any, fake_openai: 
     assert [c.kwargs["payload"]["chunk"] for c in context.emit_callback.call_args_list] == ["One. ", "Two."]
 
 
-def test_keep_open_shows_only_for_an_agent_program(graph: Any, conversation: Any, chat_home: Path) -> None:
+def test_program_shows_only_for_an_agent_program(graph: Any, conversation: Any, chat_home: Path) -> None:
     from haywire.api import UiState
 
-    assert conversation.settings._effective_ui_state("keep_open") == UiState.HIDDEN
+    assert conversation.settings._effective_ui_state("program") == UiState.HIDDEN
     save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
     conversation.settings.endpoint = "sub"
-    assert conversation.settings._effective_ui_state("keep_open") == UiState.NORMAL
+    assert conversation.settings._effective_ui_state("program") == UiState.NORMAL
 
 
 def test_the_conversation_is_not_saved_with_the_graph(conversation: Any, fake_openai: Any) -> None:
@@ -239,8 +285,10 @@ def test_the_conversation_is_not_saved_with_the_graph(conversation: Any, fake_op
 
 
 def test_an_agent_program_stays_open_and_remembers(agent: Any) -> None:
+    assert agent.settings.program == "stopped"
     _ask(agent, "first")
     assert agent.cache.session.is_open
+    assert agent.settings.program == "running"
 
     _ask(agent, "/recall")
 
@@ -252,7 +300,8 @@ def test_a_stopped_graph_stops_the_program_and_keeps_the_conversation(agent: Any
 
     agent.on_shutdown(_context())
     assert agent.cache.session is None
-    assert agent.settings.turns == 1
+    assert agent.settings.program == "stopped"
+    assert agent.settings.turns == 1 and agent.settings.state == "ready"
 
     _ask(agent, "next")
     answer = agent.ports["text"].get_value()
@@ -266,5 +315,6 @@ def test_reset_stops_the_program(agent: Any) -> None:
     agent.worker(_context("reset"))
 
     assert not session.is_open and agent.cache.session is None
+    assert agent.settings.program == "stopped" and agent.settings.state == "new"
     _ask(agent, "/recall")
     assert agent.ports["text"].get_value() == "recall: "
