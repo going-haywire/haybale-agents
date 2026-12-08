@@ -55,6 +55,15 @@ to use it in the graph.
   the node does not ask again. A schema that is not valid is an error on the node.
   Empty, `Data` is an empty dict.
 
+- `Image input`: on, the node gets an `Image` inlet, and the model looks at the picture
+  with the prompt, so a camera frame can be described, classified or counted. The
+  picture is sent as JPEG, its longest side shrunk to `Max image size` (1024 pixels by
+  default; empty sends it as it is): a model shrinks a larger one itself, so more
+  pixels cost upload time, not quality. An empty image sends the prompt alone. Each new
+  picture is a new call, paid like any other: to describe a live camera now and then,
+  not every frame, let a sample or exec node pass a frame only as often as you want an
+  answer.
+
 Each endpoint knows which of these settings it supports (*Features* in its Edit form in
 the Agents editor). A setting it does not support is greyed out while empty; set, it
 carries a warning on the card as soon as it is set, and it is left out of the request,
@@ -64,7 +73,7 @@ request, the error names the setting and where to mark it.
 
 Without an endpoint picked, the node asks nothing and says so on its card.
 
-The node asks again only when the prompt, the instructions, a setting or the endpoint's
+The node asks again only when the prompt, the picture, the instructions, a setting or the endpoint's
 server or model (an agent program's program or model) changes: the last answer is kept with the graph, so opening or running a
 graph again makes no new call. The answer streams in while the card counts its
 characters; stopping the graph ends the call once the graph's stop grace (2 s) is over. A server that cannot be
@@ -96,6 +105,8 @@ Stream LLM.
 - **Seed** (settings) · default `None` — The same seed and request give the same answer, where the server honours it; none sends no seed
 - **Stop sequences** (settings) · default `''` — One per line: the answer ends before the first of them the model writes, which is left out; empty sends none
 - **Reasoning effort** (settings) · default `'default'` — How hard a reasoning model thinks before it answers: more takes longer and costs more tokens; default leaves the server's
+- **Image input** (settings) · default `False` — Gives the node an Image inlet: the model looks at the picture with the prompt. Greyed out while the endpoint does not take images
+- **Max image size** (settings) · default `1024` — The longest side of the picture sent, in pixels: a larger one is shrunk first. Models shrink large pictures themselves, so more costs upload time, not quality; none sends it as it is
 - **Usage** (settings) · default `''` — The tokens the last call took, as the server counts them: prompt=12 completion=80 total=92, and reasoning= where it gives it; empty when it gives no count (an agent program never does). Promote it to config to show it on the card, or to an outlet to read it in the graph
 - **Thinking** (settings) · default `''` — The model's reasoning before its last answer, where the server or agent gives it out; empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on
 - **Schema** (settings) · default `''` — A JSON schema of an object the answer must fit, given out on Data; empty asks for text only. Promote it to an inlet to feed it from the graph
@@ -104,4 +115,4 @@ Stream LLM.
 ## Reference
 
 - Ports: `prompt` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `data` (`haybale-core:type:DICT`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.usage`, `settings.thinking`, `settings.schema`, `progress.main`
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.use_image`, `settings.max_image_size`, `settings.usage`, `settings.thinking`, `settings.schema`, `progress.main`

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from haywire.api import (
+    BOOL,
     CHOICES,
     FLOAT,
     INT,
@@ -38,6 +39,7 @@ from haybale_agents.llm.backend import (
 )
 from haybale_agents.llm.capabilities import FEATURES, check_request, left_out_text, refusal_text
 from haybale_agents.llm.endpoints import LlmEndpoint, load_endpoints
+from haybale_agents.llm.images import encode_image
 from haybale_agents.widgets.text_peek_widget import TextPeekWidget
 
 KIND = "llm"
@@ -57,6 +59,11 @@ DEFAULT_EFFORT = "default"
 """*Reasoning effort*'s choice that sends none, so the server's default holds."""
 
 EFFORTS = [DEFAULT_EFFORT, "none", "minimal", "low", "medium", "high"]
+
+DEFAULT_IMAGE_SIZE = 1024
+"""*Max image size*'s default, in pixels."""
+
+IMAGE_PORT = "image"
 
 USAGE_ORDER = ("prompt", "completion", "total", "reasoning")
 
@@ -150,6 +157,26 @@ class LlmCallSettings(NodeSettings):
         ),
         widget_config={"options": EFFORTS},
     )
+    use_image = setting[BOOL](
+        False,
+        label="Image input",
+        description=(
+            "Gives the node an Image inlet: the model looks at the picture with the prompt. Greyed out "
+            "while the endpoint does not take images"
+        ),
+        promotable=Promotable.CONFIG,
+    )
+    max_image_size = setting[OPTIONAL[INT]](
+        DEFAULT_IMAGE_SIZE,
+        min=16,
+        max=16_384,
+        label="Max image size",
+        description=(
+            "The longest side of the picture sent, in pixels: a larger one is shrunk first. Models "
+            "shrink large pictures themselves, so more costs upload time, not quality; none sends it "
+            "as it is"
+        ),
+    )
     usage = setting[STRING](
         "",
         label="Usage",
@@ -183,8 +210,15 @@ class LlmProgress(ProgressSettings):
     main = progress_field("Answer")
 
 
-def request_of(settings: Any, prompt: str, schema: dict[str, Any] | None = None) -> TextRequest:
-    """Return the request a node's settings, its prompt and its parsed *Schema* make."""
+def request_of(
+    settings: Any, prompt: str, schema: dict[str, Any] | None = None, image: Any = None
+) -> TextRequest:
+    """Return the request a node's settings, its prompt, its parsed *Schema* and its *Image* make.
+
+    The image is sent only while *Image input* is on, shrunk to *Max image size*; an empty
+    one sends none.
+    """
+    encoded = encode_image(image, settings.max_image_size) if settings.use_image else None
     return TextRequest(
         prompt=prompt,
         system=str(settings.system or ""),
@@ -195,7 +229,36 @@ def request_of(settings: Any, prompt: str, schema: dict[str, Any] | None = None)
         stop=stop_sequences(settings.stop),
         reasoning_effort=effort(settings.reasoning_effort),
         schema=schema,
+        image=encoded,
     )
+
+
+def add_image_inlet(node: Any) -> None:
+    """Add the *Image* inlet while ``node``'s *Image input* is on."""
+    if not node.settings.use_image:
+        return
+    from haybale_image.types.image import IMAGE
+
+    node.add(
+        IMAGE.as_inlet(
+            IMAGE_PORT,
+            label="Image",
+            description="A picture the model looks at with the prompt; empty sends the prompt alone",
+        )
+    )
+
+
+def rebuild_image_inlet(node: Any) -> None:
+    """Add or remove the *Image* inlet after *Image input* changed; an edge to a kept inlet stays."""
+    with node.rejig(include=rf"^{IMAGE_PORT}$"):
+        add_image_inlet(node)
+    show_image_size(node)
+
+
+def show_image_size(node: Any) -> None:
+    """Show *Max image size* only while *Image input* is on."""
+    state = UiState.NORMAL if node.settings.use_image else UiState.HIDDEN
+    node.settings._set_ui_state("max_image_size", state)
 
 
 def stop_sequences(text: Any) -> tuple[str, ...] | None:
@@ -339,7 +402,8 @@ def show_features(node: Any, endpoint: LlmEndpoint | None) -> None:
             continue
         state = UiState.NORMAL
         if endpoint is not None and endpoint.supports(item.key) is False:
-            if getattr(settings, item.field) in (None, "", DEFAULT_EFFORT):
+            value = getattr(settings, item.field)
+            if value is None or value is False or value in ("", DEFAULT_EFFORT):
                 state = UiState.NORMAL if item.in_prompt else UiState.DISABLED
             else:
                 warnings.append(left_out_text(endpoint, item))

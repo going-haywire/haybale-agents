@@ -12,8 +12,11 @@ from haybale_agents.llm.node_support import (
     CHECKED_SETTINGS,
     LlmCallSettings,
     LlmProgress,
+    add_image_inlet,
     call,
     check_settings,
+    rebuild_image_inlet,
+    show_image_size,
     endpoint_name,
     request_of,
     warn,
@@ -39,7 +42,8 @@ class StreamLlmNode(BaseNode):
 
     `Done` fires once the answer is complete, with the whole answer on `Text`. The
     `Endpoint`, `Prompt`, `System`, `Temperature`, `Top P`, `Max tokens`, `Seed`,
-    `Stop sequences` and `Reasoning effort` are as on Ask LLM, which also says how a
+    `Stop sequences`, `Reasoning effort` and `Image input` (with its `Image` inlet and
+    `Max image size`) are as on Ask LLM, which also says how a
     setting the endpoint does not support is shown. `Usage` and `Thinking` are written
     once the answer is complete, as on Ask LLM; the reasoning never goes to the chunks. No
     endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
@@ -73,17 +77,23 @@ class StreamLlmNode(BaseNode):
         )
         self.add(EXEC.as_outlet("done", label="Done"))
         self.add(STRING.as_outlet("text", label="Text", description="The whole answer, once Done fires"))
+        add_image_inlet(self)
 
     def post_init(self) -> None:
         self.settings._subscribe(self._on_settings_changed)
         check_settings(self)
+        show_image_size(self)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         """Check the settings against the endpoint as soon as one of them changes."""
+        if name == "use_image":
+            rebuild_image_inlet(self)
         if name in CHECKED_SETTINGS:
             check_settings(self)
 
-    def worker(self, context: ExecutionContext, prompt: str = "", chunks: Any = None) -> str | None:
+    def worker(
+        self, context: ExecutionContext, prompt: str = "", chunks: Any = None, image: Any = None
+    ) -> str | None:
         name = endpoint_name(self)
         if name is None:
             return None
@@ -98,7 +108,9 @@ class StreamLlmNode(BaseNode):
                     stream.send(context, chunk, last=False)
 
         try:
-            result = call(self, context, name, request_of(self.settings, prompt or ""), on_text=take)
+            result = call(
+                self, context, name, request_of(self.settings, prompt or "", image=image), on_text=take
+            )
         except Cancelled:
             return None
         for stream in streams:

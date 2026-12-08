@@ -20,7 +20,7 @@ tags = ["agents", "ai", "llm", "chat", "acp", "experimental"]  # filter tags in 
 
 # Sibling haybales this library subscribes to, as MODULE names (not
 # distribution names). Required for hot-reload scope tracking.
-linked_libraries = ["haybale_core"]
+linked_libraries = ["haybale_core", "haybale_image"]
 
 # ── declared paths, relative to the project root ────────────────────────────
 # examples_path = "examples/"

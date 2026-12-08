@@ -24,6 +24,7 @@ from typing import Any, Protocol
 from haybale_agents.chat import profiles
 from haybale_agents.chat.profiles import ProfileError
 from haybale_agents.llm.endpoints import LlmEndpoint, endpoints_from
+from haybale_agents.llm.images import EncodedImage
 
 ADD_HINT = "add it under LLM endpoints in the Agents editor"
 
@@ -51,6 +52,8 @@ class TextRequest:
     server's default."""
     schema: dict[str, Any] | None = None
     """A JSON schema of an object the answer must fit (``llm.structured``); ``None`` asks for text."""
+    image: EncodedImage | None = None
+    """A picture the model looks at with the prompt (``llm.images``); ``None`` sends text only."""
 
 
 @dataclass(frozen=True)

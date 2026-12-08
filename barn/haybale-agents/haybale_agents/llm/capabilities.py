@@ -53,14 +53,23 @@ class Feature:
     label: str
     """Its name in the editor and on a node's card."""
     field: str | None = None
-    """The :class:`~haybale_agents.llm.backend.TextRequest` field it controls; ``None``
-    while no node setting uses it yet."""
+    """The node setting that controls it, and the :class:`~haybale_agents.llm.backend.TextRequest`
+    field of the same name unless :attr:`request_field` names another; ``None`` while no
+    node setting uses it."""
+    request_field: str | None = None
+    """The request's field where the setting's name is not it: *Image input* turns on the
+    *Image* inlet, whose picture the request carries as ``image``."""
     setting: str | None = None
     """The node setting's label where it differs from :attr:`label`."""
     wire: str | None = None
     """The request's name for it where it differs from :attr:`key`: a refusal may name it."""
     in_prompt: bool = False
     """Not supported, it is asked for in the instructions instead of left out."""
+
+    @property
+    def sent_field(self) -> str | None:
+        """The :class:`~haybale_agents.llm.backend.TextRequest` field it controls."""
+        return self.request_field or self.field
 
     @property
     def setting_label(self) -> str:
@@ -83,7 +92,7 @@ FEATURES: tuple[Feature, ...] = (
         wire="response_format",
         in_prompt=True,
     ),
-    Feature("image_input", "Image input"),
+    Feature("image_input", "Image input", "use_image", request_field="image", wire="image_url"),
     Feature("embeddings", "Embeddings"),
 )
 """Every feature, in the editor's order."""
@@ -144,11 +153,12 @@ def check_request(endpoint: LlmEndpoint, request: TextRequest) -> Checked:
     warnings: list[str] = []
     unknown: list[str] = []
     for item in FEATURES:
-        if item.field is None or getattr(request, item.field) is None:
+        sent = item.sent_field
+        if sent is None or getattr(request, sent) is None:
             continue
         supported = endpoint.supports(item.key)
         if supported is False:
-            changes[item.field] = None
+            changes[sent] = None
             if item.in_prompt:
                 changes["system"] = with_instructions(request.system, request.schema or {})
             warnings.append(left_out_text(endpoint, item))

@@ -58,6 +58,7 @@ from acp.schema import (
     Implementation,
     PermissionOption,
     RequestPermissionResponse,
+    ImageContentBlock,
     TextContentBlock,
 )
 
@@ -492,10 +493,14 @@ class _AgentCall:
         self, conn: Any, session_id: str, proc: asyncio.subprocess.Process, request: TextRequest
     ) -> None:
         assert self._stop is not None and self._loop is not None
-        blocks = []
+        blocks: list[Any] = []
         if request.system.strip():
             blocks.append(TextContentBlock(type="text", text=request.system))
         blocks.append(TextContentBlock(type="text", text=request.prompt))
+        if request.image is not None:
+            blocks.append(
+                ImageContentBlock(type="image", data=request.image.data, mime_type=request.image.mime_type)
+            )
         self._last_update = self._loop.time()
         turn = asyncio.ensure_future(conn.prompt(session_id=session_id, prompt=blocks))
         stopped = asyncio.ensure_future(self._stop.wait())

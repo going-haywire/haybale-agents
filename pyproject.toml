@@ -45,6 +45,10 @@ editable = true
 path = "../haywire-repo/barn/haybale-core"
 editable = true
 
+[tool.uv.sources.haybale-image]
+path = "../haywire-repo/barn/haybale-image"
+editable = true
+
 [tool.uv.sources.haybale-graph-editor]
 path = "../haywire-repo/barn/haybale-graph-editor"
 editable = true

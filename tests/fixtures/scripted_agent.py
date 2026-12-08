@@ -22,6 +22,8 @@ It echoes a prompt back in two chunks, unless the prompt is one of these:
 - ``/title``: reports the session's title ``Scripted title``, then says ``titled``.
 - ``/recall``: answers ``recall:`` and the session's earlier prompts, joined by ``|``.
 - ``/answer <text>`` as the last text block: answers ``<text>``, whatever came before it.
+- ``/blocks``: answers with JSON of the prompt's blocks: each one's type, and a text
+  block's text or an image block's MIME type and base64 data.
 
 With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 *authentication required*.
@@ -258,6 +260,19 @@ class ScriptedAgent(Agent):
         last = getattr(prompt[-1], "text", "") if prompt else ""
         if last.startswith("/answer "):
             await self._say(session_id, last[len("/answer ") :])
+            return PromptResponse(stop_reason="end_turn")
+        if text == "/blocks":
+            blocks = [
+                {"type": block.type, "text": block.text}
+                if block.type == "text"
+                else {
+                    "type": block.type,
+                    "mime_type": getattr(block, "mime_type", None),
+                    "data": getattr(block, "data", None),
+                }
+                for block in prompt
+            ]
+            await self._say(session_id, json.dumps(blocks))
             return PromptResponse(stop_reason="end_turn")
         if text == "/mcp reconnect farmhand":
             session = self.sessions[session_id]
