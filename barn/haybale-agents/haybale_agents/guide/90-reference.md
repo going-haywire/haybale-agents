@@ -66,7 +66,8 @@ again:
 - **No sampling settings or token limit**: ACP has none, so the node greys out
   *Temperature*, *Top P*, *Max tokens*, *Seed*, *Stop sequences* and *Reasoning effort*, or,
   when set, leaves them out and says so on its card. The agent's thoughts come out on
-  *Thinking*; ACP gives no token counts, so *Usage* stays empty. *System* goes first in the prompt,
+  *Thinking*; ACP gives no token counts, so *Usage* stays empty. A picture on the node's
+  *Image* inlet goes as an image block when the program takes images. *System* goes first in the prompt,
   and with a *Schema* the request to answer in it.
 - **Its log:** `~/.haywire/db/haybale_agents/logs/<name>.node.log`.
 
@@ -90,7 +91,7 @@ feature is *Yes*, *No* or *?* (unknown): `temperature`, `top_p`, `max_tokens`, `
 
 A node checks its settings against its endpoint when the graph opens and whenever you
 change its Endpoint or one of these settings (Temperature, Top P, Max tokens, Seed, Stop
-sequences, Reasoning effort, Schema); no run needed. *No*: the setting is
+sequences, Reasoning effort, Schema, Image input); no run needed. *No*: the setting is
 greyed out while empty; set, it stays editable so you can clear it, and the card warns
 that it is not sent. When the node runs, such a setting is left out and the call still
 runs. *?*: it is sent; if the server refuses the request, the error names the setting
@@ -131,6 +132,25 @@ temperature = true
 image_input = false
 owner = ["image_input"]   # the values you set; reading again leaves them alone
 ```
+
+### Pictures
+
+Turn on *Image input* on Ask LLM or Stream LLM and the node gets an *Image* inlet: the
+model looks at the picture with the prompt, so a camera frame from a vision graph can be
+described, classified or counted. The endpoint's *Image input* feature decides as for any
+other setting: *No* greys the switch out, and a node that has it on anyway sends the
+prompt alone and says so on its card; *?* sends the picture, and a refusal names it.
+
+- **How it is sent**: as JPEG (quality 85), its longest side shrunk to *Max image size*
+  (1024 pixels by default; empty sends it as it is). Every API the nodes call takes JPEG:
+  a server gets an `image_url` part with a `data:image/jpeg;base64,…` URL, an agent program
+  an ACP image block. A model shrinks a large picture itself (to about 1500–2000 pixels on
+  hosted models, often under 1000 on local ones), so more pixels cost upload time, not
+  quality. Transparency is laid on white.
+- **What it costs**: Ask LLM keeps its answer while the picture stays the same, so a still
+  frame asks once. Each new picture is a new call, paid like any other, so a camera
+  running at 30 frames a second asks 30 times a second. Pass a frame on only as often as
+  you want an answer, with a sample or exec node before the LLM node.
 
 ### What a node sends and gets back
 

@@ -12,7 +12,8 @@ voice by sentences and a display by words at once.
 
 `Done` fires once the answer is complete, with the whole answer on `Text`. The
 `Endpoint`, `Prompt`, `System`, `Temperature`, `Top P`, `Max tokens`, `Seed`,
-`Stop sequences` and `Reasoning effort` are as on Ask LLM, which also says how a
+`Stop sequences`, `Reasoning effort` and `Image input` (with its `Image` inlet and
+`Max image size`) are as on Ask LLM, which also says how a
 setting the endpoint does not support is shown. `Usage` and `Thinking` are written
 once the answer is complete, as on Ask LLM; the reasoning never goes to the chunks. No
 endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
@@ -47,6 +48,8 @@ A stream is never pooled (ADR 0097): every listener gets every chunk.
 - **Seed** (settings) · default `None` — The same seed and request give the same answer, where the server honours it; none sends no seed
 - **Stop sequences** (settings) · default `''` — One per line: the answer ends before the first of them the model writes, which is left out; empty sends none
 - **Reasoning effort** (settings) · default `'default'` — How hard a reasoning model thinks before it answers: more takes longer and costs more tokens; default leaves the server's
+- **Image input** (settings) · default `False` — Gives the node an Image inlet: the model looks at the picture with the prompt. Greyed out while the endpoint does not take images
+- **Max image size** (settings) · default `1024` — The longest side of the picture sent, in pixels: a larger one is shrunk first. Models shrink large pictures themselves, so more costs upload time, not quality; none sends it as it is
 - **Usage** (settings) · default `''` — The tokens the last call took, as the server counts them: prompt=12 completion=80 total=92, and reasoning= where it gives it; empty when it gives no count (an agent program never does). Promote it to config to show it on the card, or to an outlet to read it in the graph
 - **Thinking** (settings) · default `''` — The model's reasoning before its last answer, where the server or agent gives it out; empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on
 - **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
@@ -54,4 +57,4 @@ A stream is never pooled (ADR 0097): every listener gets every chunk.
 ## Reference
 
 - Ports: `ask` (`haywire-core:type:EXEC`), `prompt` (`haywire-core:type:STRING`), `chunks` (`haybale-core:type:POOLED`), `done` (`haywire-core:type:EXEC`), `text` (`haywire-core:type:STRING`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.usage`, `settings.thinking`, `progress.main`
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.use_image`, `settings.max_image_size`, `settings.usage`, `settings.thinking`, `progress.main`

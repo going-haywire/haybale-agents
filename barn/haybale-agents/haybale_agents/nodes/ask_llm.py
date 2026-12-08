@@ -16,8 +16,11 @@ from haybale_agents.llm.node_support import (
     CHECKED_SETTINGS,
     LlmCallSettings,
     LlmProgress,
+    add_image_inlet,
     call,
     check_settings,
+    rebuild_image_inlet,
+    show_image_size,
     endpoint_name,
     give_answer,
     request_of,
@@ -120,6 +123,15 @@ class AskLlmNode(BaseNode):
       the node does not ask again. A schema that is not valid is an error on the node.
       Empty, `Data` is an empty dict.
 
+    - `Image input`: on, the node gets an `Image` inlet, and the model looks at the picture
+      with the prompt, so a camera frame can be described, classified or counted. The
+      picture is sent as JPEG, its longest side shrunk to `Max image size` (1024 pixels by
+      default; empty sends it as it is): a model shrinks a larger one itself, so more
+      pixels cost upload time, not quality. An empty image sends the prompt alone. Each new
+      picture is a new call, paid like any other: to describe a live camera now and then,
+      not every frame, let a sample or exec node pass a frame only as often as you want an
+      answer.
+
     Each endpoint knows which of these settings it supports (*Features* in its Edit form in
     the Agents editor). A setting it does not support is greyed out while empty; set, it
     carries a warning on the card as soon as it is set, and it is left out of the request,
@@ -129,7 +141,7 @@ class AskLlmNode(BaseNode):
 
     Without an endpoint picked, the node asks nothing and says so on its card.
 
-    The node asks again only when the prompt, the instructions, a setting or the endpoint's
+    The node asks again only when the prompt, the picture, the instructions, a setting or the endpoint's
     server or model (an agent program's program or model) changes: the last answer is kept with the graph, so opening or running a
     graph again makes no new call. The answer streams in while the card counts its
     characters; stopping the graph ends the call once the graph's stop grace (2 s) is over. A server that cannot be
@@ -159,20 +171,24 @@ class AskLlmNode(BaseNode):
                 description="The answer as a dict when a Schema is set and the answer fits it; else empty",
             )
         )
+        add_image_inlet(self)
 
     def post_init(self) -> None:
         self.settings._subscribe(self._on_settings_changed)
         check_settings(self)
+        show_image_size(self)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         """Another endpoint or setting asks again at the next run, and is checked now."""
         if name in ANSWER_SETTINGS:
             return  # written by the node from its own answer
+        if name == "use_image":
+            rebuild_image_inlet(self)
         if name in CHECKED_SETTINGS:
             check_settings(self)
         self.run_again()
 
-    def worker(self, context: ExecutionContext, prompt: str = "") -> None:
+    def worker(self, context: ExecutionContext, prompt: str = "", image: Any = None) -> None:
         prompt = prompt or ""
         if not prompt.strip():
             self._give("", {})
@@ -185,7 +201,7 @@ class AskLlmNode(BaseNode):
             schema = parse_schema(self.settings.schema)
         except SchemaInvalid as exc:
             raise LlmError(str(exc)) from None
-        request = request_of(self.settings, prompt, schema)
+        request = request_of(self.settings, prompt, schema, image)
         backend = open_backend(name)
         checked = check_request(backend.endpoint, request)
         key = _answer_key(name, backend.identity, checked.request, schema)
@@ -245,6 +261,7 @@ def _answer_key(name: str, identity: tuple[str, ...], request: Any, schema: dict
         "seed": request.seed,
         "stop": list(request.stop) if request.stop else None,
         "reasoning_effort": request.reasoning_effort,
+        "image": request.image.digest if request.image is not None else None,
     }
     if any(value is not None for value in extra.values()):
         data.append(extra)  # left out while unset, so a kept answer from before these settings holds

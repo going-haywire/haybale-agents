@@ -148,11 +148,18 @@ class HttpEndpointBackend:
         return headers
 
 
-def _messages(request: TextRequest) -> list[dict[str, str]]:
-    messages = []
+def _messages(request: TextRequest) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
     if request.system.strip():
         messages.append({"role": "system", "content": request.system})
-    messages.append({"role": "user", "content": request.prompt})
+    if request.image is None:
+        messages.append({"role": "user", "content": request.prompt})
+    else:
+        content = [
+            {"type": "text", "text": request.prompt},
+            {"type": "image_url", "image_url": {"url": request.image.data_url}},
+        ]
+        messages.append({"role": "user", "content": content})
     return messages
 
 
