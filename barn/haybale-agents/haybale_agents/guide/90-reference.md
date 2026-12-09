@@ -42,7 +42,7 @@ principal = "chat-gemini"
 
 ## LLM endpoints
 
-The same file holds the LLM endpoints that *Ask LLM* and *Stream LLM* call,
+The same file holds the LLM endpoints that *Ask LLM*, *Stream LLM* and *LLM Conversation* call,
 `[endpoints.<name>]`, of two kinds. Add them with *Add* under *LLM endpoints*: the wizard
 asks for the kind first.
 
@@ -135,7 +135,7 @@ owner = ["image_input"]   # the values you set; reading again leaves them alone
 
 ### Pictures
 
-Turn on *Image input* on Ask LLM or Stream LLM and the node gets an *Image* inlet: the
+Turn on *Image input* on Ask LLM, Stream LLM or LLM Conversation and the node gets an *Image* inlet: the
 model looks at the picture with the prompt, so a camera frame from a vision graph can be
 described, classified or counted. The endpoint's *Image input* feature decides as for any
 other setting: *No* greys the switch out, and a node that has it on anyway sends the
@@ -171,6 +171,33 @@ After each call the node writes two settings of its own:
 
 Both stay in the panel; promote one to config to show it on the card, or to an outlet to
 use it in the graph. Writing them asks nothing again.
+
+### A conversation
+
+Ask LLM and Stream LLM forget each call. *LLM Conversation* remembers: each *Ask* sends
+*Prompt* as the next turn, with every earlier turn, and *History* gives the turns out.
+
+What it is doing shows under *Conversation* in the node's panel; promote any of these to
+the card, or to an outlet so the graph can act on it:
+
+- **State**: `new` (no turns yet), `asking`, `ready` (holds *Turns* turns and waits) or
+  `failed` (the last Ask failed; the turn was not kept and the error is on the node).
+- **Turns**: how many turns it holds. Each is sent again with every Ask, so it costs
+  tokens at every turn: to keep a conversation short, fire *Reset* from the graph at a
+  count of your choice.
+- **Program** (an agent program only): `stopped`, `starting` or `running`.
+
+It changes only through what you or the graph do:
+
+- **It ends** on *Reset*, and when *Endpoint* or *System* changes, or the endpoint's
+  server, model or program does. Not when the graph stops.
+- **It lives in the studio's memory** only. It is not saved with the graph; save
+  *History* yourself to keep it.
+- **Pictures**: only the turn's own picture is sent; an earlier turn carries `[image]`.
+- **An agent program** starts at the first Ask and keeps running between turns, so only
+  that one waits for its start-up. It stops when the graph stops, on *Reset*, on a change
+  that ends the conversation, when an Ask fails and when the node is removed; the next
+  Ask starts it again and sends it the earlier turns first, as one transcript.
 
 ## What the agent gets
 

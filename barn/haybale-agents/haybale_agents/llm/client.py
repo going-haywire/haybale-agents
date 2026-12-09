@@ -152,6 +152,9 @@ def _messages(request: TextRequest) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
     if request.system.strip():
         messages.append({"role": "system", "content": request.system})
+    for turn in request.history:
+        messages.append({"role": "user", "content": turn.asked})
+        messages.append({"role": "assistant", "content": turn.answer})
     if request.image is None:
         messages.append({"role": "user", "content": request.prompt})
     else:

@@ -14,8 +14,8 @@ from chat_support import SCRIPTED_RECIPE, scripted_profile
 
 from haybale_agents.chat.profiles import profiles_path, save_profile
 from haybale_agents.chat.recipes import RECIPES
-from haybale_agents.llm.agent_backend import AgentBackend
-from haybale_agents.llm.backend import Cancelled, EndpointMissing, LlmError, TextRequest, open_backend
+from haybale_agents.llm.agent_backend import TRANSCRIPT_INTRO, AgentBackend, AgentSession
+from haybale_agents.llm.backend import Cancelled, EndpointMissing, LlmError, TextRequest, Turn, open_backend
 from haybale_agents.llm.endpoints import LlmEndpoint, save_endpoint
 from haybale_agents.llm.node_support import endpoint_options
 
@@ -117,6 +117,74 @@ def test_each_call_is_a_new_session(chat_home: Path) -> None:
     _ask(backend, "first")
     text, _ = _ask(backend, "/recall")
     assert text == "recall: "
+
+
+# --- A conversation's session, kept open between turns ---------------------------------------------
+
+
+def _turn(session: AgentSession, prompt: str, *history: Turn, **request: Any) -> str:
+    return session.complete(TextRequest(prompt=prompt, history=tuple(history), **request)).text
+
+
+def test_a_kept_open_session_remembers_its_turns(chat_home: Path) -> None:
+    session = AgentSession(_backend())
+    try:
+        assert _turn(session, "first") == "first"
+        assert session.is_open
+        assert _turn(session, "/recall", Turn("first", "first")) == "recall: first"
+    finally:
+        session.close()
+    assert not session.is_open
+
+
+def test_system_goes_only_with_a_sessions_first_turn(chat_home: Path) -> None:
+    session = AgentSession(_backend())
+    try:
+        assert _turn(session, "a", system="SYS ") == "SYS a"
+        assert _turn(session, "b", Turn("a", "SYS a"), system="SYS ") == "b"
+    finally:
+        session.close()
+
+
+def test_a_closed_session_starts_again_with_the_transcript(chat_home: Path) -> None:
+    states: list[str] = []
+    session = AgentSession(_backend(), states.append)
+    try:
+        assert _turn(session, "first") == "first"
+        assert states == ["starting", "running"]
+        session.close()
+        assert states[-1] == "stopped" and not session.is_open
+
+        answer = _turn(session, "next", Turn("first", "an answer", image=True), system="SYS ")
+    finally:
+        session.close()
+    assert states == ["starting", "running", "stopped", "starting", "running", "stopped"]
+    assert (
+        answer
+        == "SYS " + "\n\n".join([TRANSCRIPT_INTRO, "User: first\n[image]", "Assistant: an answer"]) + "next"
+    )
+
+
+def test_a_program_that_exits_by_itself_says_it_stopped(chat_home: Path) -> None:
+    states: list[str] = []
+    session = AgentSession(_backend(), states.append)
+    _turn(session, "first")
+
+    with pytest.raises(LlmError, match="exited"):
+        _turn(session, "/exit", Turn("first", "first"))
+    assert states[-1] == "stopped" and not session.is_open
+
+
+def test_a_cancelled_turn_closes_the_session(chat_home: Path) -> None:
+    session = AgentSession(_backend())
+    cancel = threading.Event()
+    threading.Timer(0.5, cancel.set).start()
+
+    with pytest.raises(Cancelled):
+        session.complete(TextRequest("/slow"), cancel=cancel)
+    assert not session.is_open
+    assert _turn(session, "again") == "again"
+    session.close()
 
 
 def test_the_profiles_model_is_asked_for(chat_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
