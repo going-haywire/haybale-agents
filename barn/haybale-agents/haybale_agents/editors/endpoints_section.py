@@ -51,8 +51,8 @@ SERVER_HINT = (
 )
 
 AGENT_HINT = (
-    "A program Haywire has a recipe for, so your subscription answers the nodes. Each call starts "
-    "it sandboxed, with no MCP servers and its own tools off, sends the prompt and stops it again; "
+    "A program Haywire has a recipe for, so your subscription answers the nodes. It runs "
+    "sandboxed, with no MCP servers and its own tools off, and each call gets a fresh session; "
     "your own settings for the program (instructions, memory) stay out where its recipe can keep "
     "them out."
 )

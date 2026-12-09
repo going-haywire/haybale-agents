@@ -17,6 +17,15 @@ def scripted_recipe(monkeypatch: pytest.MonkeyPatch) -> object:
     return SCRIPTED_RECIPE
 
 
+@pytest.fixture(autouse=True)
+def kept_programs() -> Iterator[None]:
+    """Every test ends with no agent program kept open for the LLM nodes (``llm.agent_program``)."""
+    from haybale_agents.llm.agent_program import PROGRAMS
+
+    yield
+    PROGRAMS.close_all()
+
+
 IDLE_TIMEOUT_S = 30.0
 """How long a test waits for a chat to go idle before it fails naming the tasks left (#27)."""
 

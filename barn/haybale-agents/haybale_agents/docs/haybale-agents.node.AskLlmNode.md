@@ -10,11 +10,13 @@ the Agents editor, of either kind:
 - a **server**: an OpenAI-compatible server such as Ollama, llama-server, LM Studio or
   a hosted API, and a model on it;
 - an **agent program**: a program such as Claude Code or Codex and a model it offers,
-  so your subscription answers. Each call starts the program sandboxed, with no MCP
-  servers and its own tools off, sends the prompt and stops it again; the agent cannot
-  reach the studio or the machine, and your own settings for it stay out where its
-  recipe can keep them out. A call takes the program's start-up time on top of the
-  answer.
+  so your subscription answers. The program runs sandboxed, with no MCP servers and
+  its own tools off; the agent cannot reach the studio or the machine, and your own
+  settings for it stay out where its recipe can keep them out. Its first call starts it,
+  and it keeps running for the next ones, shared by every Ask LLM and Stream LLM on that
+  endpoint; each call opens a fresh, empty session in it, so the agent knows nothing of
+  an earlier call. It stops once the last graph that called it stops. A program that
+  cannot close a session (Haywire checks at its start) is started for each call instead.
 
 The graph stores only the endpoint's name, which each machine resolves to its own
 endpoint; a name this machine lacks is an error on the node, never another endpoint.
@@ -34,7 +36,7 @@ A chat agent never answers a node.
 - `Reasoning effort`: how hard a reasoning model thinks before it answers (none,
   minimal, low, medium, high); default sends nothing.
 
-Two settings the node writes itself, after each call:
+Three settings the node writes itself:
 
 - `Usage`: the tokens the call took, as the server counts them
   (`prompt=12 completion=80 total=92`, and `reasoning=` where the server gives it);
@@ -42,8 +44,10 @@ Two settings the node writes itself, after each call:
 - `Thinking`: the model's reasoning before the answer, where the server or the agent
   gives it out; empty otherwise. The panel shows its start on one line; the expand
   button opens all of it.
+- `Program` (an agent program only): the endpoint's program, `stopped`, `starting` or
+  `running`; every node on that endpoint shows the same.
 
-Both stay in the panel; promote one to config to show it on the card, or to an outlet
+They stay in the panel; promote one to config to show it on the card, or to an outlet
 to use it in the graph.
 
 - `Schema`: a JSON schema of an object (top-level `"type": "object"`). Set, the answer
@@ -109,10 +113,11 @@ Stream LLM.
 - **Max image size** (settings) · default `1024` — The longest side of the picture sent, in pixels: a larger one is shrunk first. Models shrink large pictures themselves, so more costs upload time, not quality; none sends it as it is
 - **Usage** (settings) · default `''` — The tokens the last call took, as the server counts them: prompt=12 completion=80 total=92, and reasoning= where it gives it; empty when it gives no count (an agent program never does). Promote it to config to show it on the card, or to an outlet to read it in the graph
 - **Thinking** (settings) · default `''` — The model's reasoning before its last answer, where the server or agent gives it out; empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on
+- **Program** (settings) · default `'stopped'` — The endpoint's agent program, shared by every Ask LLM and Stream LLM that calls it: stopped, starting or running. While it runs, each call opens a fresh, empty session in it and skips the program's start; it stops once the last graph that called it stops. It stays stopped for a program that cannot close a session: each call then starts its own. Hidden for a server
 - **Schema** (settings) · default `''` — A JSON schema of an object the answer must fit, given out on Data; empty asks for text only. Promote it to an inlet to feed it from the graph
 - **Answer** (progress) · default `PROGRESS(active=False, fraction=None, label='')`
 
 ## Reference
 
 - Ports: `prompt` (`haywire-core:type:STRING`), `text` (`haywire-core:type:STRING`), `data` (`haybale-core:type:DICT`), `progress.main` (`haywire-core:type:PROGRESS`)
-- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.use_image`, `settings.max_image_size`, `settings.usage`, `settings.thinking`, `settings.schema`, `progress.main`
+- Settings: `settings.system`, `settings.endpoint`, `settings.temperature`, `settings.max_tokens`, `settings.top_p`, `settings.seed`, `settings.stop`, `settings.reasoning_effort`, `settings.use_image`, `settings.max_image_size`, `settings.usage`, `settings.thinking`, `settings.program`, `settings.schema`, `progress.main`

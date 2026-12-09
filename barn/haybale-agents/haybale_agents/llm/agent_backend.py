@@ -2,9 +2,10 @@
 
 So a Claude Code or Codex subscription (or any program Haywire has a recipe for) can
 serve Ask LLM and Stream LLM. The endpoint (``llm.endpoints``, ``program = …``) names the
-program and its model. Each call starts the program, opens one ACP session, sends the
-prompt, collects the agent's message text and stops the program again: a node's call
-knows nothing of an earlier one, as with a server.
+program and its model. :class:`AgentBackend` starts the program, opens one ACP session,
+sends the prompt, collects the agent's message text and stops the program again: a node's
+call knows nothing of an earlier one, as with a server. Ask LLM and Stream LLM keep the
+program running between calls instead, with a fresh session per call (``llm.agent_program``).
 
 What the call controls (plan decision 2.8) is all it uses:
 
@@ -533,36 +534,8 @@ class _AgentCall:
         proc: asyncio.subprocess.Process | None = None
         conn: Any = None
         try:
-            try:
-                command = program_command(self.profile)
-                cwd = own_folder_made(self.profile)
-                env, missing = program_environment(self.profile)
-                env.update(self.backend.recipe.node_env)
-            except StartError as exc:
-                raise self._error(str(exc)) from None
-            if missing:
-                self.note(f"Not set in the studio's environment, so not passed: {', '.join(missing)}")
-            with self.backend.log_path.open("ab") as log:
-                proc = await asyncio.create_subprocess_exec(
-                    command[0],
-                    *command[1:],
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=log,
-                    env=env,
-                    cwd=str(cwd),
-                    **_spawn_kwargs(),
-                )
-            _LIVE_GROUPS.add(proc.pid)
-            assert proc.stdin is not None and proc.stdout is not None
-            recipe = self.backend.recipe
-            conn = connect_to_agent(
-                cast(Client, _NodeClient(self)),
-                proc.stdin,
-                proc.stdout,
-                use_unstable_protocol=recipe.names_session,  # session/set_title is not stable ACP yet
-            )
-            session_id = await self._open(conn, recipe, cwd, proc)
+            proc, conn, cwd = await self._spawn(_NodeClient(self))
+            session_id = await self._open(conn, cwd, proc)
             if session_id is None or self.request is None:
                 return
             if self.persistent:
@@ -583,6 +556,41 @@ class _AgentCall:
         finally:
             await self._close_turns()
             await self._shutdown(conn, proc)
+
+    async def _spawn(self, client: Any) -> tuple[asyncio.subprocess.Process, Any, Path]:
+        """Start the program in its own folder and connect to it; return it, the connection and the folder.
+
+        The caller ends the program with :meth:`_shutdown`, whatever happens.
+        """
+        try:
+            command = program_command(self.profile)
+            cwd = own_folder_made(self.profile)
+            env, missing = program_environment(self.profile)
+            env.update(self.backend.recipe.node_env)
+        except StartError as exc:
+            raise self._error(str(exc)) from None
+        if missing:
+            self.note(f"Not set in the studio's environment, so not passed: {', '.join(missing)}")
+        with self.backend.log_path.open("ab") as log:
+            proc = await asyncio.create_subprocess_exec(
+                command[0],
+                *command[1:],
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log,
+                env=env,
+                cwd=str(cwd),
+                **_spawn_kwargs(),
+            )
+        _LIVE_GROUPS.add(proc.pid)
+        assert proc.stdin is not None and proc.stdout is not None
+        conn = connect_to_agent(
+            cast(Client, client),
+            proc.stdin,
+            proc.stdout,
+            use_unstable_protocol=self.backend.recipe.names_session,  # session/set_title is not stable ACP yet
+        )
+        return proc, conn, cwd
 
     async def _wait_next(self) -> tuple[TextRequest, queue.Queue[Any]] | None:
         """Wait for a kept-open session's next turn; ``None`` once stopped."""
@@ -630,8 +638,16 @@ class _AgentCall:
             proc, f"the agent did not answer within {self.backend.start_timeout:.0f} s while starting"
         )
 
-    async def _open(self, conn: Any, recipe: Any, cwd: Path, proc: asyncio.subprocess.Process) -> str | None:
+    async def _open(self, conn: Any, cwd: Path, proc: asyncio.subprocess.Process) -> str | None:
         """Initialize and open a session with no MCP servers; return its id, ``None`` when stopped."""
+        init = await self._initialize(conn, proc)
+        if init is None:
+            return None
+        return await self._new_session(conn, cwd, proc, init)
+
+    async def _initialize(self, conn: Any, proc: asyncio.subprocess.Process) -> Any:
+        """Initialize the program and check it is the recipe's; return its answer, ``None`` when stopped."""
+        recipe = self.backend.recipe
         init = await self._step(
             conn.initialize(
                 protocol_version=PROTOCOL_VERSION,
@@ -666,6 +682,14 @@ class _AgentCall:
                 info.version or "this version",
                 recipe.checked_text,
             )
+        return init
+
+    async def _new_session(
+        self, conn: Any, cwd: Path, proc: asyncio.subprocess.Process, init: Any
+    ) -> str | None:
+        """Open a session with no MCP servers in the initialized program; return its id, ``None`` when stopped."""
+        recipe = self.backend.recipe
+        info = init.agent_info
         try:
             session = await self._step(
                 conn.new_session(cwd=str(cwd), mcp_servers=[], **_node_meta(recipe)), proc

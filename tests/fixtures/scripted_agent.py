@@ -5,7 +5,7 @@
 # Changed: scripted answers for the tests (tool calls, permissions, a slow turn, an
 # exit, stderr output, a child process, a title, a recall), a report of what the
 # client sent, sessions stored on disk to resume or load, session/set_title, model
-# options and a reconnect command.
+# options, a reconnect command and session/close.
 """A scripted ACP agent for the tests: no network, no model.
 
 It echoes a prompt back in two chunks, unless the prompt is one of these:
@@ -24,6 +24,11 @@ It echoes a prompt back in two chunks, unless the prompt is one of these:
 - ``/answer <text>`` as the last text block: answers ``<text>``, whatever came before it.
 - ``/blocks``: answers with JSON of the prompt's blocks: each one's type, and a text
   block's text or an image block's MIME type and base64 data.
+
+- ``/pid``: answers the agent's process id and how many sessions it holds open, ``<pid> <n>``.
+
+Every session offers ``session/close``, which forgets it; with ``SCRIPTED_AGENT_NO_CLOSE=1``
+it offers none.
 
 With ``SCRIPTED_AGENT_AUTH=1`` in its environment, ``session/new`` answers
 *authentication required*.
@@ -69,6 +74,8 @@ from acp.schema import (
     PromptCapabilities,
     AgentMessageChunk,
     AgentThoughtChunk,
+    CloseSessionResponse,
+    SessionCloseCapabilities,
     AuthMethodAgent,
     LoadSessionResponse,
     ResumeSessionResponse,
@@ -157,7 +164,10 @@ class ScriptedAgent(Agent):
                 prompt_capabilities=PromptCapabilities(image=os.environ.get("SCRIPTED_AGENT_IMAGE") == "1"),
                 load_session=OFFERS.startswith("load"),
                 session_capabilities=SessionCapabilities(
-                    resume=SessionResumeCapabilities() if OFFERS == "resume" else None
+                    resume=SessionResumeCapabilities() if OFFERS == "resume" else None,
+                    close=None
+                    if os.environ.get("SCRIPTED_AGENT_NO_CLOSE") == "1"
+                    else SessionCloseCapabilities(),
                 ),
             ),
         )
@@ -246,6 +256,11 @@ class ScriptedAgent(Agent):
         sessions = _read_store()
         sessions[session_id] = {"prompts": self.sessions[session_id]["prompts"]}
         _write_store(sessions)
+
+    async def close_session(self, session_id: str, **kwargs: Any) -> CloseSessionResponse:
+        self.sessions.pop(session_id, None)
+        self.cancelled.pop(session_id, None)
+        return CloseSessionResponse()
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         self.cancelled[session_id].set()
@@ -366,6 +381,8 @@ class ScriptedAgent(Agent):
             await self._say(session_id, "updated")
         elif text == "/recall":
             await self._say(session_id, "recall: " + " | ".join(earlier))
+        elif text == "/pid":
+            await self._say(session_id, f"{os.getpid()} {len(self.sessions)}")
         elif text == "/spawn":
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             await self._say(session_id, str(child.pid))

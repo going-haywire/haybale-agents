@@ -14,7 +14,7 @@ from haybale_agents.llm.capabilities import check_request
 from haybale_agents.llm.node_support import (
     ANSWER_SETTINGS,
     CHECKED_SETTINGS,
-    LlmCallSettings,
+    KeptProgramSettings,
     LlmProgress,
     add_image_inlet,
     call,
@@ -27,11 +27,14 @@ from haybale_agents.llm.node_support import (
     result_notes,
     show,
     show_features,
+    kept_open,
+    release_program,
+    show_program,
 )
 from haybale_agents.llm.structured import SchemaInvalid, answer_data, parse_schema
 
 
-class AskLlmSettings(LlmCallSettings):
+class AskLlmSettings(KeptProgramSettings):
     """Ask LLM's call settings, and the shape of the answer."""
 
     schema = setting[STRING](
@@ -78,11 +81,13 @@ class AskLlmNode(BaseNode):
     - a **server**: an OpenAI-compatible server such as Ollama, llama-server, LM Studio or
       a hosted API, and a model on it;
     - an **agent program**: a program such as Claude Code or Codex and a model it offers,
-      so your subscription answers. Each call starts the program sandboxed, with no MCP
-      servers and its own tools off, sends the prompt and stops it again; the agent cannot
-      reach the studio or the machine, and your own settings for it stay out where its
-      recipe can keep them out. A call takes the program's start-up time on top of the
-      answer.
+      so your subscription answers. The program runs sandboxed, with no MCP servers and
+      its own tools off; the agent cannot reach the studio or the machine, and your own
+      settings for it stay out where its recipe can keep them out. Its first call starts it,
+      and it keeps running for the next ones, shared by every Ask LLM and Stream LLM on that
+      endpoint; each call opens a fresh, empty session in it, so the agent knows nothing of
+      an earlier call. It stops once the last graph that called it stops. A program that
+      cannot close a session (Haywire checks at its start) is started for each call instead.
 
     The graph stores only the endpoint's name, which each machine resolves to its own
     endpoint; a name this machine lacks is an error on the node, never another endpoint.
@@ -102,7 +107,7 @@ class AskLlmNode(BaseNode):
     - `Reasoning effort`: how hard a reasoning model thinks before it answers (none,
       minimal, low, medium, high); default sends nothing.
 
-    Two settings the node writes itself, after each call:
+    Three settings the node writes itself:
 
     - `Usage`: the tokens the call took, as the server counts them
       (`prompt=12 completion=80 total=92`, and `reasoning=` where the server gives it);
@@ -110,8 +115,10 @@ class AskLlmNode(BaseNode):
     - `Thinking`: the model's reasoning before the answer, where the server or the agent
       gives it out; empty otherwise. The panel shows its start on one line; the expand
       button opens all of it.
+    - `Program` (an agent program only): the endpoint's program, `stopped`, `starting` or
+      `running`; every node on that endpoint shows the same.
 
-    Both stay in the panel; promote one to config to show it on the card, or to an outlet
+    They stay in the panel; promote one to config to show it on the card, or to an outlet
     to use it in the graph.
 
     - `Schema`: a JSON schema of an object (top-level `"type": "object"`). Set, the answer
@@ -177,6 +184,14 @@ class AskLlmNode(BaseNode):
         self.settings._subscribe(self._on_settings_changed)
         check_settings(self)
         show_image_size(self)
+        show_program(self)
+
+    def on_shutdown(self, context: ExecutionContext) -> None:
+        """The graph stops: the node lets go of its agent program."""
+        release_program(self)
+
+    def on_teardown(self) -> None:
+        release_program(self, forget=True)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         """Another endpoint or setting asks again at the next run, and is checked now."""
@@ -186,6 +201,8 @@ class AskLlmNode(BaseNode):
             rebuild_image_inlet(self)
         if name in CHECKED_SETTINGS:
             check_settings(self)
+        if name == "endpoint":
+            show_program(self)
         self.run_again()
 
     def worker(self, context: ExecutionContext, prompt: str = "", image: Any = None) -> None:
@@ -217,7 +234,7 @@ class AskLlmNode(BaseNode):
             self._give(getattr(self.store, "answer", ""), dict(getattr(self.store, "answer_data", {}) or {}))
             return None
         try:
-            result = call(self, context, name, request, backend=backend)
+            result = call(self, context, name, request, backend=kept_open(self, backend))
         except Cancelled:
             return None
         notes = result_notes(result)
