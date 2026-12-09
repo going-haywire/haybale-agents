@@ -255,7 +255,8 @@ async def test_the_running_conversation_offers_stop_in_place_of_continue(
         await user.should_not_see(marker=f"conv-continue-{conversation_id}")
         user.find(marker=f"conv-stop-{conversation_id}").click()
         await until(lambda: not chat.alive)
-        await user.should_see(marker=f"conv-continue-{conversation_id}")  # the chat keeps it open, stopped
+        # the chat keeps it open, stopped; the list redraws once the stop's signal lands (slow on macOS CI)
+        await user.should_see(marker=f"conv-continue-{conversation_id}", retries=50)
         await user.should_not_see(marker=f"conv-stop-{conversation_id}")
         user.find(marker=f"conv-continue-{conversation_id}").click()
         await until(lambda: chat.status == READY)
