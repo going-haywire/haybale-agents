@@ -17,17 +17,14 @@ from haywire.api import (
     Promotable,
     StoreStrategy,
     TextWidget,
-    UiState,
     bag,
     node,
     setting,
 )
 
-from haybale_agents.chat.profiles import ProfileError
 from haybale_agents.llm.agent_backend import PROGRAM_STOPPED, AgentBackend, AgentSession
 from haybale_agents.llm.backend import Cancelled, LlmError, TextBackend, Turn, open_backend
 from haybale_agents.llm.capabilities import check_request
-from haybale_agents.llm.endpoints import load_endpoints
 from haybale_agents.llm.node_support import (
     CHECKED_SETTINGS,
     LlmCallSettings,
@@ -39,6 +36,7 @@ from haybale_agents.llm.node_support import (
     rebuild_image_inlet,
     request_of,
     show_image_size,
+    show_program,
     warn,
 )
 from haybale_agents.nodes.stream_llm import _streams
@@ -224,7 +222,7 @@ class LlmConversationNode(BaseNode):
         self.settings._subscribe(self._on_settings_changed)
         check_settings(self)
         show_image_size(self)
-        self._show_program()
+        show_program(self)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         if name in WRITTEN_SETTINGS:
@@ -234,7 +232,7 @@ class LlmConversationNode(BaseNode):
         if name in CHECKED_SETTINGS:
             check_settings(self)
         if name == "endpoint":
-            self._show_program()
+            show_program(self)
         if name in ENDING_SETTINGS:
             self.end_conversation()
 
@@ -329,15 +327,3 @@ class LlmConversationNode(BaseNode):
     def _set(self, name: str, value: Any) -> None:
         if getattr(self.settings, name) != value:
             setattr(self.settings, name, value)
-
-    def _show_program(self) -> None:
-        """Show *Program* unless the endpoint is known to be a server."""
-        name = str(self.settings.endpoint or "").strip()
-        server = False
-        if name:
-            try:
-                found = next((e for e in load_endpoints() if e.name == name), None)
-            except ProfileError:
-                found = None
-            server = found is not None and not found.is_agent
-        self.settings._set_ui_state("program", UiState.HIDDEN if server else UiState.NORMAL)

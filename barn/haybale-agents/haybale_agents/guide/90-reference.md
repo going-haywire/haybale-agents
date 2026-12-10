@@ -52,8 +52,15 @@ asks for the kind first.
   form reads them by starting the program once, with no prompt), and `path` and `env` as
   for an agent. So a Claude Code or Codex subscription answers a graph.
 
-Each call to an agent program starts it, opens one session, sends the prompt and stops it
-again:
+Ask LLM and Stream LLM keep an agent program running between calls: one per endpoint,
+shared by every node that calls it, started by the first call and stopped once the last
+graph that called it stops (or the studio exits). Each call opens a fresh, empty session
+in it, sends the prompt and closes the session, so a call knows nothing of an earlier one;
+calls of several nodes run side by side. A cancelled or failed call closes only its own
+session; a program that exits fails the calls it was answering, and the next call starts
+it again. A program that does not offer `session/close` is started for each call instead.
+The nodes' *Program* shows its state: `stopped`, `starting` or `running`. Each session
+gets:
 
 - **No MCP servers**, not even the Farmhand bridge: it cannot reach the studio, and it has
   no principal.

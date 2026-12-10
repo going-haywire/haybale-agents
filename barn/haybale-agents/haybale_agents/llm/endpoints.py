@@ -14,8 +14,8 @@ be written by hand.
     timeout_s = 120              # seconds without new text before the call fails
 
 **An agent program**: a program Haywire has a recipe for, so a subscription (Claude Code,
-Codex, …) answers the nodes. Each call starts it sandboxed, with no MCP servers and none of
-the user's own settings for it (``llm.agent_backend``)::
+Codex, …) answers the nodes. It runs sandboxed, with no MCP servers and none of the user's
+own settings for it, a fresh session per call (``llm.agent_backend``, ``llm.agent_program``)::
 
     [endpoints.claude-sonnet]
     label = "Claude Code (Sonnet)"

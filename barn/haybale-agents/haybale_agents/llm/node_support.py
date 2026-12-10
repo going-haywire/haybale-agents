@@ -28,6 +28,8 @@ from haywire.api import (
 )
 
 from haybale_agents.chat.profiles import ProfileError
+from haybale_agents.llm.agent_backend import PROGRAM_STOPPED, AgentBackend
+from haybale_agents.llm.agent_program import PROGRAMS
 from haybale_agents.llm.backend import (
     ADD_HINT,
     LlmError,
@@ -52,7 +54,7 @@ FEATURES_KIND = "llm-features"
 CHECKED_SETTINGS = frozenset({"endpoint", *(f.field for f in FEATURES if f.field)})
 """The settings whose change re-checks the node's settings against its endpoint."""
 
-ANSWER_SETTINGS = frozenset({"usage", "thinking"})
+ANSWER_SETTINGS = frozenset({"usage", "thinking", "program"})
 """The settings the node writes itself, from each answer: their change asks nothing again."""
 
 DEFAULT_EFFORT = "default"
@@ -199,6 +201,26 @@ class LlmCallSettings(NodeSettings):
             "empty otherwise. Promote it to config to show it on the card, or to an outlet to pass it on"
         ),
         widget=TextPeekWidget.config(properties={"title": "Thinking"}),
+        promotable=Promotable.OUTLET | Promotable.CONFIG,
+        store=StoreStrategy.NEVER,
+    )
+
+
+class KeptProgramSettings(LlmCallSettings):
+    """The call settings of a node that keeps its endpoint's agent program open (Ask LLM, Stream LLM)."""
+
+    program = setting[STRING](
+        PROGRAM_STOPPED,
+        label="Program",
+        category="Answer",
+        description=(
+            "The endpoint's agent program, shared by every Ask LLM and Stream LLM that calls it: "
+            "stopped, starting or running. While it runs, each call opens a fresh, empty session in it "
+            "and skips the program's start; it stops once the last graph that called it stops. It stays "
+            "stopped for a program that cannot close a session: each call then starts its own. Hidden "
+            "for a server"
+        ),
+        widget=LabelWidget.config(),
         promotable=Promotable.OUTLET | Promotable.CONFIG,
         store=StoreStrategy.NEVER,
     )
@@ -411,3 +433,43 @@ def show_features(node: Any, endpoint: LlmEndpoint | None) -> None:
     node.wrapper.replace_warnings(
         FEATURES_KIND, [NodeWarning(m, source_version=None, kind=FEATURES_KIND) for m in warnings]
     )
+
+
+def show_program(node: Any) -> None:
+    """Show *Program* unless the node's endpoint is known to be a server."""
+    name = str(node.settings.endpoint or "").strip()
+    server = False
+    if name:
+        try:
+            found = next((e for e in load_endpoints() if e.name == name), None)
+        except ProfileError:
+            found = None
+        server = found is not None and not found.is_agent
+    node.settings._set_ui_state("program", UiState.HIDDEN if server else UiState.NORMAL)
+
+
+def kept_open(node: Any, backend: TextBackend) -> TextBackend:
+    """Return what answers ``node``'s call: its endpoint's kept-open agent program, or the server.
+
+    The node holds the program until :func:`release_program`, and its *Program* shows the
+    program's state.
+    """
+    if not isinstance(backend, AgentBackend):
+        release_program(node, forget=True)
+        return backend
+    return PROGRAMS.answerer(id(node), backend, lambda state: _show_state(node, state))
+
+
+def release_program(node: Any, *, forget: bool = False) -> None:
+    """``node`` lets go of its agent program (its graph stops); the last node to let go stops it.
+
+    ``forget``: the node is removed, or calls a server now; its *Program* says ``stopped``.
+    """
+    PROGRAMS.release(id(node), forget=forget)
+    if forget:
+        _show_state(node, PROGRAM_STOPPED)
+
+
+def _show_state(node: Any, state: str) -> None:
+    if node.settings.program != state:
+        node.settings.program = state

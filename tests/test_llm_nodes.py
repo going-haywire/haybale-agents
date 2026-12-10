@@ -149,6 +149,38 @@ def test_ask_through_an_agent_program(graph: Any, chat_home: Path) -> None:
     assert _warnings(node) == ["Max tokens: Sub does not support it, so it is not sent"]
 
 
+def test_ask_and_stream_share_the_endpoints_program_until_the_graph_stops(
+    graph: Any, chat_home: Path
+) -> None:
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    ask, stream = _node(graph, *ASK), _node(graph, *STREAM)
+    ask.settings.endpoint = stream.settings.endpoint = "sub"
+    assert ask.settings.program == stream.settings.program == "stopped"
+
+    ask.worker(_context(), prompt="/pid")
+    assert ask.settings.program == "running"
+    stream.worker(_context("ask"), prompt="/pid")
+    assert ask.ports["text"].get_value().split()[0] == stream.ports["text"].get_value().split()[0]
+    assert stream.settings.program == "running"
+
+    ask.on_shutdown(_context())
+    assert stream.settings.program == "running"  # Stream LLM still holds it
+    stream.on_shutdown(_context())
+    assert ask.settings.program == stream.settings.program == "stopped"
+
+
+def test_program_shows_only_for_an_agent_program(graph: Any, endpoint: LlmEndpoint) -> None:
+    from haywire.api import UiState
+
+    save_endpoint(LlmEndpoint("sub", "Sub", program="scripted"), profiles_path())
+    for node in (_node(graph, *ASK), _node(graph, *STREAM)):
+        assert node.settings._effective_ui_state("program") == UiState.NORMAL
+        node.settings.endpoint = "fake"
+        assert node.settings._effective_ui_state("program") == UiState.HIDDEN
+        node.settings.endpoint = "sub"
+        assert node.settings._effective_ui_state("program") == UiState.NORMAL
+
+
 def test_a_chat_agent_is_a_node_error_never_a_fallback(graph: Any, chat_home: Path) -> None:
     from chat_support import scripted_profile
 

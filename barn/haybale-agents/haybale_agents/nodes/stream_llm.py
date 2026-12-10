@@ -10,7 +10,7 @@ from haywire.api import EXEC, STRING, BaseNode, ExecutionContext, NodeType, Text
 from haybale_agents.llm.backend import Cancelled
 from haybale_agents.llm.node_support import (
     CHECKED_SETTINGS,
-    LlmCallSettings,
+    KeptProgramSettings,
     LlmProgress,
     add_image_inlet,
     call,
@@ -19,8 +19,12 @@ from haybale_agents.llm.node_support import (
     show_image_size,
     endpoint_name,
     request_of,
+    kept_open,
+    release_program,
+    show_program,
     warn,
 )
+from haybale_agents.llm.backend import open_backend
 from haybale_agents.llm.split import SENTENCE, UNITS, Splitter
 
 
@@ -45,7 +49,9 @@ class StreamLlmNode(BaseNode):
     `Stop sequences`, `Reasoning effort` and `Image input` (with its `Image` inlet and
     `Max image size`) are as on Ask LLM, which also says how a
     setting the endpoint does not support is shown. `Usage` and `Thinking` are written
-    once the answer is complete, as on Ask LLM; the reasoning never goes to the chunks. No
+    once the answer is complete, as on Ask LLM; the reasoning never goes to the chunks. An
+    agent program is kept running between calls as on Ask LLM, shared with it, and
+    `Program` shows its state. No
     endpoint picked, or no prompt, is a warning on the card and nothing is asked; a
     missing endpoint or a failed call is an error on the node, with the reason, and
     stopping the graph ends the call once the graph's stop grace (2 s) is over. Each `Ask`
@@ -54,7 +60,7 @@ class StreamLlmNode(BaseNode):
     A stream is never pooled (ADR 0097): every listener gets every chunk.
     """
 
-    settings = bag(LlmCallSettings)
+    settings = bag(KeptProgramSettings)
     progress = bag(LlmProgress)
 
     def init(self) -> None:
@@ -83,6 +89,14 @@ class StreamLlmNode(BaseNode):
         self.settings._subscribe(self._on_settings_changed)
         check_settings(self)
         show_image_size(self)
+        show_program(self)
+
+    def on_shutdown(self, context: ExecutionContext) -> None:
+        """The graph stops: the node lets go of its agent program."""
+        release_program(self)
+
+    def on_teardown(self) -> None:
+        release_program(self, forget=True)
 
     def _on_settings_changed(self, name: str, value: Any, old: Any) -> None:
         """Check the settings against the endpoint as soon as one of them changes."""
@@ -90,6 +104,8 @@ class StreamLlmNode(BaseNode):
             rebuild_image_inlet(self)
         if name in CHECKED_SETTINGS:
             check_settings(self)
+        if name == "endpoint":
+            show_program(self)
 
     def worker(
         self, context: ExecutionContext, prompt: str = "", chunks: Any = None, image: Any = None
@@ -108,9 +124,9 @@ class StreamLlmNode(BaseNode):
                     stream.send(context, chunk, last=False)
 
         try:
-            result = call(
-                self, context, name, request_of(self.settings, prompt or "", image=image), on_text=take
-            )
+            request = request_of(self.settings, prompt or "", image=image)
+            backend = kept_open(self, open_backend(name))
+            result = call(self, context, name, request, on_text=take, backend=backend)
         except Cancelled:
             return None
         for stream in streams:
