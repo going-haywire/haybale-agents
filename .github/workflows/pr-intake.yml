@@ -1,11 +1,12 @@
-# Labels and welcomes pull requests: `needs introduction`, `agent files`. The steps live in
-# the org's reusable workflow (going-haywire/.github). It runs from master's copy of this
-# file and never checks out the pull request's code.
+# Labels and welcomes pull requests: `needs introduction`, `agent files`, and sets the status
+# `intake` that holds the merge while either is on. The steps live in the org's reusable
+# workflow (going-haywire/.github). It runs from master's copy of this file and never
+# checks out the pull request's code. `labeled` and `unlabeled` recheck the status.
 name: PR intake
 
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 permissions: {}
 
@@ -15,4 +16,5 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: going-haywire/.github/.github/workflows/pr-intake.yml@64e0d059039d269f4ec4ab13822e7a348e8e6657 # v1.1.0
+      statuses: write
+    uses: going-haywire/.github/.github/workflows/pr-intake.yml@94ee83237207f80abb0cf63efcac06f746ea76c8 # v2.0.0
