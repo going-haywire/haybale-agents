@@ -1,0 +1,20 @@
+# Reruns, once, the macOS jobs of a pull request's CI run that GitHub lost to runner
+# capacity, when nothing else in the run failed. The steps live in the org's reusable
+# workflow (going-haywire/.github). It runs from master's copy of this file, never
+# checks out the pull request's code, and its token can rerun jobs and read them, nothing more.
+name: Rerun lost macOS jobs
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    uses: going-haywire/.github/.github/workflows/ci-rerun-lost.yml@86605914010814728e25d380fcf174db2e864985 # v2.1.0
