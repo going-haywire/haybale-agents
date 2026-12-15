@@ -10,6 +10,7 @@ version = "0.0.12"
 
 # ── authored here ────────────────────────────────────────────────────────────
 requires-python = ">=3.12"
+readme = "README.md"  # the PyPI project page; the marketplace reads OVERVIEW.md
 license = {text = "MIT"}
 
 # CANON — pip requirements. Add third-party packages and sibling haybales here.
