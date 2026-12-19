@@ -19,4 +19,4 @@ permissions:
 
 jobs:
   ci:
-    uses: going-haywire/.github/.github/workflows/library-ci.yml@64e0d059039d269f4ec4ab13822e7a348e8e6657 # v1.1.0
+    uses: going-haywire/.github/.github/workflows/library-ci.yml@86605914010814728e25d380fcf174db2e864985 # v2.1.0

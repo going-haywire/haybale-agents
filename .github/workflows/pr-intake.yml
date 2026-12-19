@@ -17,4 +17,4 @@ jobs:
       issues: write
       pull-requests: write
       statuses: write
-    uses: going-haywire/.github/.github/workflows/pr-intake.yml@94ee83237207f80abb0cf63efcac06f746ea76c8 # v2.0.0
+    uses: going-haywire/.github/.github/workflows/pr-intake.yml@86605914010814728e25d380fcf174db2e864985 # v2.1.0
